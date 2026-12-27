@@ -31,8 +31,7 @@ static UINavigationController *navigationOf(UIView *title) {
 
 static BOOL containsPage(UIView *view) {
     if (!view) return NO;
-    static Class profile;
-    if (!profile) profile = NSClassFromString(@"_TtC18Profile_CommonImpl11ProfileView");
+    Class profile = SGClassOnce(NSClassFromString(@"_TtC18Profile_CommonImpl11ProfileView"));
     // The Creative Work styling predicate also accepts episodes; use the existing album model reader.
     UIResponder *owner = view.nextResponder;
     BOOL album = [owner isKindOfClass:UIViewController.class] && [NSClassFromString(@"SGAlbumQueuePage") albumURI:owner] != nil;

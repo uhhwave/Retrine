@@ -164,7 +164,7 @@ Rozhraní Retrine, Nastavení modu i rozšíření **Otevřít v Retrine** pro S
 
 | Součást | Podporované verze |
 |---|---|
-| **Spotify** | Dešifrované IPA verzí **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, **9.2.6** (základ vydání a hlavní cíl pro Pixie) a **9.2.10** (experimentální kompatibilita). U jiných verzí se IPA při sestavení prověří a Pixie i WireGuard se jí automaticky přizpůsobí. Když některá kontrola neprojde, sestavení se zastaví. Ve verzích mimo seznam se zobrazí upozornění, ale spuštění aplikace to nebrání. |
+| **Spotify** | Dešifrované IPA verzí **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, **9.2.6** a **9.2.10** (základ vydání a hlavní cíl pro Pixie). U jiných verzí se IPA při sestavení prověří a Pixie i WireGuard se jí automaticky přizpůsobí. Když některá kontrola neprojde, sestavení se zastaví. Ve verzích mimo seznam se zobrazí upozornění, ale spuštění aplikace to nebrání. |
 | **Nový vzhled a obal na celou zamykací obrazovku** | **iOS 26 a novější** |
 | **Vlastní vzhled Spotify** | iOS 16.1 a novější |
 | **Živá aktivita** | iOS 17 a novější |
@@ -174,7 +174,7 @@ Retrine se napojuje na interní třídy Spotify, které se mezi verzemi mění. 
 
 ## Vlastní sestavení
 
-Potřebuješ dešifrovanou IPA podporované verze Spotify. U verze 9.2.6 vznikne ve výchozím nastavení `retrine-<version>-pixie.ipa`, kterou podepíšeš přes SideStore, Feather nebo jiný podepisovací nástroj a nainstaluješ.
+Potřebuješ dešifrovanou IPA podporované verze Spotify. U verze 9.2.10 vznikne ve výchozím nastavení `retrine-<version>-pixie.ipa`, kterou podepíšeš přes SideStore, Feather nebo jiný podepisovací nástroj a nainstaluješ.
 
 Vydání neobsahují ani `.deb`. Samotnému tweaku vloženému ručně by totiž chyběly úpravy aplikace, které potřebuje nový vzhled (skleněná lišta panelů), Živá aktivita, hudební haptika na pozadí a hledání místních zařízení přes Connect. Vždycky proto sestav celou IPA.
 
@@ -214,10 +214,10 @@ uv tool install "cyan @ git+https://github.com/asdfzxcvbn/pyzule-rw"
 - **WireGuard:** Je součástí výchozího sestavení IPA a potřebuje přesně tu verzi Go, kterou určuje `WireGuard/go.mod`. S `WIREGUARD=0` se vynechá a Go nepotřebuješ.
 - **Shadery Clover:** Výchozí sestavení obsahuje shadery založené na [SpyGdev/Clover](https://github.com/SpyGdev/Clover/tree/c259ed9d9b3ccd7a41011f5e074bc5ec5693838c) (GPL-3.0). Sestavení ze zdrojového kódu potřebuje Rust, Cargo a cíl `aarch64-apple-ios`. S `CLOVER=0` se Clover vynechá a Rust nepotřebuješ. Předem sestavené sady Clover obsahují.
 
-Dešifrovanou `.ipa` vlož do `ipa/` (když tam je `Spotify-9.2.6.ipa`, má přednost; jinou vybereš přes `IPA=`) a spusť:
+Dešifrovanou `.ipa` vlož do `ipa/` (když tam je `Spotify-9.2.10.ipa`, má přednost; jinou vybereš přes `IPA=`) a spusť:
 
 ```sh
-make release                 # 9.2.6: out/retrine-<version>-pixie.ipa
+make release                 # 9.2.10: out/retrine-<version>-pixie.ipa
 make release PIXIE=0         # bez Pixie: out/retrine-<version>.ipa
 make release NO_PLUGINS=1    # odebere všechna rozšíření aplikace
 make install                 # sestaví, podepíše tvým certifikátem a nainstaluje do zařízení
@@ -287,7 +287,7 @@ Sestavená IPA ve výchozím stavu obsahuje nativního správce stahování Pixi
 
 - **9.2.0 a 9.2.2:** Na skutečném zařízení je ověřené stažení skladby, zachování po restartu aplikace a smazání. U 9.2.2 také stahování alb, offline přehrávání a export do M4A a Ogg.
 - **9.2.4 a 9.2.6:** Na skutečném zařízení je ověřené stahování skladeb, u 9.2.6 také zachování po restartu, offline přehrávání a export.
-- **9.2.10 (experimentální kompatibilita):** Pole s limity a rezervacemi se přesunula za ukazatele a profil i běhový adaptér se tomu přizpůsobily. Na telefonu je ověřené stahování a offline přehrávání v letovém režimu. Offline přehrávání po studeném startu a export zatím ověřené nejsou.
+- **9.2.10 (hlavní cíl):** Pole s limity a rezervacemi se přesunula za ukazatele a profil i běhový adaptér se tomu přizpůsobily. Na telefonu je ověřené stahování a offline přehrávání v letovém režimu. Offline přehrávání po studeném startu a export zatím ověřené nejsou.
 - Dlouhodobé obnovování offline licence zatím není ověřené.
 
 Podporované verze a omezení: [docs/pixie.md](docs/pixie.md) (anglicky)

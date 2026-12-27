@@ -23,7 +23,7 @@ static char kKaraokeKey;
     else [host addSubview:view];
     view.frame = host.bounds;
 #if SG_CLOVER
-    Class full = NSClassFromString(@"_TtC32Lyrics_FullscreenElementPageImpl14FullscreenView");
+    Class full = SGClassOnce(NSClassFromString(@"_TtC32Lyrics_FullscreenElementPageImpl14FullscreenView"));
     UIView *canvas = host.superview;
     while (canvas && ![canvas isKindOfClass:full]) canvas = canvas.superview;
     view.shaderCanvas = canvas;

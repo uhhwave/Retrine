@@ -20,30 +20,29 @@ static NSURL *recordingURL(NSString *isrc, NSString *suffix) {
 // same beat. The search is by name, and a live or sped up cut of the same song is a different take.
 static const NSInteger kLengthSlack = 4;
 
-// The best of what the search found: word timing wins over line timing, then the closest length.
+// The best of what the search found that is not named as another song: the title's own first, then word timing, then the
+// closest length.
 static NSDictionary *bestOf(id results, SGLyricsQuery *query) {
     NSInteger seconds = query.seconds;
-    NSDictionary *best = nil;
-    BOOL bestWordTimed = NO;
-    NSInteger bestOff = NSIntegerMax;
-    for (NSDictionary *found in [results isKindOfClass:NSArray.class] ? results : @[]) {
-        if (![found isKindOfClass:NSDictionary.class] || ![found[@"lyricsUrl"] isKindOfClass:NSString.class]) continue;
-        NSString *title = found[@"track"] ?: found[@"trackName"] ?: found[@"title"];
-        NSString *artist = found[@"artist"] ?: found[@"artistName"];
-        if ((title && !SGLyricsSameTitle(query.title, title)) || (artist && !SGLyricsSameArtist(artist, query.artist))) continue;
-        // A length of null, or one that is not a number, is none to go on.
+    NSInteger (^lengthOf)(NSDictionary *) = ^NSInteger(NSDictionary *found) {
         double duration;
-        NSInteger length = SGLyricsNumber(found[@"duration"], &duration) ? (NSInteger)duration : 0;
-        if (query.omitDuration && (!length || !title || !artist)) continue;
-        NSInteger off = seconds > 0 ? (length > 0 ? labs(length - seconds) : NSIntegerMax) : 0;
-        if (length > 0 && off > kLengthSlack) continue;
-        BOOL wordTimed = [found[@"timing_type"] isEqual:@"word"];
-        if (best && !(wordTimed && !bestWordTimed) && (bestWordTimed != wordTimed || off >= bestOff)) continue;
-        best = found;
-        bestWordTimed = wordTimed;
-        bestOff = off;
-    }
-    return best;
+        return SGLyricsNumber(found[@"duration"], &duration) ? (NSInteger)duration : 0;
+    };
+    NSArray<NSDictionary *> *fitting = SGLyricsBestFirst([results isKindOfClass:NSArray.class] ? results : @[], SGLyricsFitUnread, ^SGLyricsFit(NSDictionary *found) {
+        if (![found isKindOfClass:NSDictionary.class] || ![found[@"lyricsUrl"] isKindOfClass:NSString.class]) return SGLyricsFitNone;
+        NSString *title = found[@"track_name"] ?: found[@"track"] ?: found[@"trackName"] ?: found[@"title"];
+        NSString *artist = found[@"artist_name"] ?: found[@"artist"] ?: found[@"artistName"];
+        NSInteger length = lengthOf(found);
+        if (query.omitDuration && (!length || !title || !artist)) return SGLyricsFitNone;
+        if (seconds > 0 && length > 0 && labs(length - seconds) > kLengthSlack) return SGLyricsFitNone;
+        return SGLyricsRecordFit([title isKindOfClass:NSString.class] ? @[title] : @[],
+                                 [artist isKindOfClass:NSString.class] ? @[artist] : @[], query.title, query.artist);
+    }, ^NSInteger(NSDictionary *found) {
+        NSInteger length = lengthOf(found);
+        NSInteger off = seconds > 0 ? (length > 0 ? labs(length - seconds) : 1000) : 0;
+        return [found[@"timing_type"] isEqual:@"word"] ? off : 10000 + off;
+    });
+    return fitting.firstObject;
 }
 
 static void searchByName(SGLyricsQuery *query, void (^done)(SGLyricsResult *result)) {

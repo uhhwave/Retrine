@@ -9,7 +9,7 @@
 static NSString *unknown(void) { return SGL(@"settings.localmusic.unknown", @"Unknown"); }
 static NSString *groupTitle(SGLocalMusicGroup *group, NSString *kind) {
     if (group.name.length) return group.name;
-    return [kind isEqual:@"folder"] ? SGL(@"settings.localmusic.imported", @"Imported") : unknown();
+    return [kind isEqual:@"folder"] ? SGL(@"settings.localmusic.documents", @"Documents") : unknown();
 }
 static UIColor *coverColour(UIImage *image) {
     if (!image.CGImage) return [UIColor colorWithWhite:0.16 alpha:1];
@@ -266,7 +266,7 @@ static UIColor *coverColour(UIImage *image) {
         content.text = SGL(@"settings.localmusic.see_all", @"See All");
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else {
-        content.text = _index ? SGL(@"settings.localmusic.empty", @"No imported files") : SGL(@"settings.localmusic.loading", @"Loading local files…");
+        content.text = _index ? SGL(@"settings.localmusic.empty", @"No local audio files found") : SGL(@"settings.localmusic.loading", @"Loading local files…");
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     }
     cell.contentConfiguration = content;

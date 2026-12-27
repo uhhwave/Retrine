@@ -27,6 +27,7 @@
 #import <objc/runtime.h>
 #import "Core/SGViewTree.h"
 #import "Redesigned/Kit/SGRDiscView.h"
+#import "AlbumMetadataFilter.h"
 
 // Apple Music's animated cover at the top of an album; on until switched off (AlbumSettings.m).
 #define SGRKeyAlbumMotion @"spotifyglass.redesign.album.motion"
@@ -54,6 +55,9 @@ static inline SGRDiscPrint SGRAlbumDiscStyle(void) {
 // -showCreatorFaces:from:), up to three of the pictures Spotify's own artist line has; on until switched off
 // (AlbumSettings.m), and a flip applies to the album pages open. Off, the line is the names alone.
 #define SGRKeyAlbumArtistPicture @"spotifyglass.redesign.album.artistPicture"
+// The artist logo effect (Artist/ArtistLogoEffect.h) over an album's own title logo too; on until switched off, read on
+// every pass of the header.
+#define SGRKeyAlbumLogoEffect @"spotifyglass.redesign.album.logoEffect"
 UIViewController *SGRAlbumSettingsPage(void);
 
 // AlbumSections.x. The sections under the tracks, one switch each, all dropped until switched off; the last
@@ -64,6 +68,24 @@ UIViewController *SGRAlbumSettingsPage(void);
 #define SGRKeyAlbumHideMerch @"spotifyglass.redesign.album.hide.merch"
 #define SGRKeyAlbumHideYouMightLike @"spotifyglass.redesign.album.hide.youMightLike"
 #define SGRKeyAlbumHideOther @"spotifyglass.redesign.album.hide.other"
+// Granular album metadata show/hide toggles (all default shown / SGShownRow).
+#define SGRKeyAlbumHideType @"spotifyglass.redesign.album.hide.type"
+#define SGRKeyAlbumHideYear @"spotifyglass.redesign.album.hide.year"
+#define SGRKeyAlbumHideDate @"spotifyglass.redesign.album.hide.date"
+#define SGRKeyAlbumHideCount @"spotifyglass.redesign.album.hide.count"
+#define SGRKeyAlbumHideLength @"spotifyglass.redesign.album.hide.length"
+#define SGRKeyAlbumHideLabel @"spotifyglass.redesign.album.hide.label"
+
+// Original unfiltered text for a footer label so album notes keep reading track counts across translation units.
+static inline NSString *SGRAlbumUnfilteredLabelText(UILabel *label) {
+    if (![label isKindOfClass:UILabel.class]) return nil;
+    NSString *applied = objc_getAssociatedObject(label, sel_registerName("sgr_albumFooterAppliedText"));
+    NSString *current = label.text;
+    if (applied && (current == applied || [current isEqualToString:applied])) {
+        return objc_getAssociatedObject(label, sel_registerName("sgr_albumFooterOrigText")) ?: current;
+    }
+    return current;
+}
 
 // AlbumRows.x. A track row's artist line goes when it only repeats the album's artist, with the explicit badge
 // moved up beside the title; on until switched off (AlbumSettings.m).

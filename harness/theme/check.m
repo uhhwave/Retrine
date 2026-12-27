@@ -8,6 +8,8 @@
 #import "Settings/SGPictureCell.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRGlass.h"
+#import "Redesigned/Pages/SGRDrawer.h"
+#import "Shared/PlanLabel/PlanLabel.h"
 #import "Redesigned/Kit/SGRGlyph.h"
 #import "Redesigned/Kit/SGRSurface.h"
 #import "Redesigned/Kit/SGRAccent.h"
@@ -31,6 +33,7 @@
 #import "Redesigned/Navbar/BarTint.h"
 #import "Redesigned/Player/PlayerTheme.h"
 #import <objc/message.h>
+#import "Core/SGAccentWash.h"
 #import "bar-colors.inc"
 #import "Redesigned/Library/Library.h"
 #import "Redesigned/Home/Home.h"
@@ -212,6 +215,7 @@ static __weak id<SGPlayerStateObserver> follower;
 @implementation ThemeState @end
 
 static BOOL themedLaunch(void) { return [NSProcessInfo.processInfo.arguments containsObject:@"themed-launch"]; }
+static BOOL planFirst(void) { return [NSProcessInfo.processInfo.arguments containsObject:@"plan-first"]; }
 static BOOL lookLaunch(void) { return [NSProcessInfo.processInfo.arguments containsObject:@"look"]; }
 @interface ThemeLaunchDefaults : NSObject @end
 @implementation ThemeLaunchDefaults
@@ -260,6 +264,7 @@ BOOL SGRHomeShelfHidden(NSString *identity) { return NO; }
 NSString *SGRHomeTopPicksFrom(void) { return nil; }
 void SGRHomeMeasureAgain(UIView *view) {}
 BOOL SGRHomeTopPicksActive(void) { return NO; }
+BOOL SGRHomeShowcase(void) { return NO; }
 UICollectionView *SGRHomeShelfList(UIView *shelf) { return nil; }
 NSArray *SGRHomeHiddenShelves(void) { return @[]; }
 void SGRHomeSelectShelf(NSString *identity) {}
@@ -364,6 +369,7 @@ static void checkAutomaticBars(UIView *page) {
         refreshMiniTint();
         HARNESS_CHECK(bar.overrideUserInterfaceStyle == UIUserInterfaceStyleDark && mini.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
         HARNESS_CHECK(!platter.subviews.count && !mini.contentView.subviews.count);
+        HARNESS_CHECK(!mini.contentView.backgroundColor || CGColorGetAlpha(mini.contentView.backgroundColor.CGColor) == 0);
         HARNESS_CHECK([bar.tintColor getHue:&h saturation:&s brightness:NULL alpha:NULL]);
         HARNESS_CHECK(fabs(h-hue.doubleValue) < .02 && s > .25 && brightness(bar.tintColor)/.12 >= 4.5);
     }
@@ -639,7 +645,168 @@ static void checkSearchTransition(UIView *page, UIView *field) {
     field.alpha = 1;
 }
 
+@interface SideDrawer_ListPageFixture : UIViewController @end
+@implementation SideDrawer_ListPageFixture @end
+@interface SideDrawerListCollectionView : UICollectionView
+@property (nonatomic, strong) UICollectionViewCell *row;
+@end
+@implementation SideDrawerListCollectionView
+- (NSArray *)visibleCells { return self.row ? @[self.row] : @[]; }
+@end
+
+static void checkDirectDrawerBadge(UIWindow *window) {
+    SideDrawer_ListPageFixture *drawer = [SideDrawer_ListPageFixture new];
+    drawer.traitOverrides.displayScale = 2;
+    UIView *row = drawer.view;
+    row.accessibilityIdentifier = @"Components.UI.YourPlanRowSideDrawer";
+    [window addSubview:row];
+    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(220, 12, 100, 24)];
+    pill.layer.cornerRadius = 12;
+    pill.backgroundColor = UIColor.blackColor;
+    UILabel *label = [[UILabel alloc] initWithFrame:pill.bounds];
+    label.attributedText = [[NSAttributedString alloc] initWithString:@"Free"
+        attributes:@{NSForegroundColorAttributeName: UIColor.whiteColor}];
+    [pill addSubview:label];
+    [row addSubview:pill];
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    HARNESS_CHECK(label.window && rgb(label.textColor) == 0x15171A && rgb(pill.backgroundColor) == 0xF2F4F8);
+    label.accessibilityIdentifier = @"Components.UI.SideDrawer.BadgeLabel";
+    HARNESS_CHECK([label.text isEqual:@"Plus"] && rgb(pill.backgroundColor) == 0x1A1A2E);
+    HARNESS_CHECK(rgb(label.textColor) == 0xFFFFFF);
+    HARNESS_CHECK(rgb([label.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL]) == 0xFFFFFF);
+    SGPlanLabelSetMode(SGPlanLabelModeDefault);
+    SGPlanLabelSetCustomText(nil);
+    SGPlanLabelSetBackgroundColorRGB(SGPlanLabelNoColor);
+    HARNESS_CHECK(!SGPlanLabelIsActive());
+    HARNESS_CHECK([label.text isEqual:@"Free"]);
+    if (rgb(label.textColor) != 0xFFFFFF || rgb(pill.backgroundColor) != 0)
+        HARNESS_FAIL(@"Expected stock white on black, got %@ on %@", label.textColor, pill.backgroundColor);
+    HARNESS_CHECK(rgb([label.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL]) == 0xFFFFFF);
+    label.accessibilityIdentifier = nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        HARNESS_CHECK(label.window == window && pill.superview == drawer.view);
+        HARNESS_CHECK(rgb(label.textColor) == 0x15171A && rgb(pill.backgroundColor) == 0xF2F4F8);
+        HARNESS_CHECK(SGRThemeSelect(@"dark"));
+        puts("theme: PlanLabel-first direct badge and in-place rebind passed");
+        exit(0);
+    });
+}
+
+static void checkLateDrawerBadge(UIView *row) {
+    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(220, 12, 100, 24)];
+    pill.layer.cornerRadius = 12;
+    pill.backgroundColor = UIColor.blackColor;
+    UIView *wrapper = [[UIView alloc] initWithFrame:pill.bounds];
+    wrapper.accessibilityIdentifier = @"Encore.Label";
+    UILabel *label = [[UILabel alloc] initWithFrame:wrapper.bounds];
+    label.accessibilityIdentifier = @"Encore.Label-internal";
+    label.attributedText = [[NSAttributedString alloc] initWithString:@"Free"
+        attributes:@{NSForegroundColorAttributeName: UIColor.whiteColor}];
+    [wrapper addSubview:label];
+    [pill addSubview:wrapper];
+    [row addSubview:pill];
+    HARNESS_CHECK(label.window && rgb(label.textColor) == 0x15171A && rgb(pill.backgroundColor) == 0xF2F4F8);
+    wrapper.accessibilityIdentifier = @"Components.UI.SideDrawer.BadgeLabel";
+    HARNESS_CHECK(rgb(label.textColor) == 0xFFFFFF && rgb(pill.backgroundColor) == 0);
+    SGPlanLabelSetBackgroundColorRGB(0x1A1A2E);
+    SGPlanLabelSetCustomText(@"Plus");
+    SGPlanLabelSetMode(SGPlanLabelModeCustom);
+    void (^checkContrast)(void) = ^{
+        [label setNeedsLayout];
+        [label layoutIfNeeded];
+        HARNESS_CHECK(!pill.hidden && !label.hidden && rgb(pill.backgroundColor) == 0x1A1A2E);
+        HARNESS_CHECK([label.text isEqual:@"Plus"] && rgb(label.textColor) == 0xFFFFFF);
+        HARNESS_CHECK(rgb([label.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL]) == 0xFFFFFF);
+    };
+    checkContrast();
+    SGPlanLabelSetMode(SGPlanLabelModeHidden);
+    HARNESS_CHECK(pill.hidden && label.hidden);
+    SGPlanLabelSetMode(SGPlanLabelModeCustom);
+    wrapper.accessibilityIdentifier = @"Encore.Label";
+    HARNESS_CHECK([label.text isEqual:@"Free"] && rgb(pill.backgroundColor) == 0);
+    [pill removeFromSuperview];
+    [row addSubview:pill];
+    HARNESS_CHECK(rgb(label.textColor) == 0x15171A);
+    wrapper.accessibilityIdentifier = @"Components.UI.SideDrawer.BadgeLabel";
+    checkContrast();
+    [pill removeFromSuperview];
+    HARNESS_CHECK([label.text isEqual:@"Free"] && rgb(pill.backgroundColor) == 0);
+    [row addSubview:pill];
+    checkContrast();
+    SGPlanLabelSetMode(SGPlanLabelModeDefault);
+    HARNESS_CHECK([label.text isEqual:@"Free"] && rgb(label.textColor) == 0xFFFFFF && rgb(pill.backgroundColor) == 0);
+    SGPlanLabelSetCustomText(nil);
+    SGPlanLabelSetBackgroundColorRGB(SGPlanLabelNoColor);
+    [pill removeFromSuperview];
+    puts("theme: late drawer badge ownership, contrast, reuse and reset passed");
+}
+
+static void checkDrawer(UIWindow *window) {
+    SideDrawer_ListPageFixture *drawer = [SideDrawer_ListPageFixture new];
+    drawer.traitOverrides.displayScale = 2;
+    UIView *root = drawer.view;
+    root.frame = CGRectMake(0, 0, 350, 600);
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 350, 120)];
+    SideDrawerListCollectionView *list = [[SideDrawerListCollectionView alloc] initWithFrame:CGRectMake(0, 120, 350, 480)
+        collectionViewLayout:[UICollectionViewFlowLayout new]];
+    UICollectionViewCell *row = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(0, 0, 350, 48)];
+    list.row = row;
+    UIView *content = row.contentView;
+    content.accessibilityIdentifier = @"Components.UI.YourPlanRowSideDrawer";
+    UIColor *grey = [UIColor colorWithWhite:31.0/255 alpha:1];
+    root.backgroundColor = header.backgroundColor = list.backgroundColor = row.backgroundColor = content.backgroundColor = grey;
+    SPTEncoreIconView *icon = [[SPTEncoreIconView alloc] initWithFrame:CGRectMake(16, 12, 24, 24)];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(52, 0, 150, 48)];
+    title.text = @"Your plan";
+    title.textColor = icon.foregroundColor = UIColor.whiteColor;
+    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(220, 12, 100, 24)];
+    pill.layer.cornerRadius = 12;
+    pill.backgroundColor = grey;
+    UILabel *badge = [[UILabel alloc] initWithFrame:pill.bounds];
+    badge.accessibilityIdentifier = @"Components.UI.SideDrawer.BadgeLabel";
+    badge.text = @"Custom";
+    badge.textColor = UIColor.whiteColor;
+    [pill addSubview:badge];
+    [content addSubview:icon];
+    [content addSubview:title];
+    [content addSubview:pill];
+    [list addSubview:row];
+    [root addSubview:header];
+    [root addSubview:list];
+    [window addSubview:root];
+    SGRDrawerPage(root);
+    SGRDrawerList(list, NO);
+    HARNESS_CHECK(root.backgroundColor && rgb(root.backgroundColor) == 0);
+    for (UIView *v in @[header, list, row, content]) HARNESS_CHECK(!SGIsVisibleColor(v.layer.backgroundColor));
+    UIView *well = content.subviews.firstObject;
+    HARNESS_CHECK([well isKindOfClass:UIVisualEffectView.class] && ((UIVisualEffectView *)well).effect && !well.userInteractionEnabled);
+    HARNESS_CHECK(CGPointEqualToPoint(well.center, icon.center) && !CGRectIntersectsRect(well.frame, title.frame));
+    SGRDrawerList(list, NO);
+    HARNESS_CHECK(content.subviews.firstObject == well && content.subviews.count == 4);
+    solid = YES;
+    SGRDrawerList(list, NO);
+    UIView *fallback = content.subviews.firstObject;
+    HARNESS_CHECK(!well.superview && [fallback isMemberOfClass:UIView.class] && SGIsVisibleColor(fallback.layer.backgroundColor));
+    solid = NO;
+    pill.hidden = YES;
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    SGRDrawerPage(root);
+    SGRDrawerList(list, NO);
+    HARNESS_CHECK(rgb(root.backgroundColor) == 0xF2F4F8 && rgb(list.backgroundColor) == 0xF2F4F8);
+    HARNESS_CHECK(rgb(title.textColor) == 0x15171A && rgb(icon.foregroundColor) == 0x15171A);
+    HARNESS_CHECK(pill.hidden && pill.subviews.count == 1 && [pill.backgroundColor isEqual:grey]);
+    HARNESS_CHECK([badge.text isEqual:@"Custom"] && rgb(badge.textColor) == 0xFFFFFF);
+    checkLateDrawerBadge(content);
+    HARNESS_CHECK(SGRThemeSelect(@"dark"));
+    [icon removeFromSuperview];
+    SGRDrawerList(list, NO);
+    HARNESS_CHECK(content.subviews.firstObject.hidden && !title.hidden);
+    [root removeFromSuperview];
+    puts("theme: drawer canvas, glass, reuse and plan badge passed");
+}
+
 static void checkListCanvasAndSearch(UIWindow *window) {
+    checkDrawer(window);
     UIWindow *other = [[UIWindow alloc] initWithWindowScene:window.windowScene];
     UIViewController *browse = [_TtC21Browse_BrowsePageImpl24BrowsePageViewController new];
     other.rootViewController = browse;
@@ -1084,7 +1251,7 @@ static void checkDarkFirstLists(UIWindow *window, UICollectionView *search) {
     [cell addSubview:item];
     [item addSubview:art];
     [item addSubview:content];
-    styleDetails(cell, item, NO);
+    styleDetails(cell, item, art, NO);
     pinnedGroup(cell, item);
     hairline(cell, art);
     CALayer *panel = item.layer.sublayers.firstObject, *divider = cell.layer.sublayers.lastObject;
@@ -1134,7 +1301,7 @@ static void checkDarkFirstLists(UIWindow *window, UICollectionView *search) {
     HARNESS_CHECK(rgb(chip.currentTitleColor) == 0xFFFFFF && rgb(pill.backgroundColor) == rgb(SGRAccent()));
     HARNESS_CHECK(pill.layer.cornerRadius == 16 && pill.clipsToBounds && CGColorGetAlpha(outer.layer.backgroundColor) == 0);
     pin.hidden = NO;
-    styleDetails(cell, item, NO);
+    styleDetails(cell, item, art, NO);
     HARNESS_CHECK(CGColorGetAlpha(content.layer.backgroundColor) == 0 && rgb(item.backgroundColor) == 0xF2F4F8);
     HARNESS_CHECK(CGRectEqualToRect(panel.frame, CGRectMake(8,4,374,72)) && panel.cornerRadius > 0);
     HARNESS_CHECK(rgb(title.textColor) == 0x15171A && runColor(metadata.attributedText, 0) == 0x515865);
@@ -1709,7 +1876,7 @@ static void checkThemePicker(ColorPresenter *host) {
     NSString *key = SGRThemeDuplicate(@"light", @"Picker");
     HARNESS_CHECK(key);
     UITableViewController *editor = (id)SGRThemeSettingsPage();
-    NSIndexPath *canvas = [NSIndexPath indexPathForRow:0 inSection:2];
+    NSIndexPath *canvas = [NSIndexPath indexPathForRow:0 inSection:3];
     for (NSNumber *confirm in @[@NO, @YES]) {
         UIColorPickerViewController *picker;
         __weak UINavigationController *presentation;
@@ -2802,7 +2969,7 @@ static void checkLive(UIView *home, UICollectionView *search) {
     UIColor *stockTime = time.textColor;
     HARNESS_CHECK([stockTime isEqual:[UIColor colorWithWhite:1 alpha:0.265]]);
     [editor loadViewIfNeeded];
-    HARNESS_CHECK([editor.tableView numberOfRowsInSection:0] == 3);
+    HARNESS_CHECK([editor.tableView numberOfRowsInSection:1] == 3);
     checkSlider();
     id token = [NSNotificationCenter.defaultCenter addObserverForName:SGRAccentDidChangeNotification object:nil queue:nil
         usingBlock:^(NSNotification *note) { changed(SGRInheritedAccentDidChange); }];
@@ -2927,6 +3094,55 @@ static void artwork(NSArray<UIColor *> *samples, NSUInteger index, NSInteger emp
 
 #import "navigation.inc"
 
+static void checkAutomaticTheme(UIWindowScene *scene, dispatch_block_t done) {
+    UITableViewController *editor = (id)SGRThemeSettingsPage();
+    UITableView *table = editor.tableView;
+    NSIndexPath *automatic = [NSIndexPath indexPathForRow:0 inSection:0];
+    NSIndexPath *dark = [NSIndexPath indexPathForRow:0 inSection:1];
+    HARNESS_CHECK([table numberOfRowsInSection:0] == 1);
+    scene.traitOverrides.userInterfaceStyle = UIUserInterfaceStyleDark;
+    HarnessWhen(@"dark scene", ^BOOL { return scene.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark; }, ^{
+        [table.delegate tableView:table didSelectRowAtIndexPath:automatic];
+        HARNESS_CHECK(!SGRThemeEnabled() && [table numberOfRowsInSection:0] == 3);
+        HARNESS_CHECK([SGRThemeDocument()[@"active"] isEqual:@"automatic"]);
+        HARNESS_CHECK(([SGRThemeDocument()[@"pair"] isEqual:@{@"light":@"light", @"dark":@"dark"}]));
+        HARNESS_CHECK([table.dataSource tableView:table cellForRowAtIndexPath:automatic].accessoryType == UITableViewCellAccessoryCheckmark);
+        HARNESS_CHECK([table.dataSource tableView:table cellForRowAtIndexPath:dark].accessoryType == UITableViewCellAccessoryNone);
+        scene.traitOverrides.userInterfaceStyle = UIUserInterfaceStyleLight;
+        HarnessWhen(@"automatic light", ^BOOL { return editor.overrideUserInterfaceStyle == UIUserInterfaceStyleLight; }, ^{
+            HARNESS_CHECK(SGRThemeForPage(nil).style == UIUserInterfaceStyleLight);
+            scene.traitOverrides.userInterfaceStyle = UIUserInterfaceStyleDark;
+            HarnessWhen(@"automatic stock dark", ^BOOL { return !SGRThemeEnabled(); }, ^{
+                HARNESS_CHECK(editor.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
+                NSString *key = SGRThemeDuplicate(@"light", @"Daybreak");
+                HARNESS_CHECK(key && SGRThemeSelect(@"automatic"));
+                HARNESS_CHECK(SGRThemeSetChoice(@"light", key) && SGRThemeSetChoice(@"dark", key));
+                HARNESS_CHECK(scene.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+                HARNESS_CHECK(editor.overrideUserInterfaceStyle == UIUserInterfaceStyleLight);
+                for (NSInteger row = 1; row <= 2; row++) {
+                    NSIndexPath *path = [NSIndexPath indexPathForRow:row inSection:0];
+                    UIListContentConfiguration *content = (id)[table.dataSource tableView:table cellForRowAtIndexPath:path].contentConfiguration;
+                    HARNESS_CHECK([content.secondaryText isEqual:@"Daybreak"]);
+                }
+                [table.delegate tableView:table didSelectRowAtIndexPath:automatic];
+                HARNESS_CHECK([SGRThemeDocument()[@"active"] isEqual:key] && [table numberOfRowsInSection:0] == 1);
+                HARNESS_CHECK(SGRThemeSelect(@"automatic") && SGRThemeDelete(key));
+                HARNESS_CHECK(!SGRThemeEnabled() && ([SGRThemeDocument()[@"pair"] isEqual:@{@"light":@"light", @"dark":@"dark"}]));
+                // Observer must remain active after falling back to stock dark.
+                scene.traitOverrides.userInterfaceStyle = UIUserInterfaceStyleLight;
+                HarnessWhen(@"automatic light again", ^BOOL { return SGRThemeEnabled() && SGRThemeForPage(nil).style == UIUserInterfaceStyleLight; }, ^{
+                    HARNESS_CHECK(editor.overrideUserInterfaceStyle == UIUserInterfaceStyleLight);
+                    [editor tableView:table didSelectRowAtIndexPath:dark];
+                    HARNESS_CHECK([table numberOfRowsInSection:0] == 1 && [SGRThemeDocument()[@"active"] isEqual:@"dark"]);
+                    HARNESS_CHECK(editor.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
+                    [scene.traitOverrides removeTrait:UITraitUserInterfaceStyle.class];
+                    done();
+                });
+            });
+        });
+    });
+}
+
 @interface ThemeScene : UIResponder <UIWindowSceneDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @end
@@ -2939,6 +3155,10 @@ static void artwork(NSArray<UIColor *> *samples, NSUInteger index, NSInteger emp
     home.backgroundColor = UIColor.blackColor;
     [self.window makeKeyAndVisible];
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (planFirst()) {
+            checkDirectDrawerBadge(self.window);
+            return;
+        }
         if ([NSProcessInfo.processInfo.arguments containsObject:@"navigation"]) {
             startNavigation(self.window);
             return;
@@ -2965,7 +3185,7 @@ static void artwork(NSArray<UIColor *> *samples, NSUInteger index, NSInteger emp
             checkPressInk(home);
             checkLiveAccent();
             // Let checkLive's deliberate reentrant theme application drain before counting artwork changes.
-            dispatch_async(dispatch_get_main_queue(), ^{
+            checkAutomaticTheme(self.window.windowScene, ^{
                 contrast = YES;
                 NSString *key = SGRThemeDuplicate(@"artwork", @"Live cover");
                 HARNESS_CHECK(key);
@@ -2980,6 +3200,14 @@ static void artwork(NSArray<UIColor *> *samples, NSUInteger index, NSInteger emp
 @implementation ThemeApp @end
 int main(int argc, char **argv) {
     @autoreleasepool {
+        if (planFirst()) {
+            SGSetInt(SGKeyPlanLabelMode, SGPlanLabelModeCustom);
+            SGSetInt(SGKeyPlanLabelBackgroundColor, 0x1A1A2E);
+            [NSUserDefaults.standardUserDefaults setObject:@"Plus" forKey:SGKeyPlanLabelText];
+            // Install PlanLabel synchronously before UIApplicationMain drains Theme's launch block.
+            SGPlanLabelApplyToViewHierarchy(nil);
+            HARNESS_CHECK(SGPlanLabelIsActive() && !SGRThemeEnabled());
+        }
         [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyTheme];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyAppBackgroundMode];
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(ThemeApp.class));

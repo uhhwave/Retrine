@@ -114,7 +114,7 @@ profile (or raises when a site cannot be proven):
 
     python3 -B NativeDownloads/tools/discover_target.py ipa/Spotify-<ver>.ipa > /tmp/spotify-<ver>.json
 
-Compare it with `NativeDownloads/targets/spotify-9.2.10.json` (and `runtime-1.3.json`), then add
+Compare it with the primary profile `NativeDownloads/targets/spotify-9.2.10.json` (and `runtime-1.3.json`), then add
 `NativeDownloads/targets/spotify-<ver>.json`, update `NativeDownloads/tools/pixie_target.py` (the `V<ver>`
 constant and `TARGETS`), and check that `NativeDownloads/tools/generate_target.py --target <ver> --check`
 and the tests under `NativeDownloads/tests/` pass. Discovered profiles are marked non-primary.
@@ -130,7 +130,9 @@ available, say so and leave the check open.
 - A fix for a new Spotify version leaves the code path of every version Retrine has code for unchanged where
   that path exists (the supported and likely-working versions in `App/Onboarding/Onboarding.h`).
 - Update `SGSpotifyMadeFor`, `SGSpotifySupportedVersions` and `SGSpotifyLikelyWorksVersions` in
-  `tweak/Sources/App/Onboarding/Onboarding.h`, `README.md`, `README.en.md`, `docs/pixie.md`,
+  `tweak/Sources/App/Onboarding/Onboarding.h`. When promoting a release base, align both `Makefile`
+  defaults and the single `primary` flag in `NativeDownloads/targets/`, keeping the previous base supported.
+  Update `README.md`, `README.en.md`, `README.cs.md`, the FAQs and user guides, `docs/pixie.md`,
   `docs/wireguard.md`, `NativeDownloads/README.md`, `.github/workflows/build-ipa.yml`, and the relevant tests
   and `scripts/test_workflows.py`.
 - Check each fix on the phone and say which versions were run and which were not.

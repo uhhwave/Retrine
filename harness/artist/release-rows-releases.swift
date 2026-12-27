@@ -75,7 +75,7 @@ public final class SGRReleasesPageFixture: NSObject {
         var items = [Int: Entry]()
         for (i, album) in albums.enumerated() {
             let props: ReleasesPageItem
-            if album.hasPrefix("spotify:album:"), let url = URL(string: album) {
+            if album.hasPrefix("spotify:"), let url = URL(string: album) {
                 props = .releaseRow(.init(id: album, uri: url))
             } else {
                 props = .titleRow(.init(id: album, title: album))

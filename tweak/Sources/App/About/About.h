@@ -19,6 +19,7 @@ extern NSString *const SGUpdateCheckedNotification;   // on the main thread, aft
 @property (nonatomic, copy) NSString *kind;   // "Features", "Fixes", ... as the release names it
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, copy) NSString *url;    // the commit, nil for a line written by hand
+@property (nonatomic, readonly) NSString *highlight;
 @end
 
 #define SGUpdateKitArchive @"retrine-prebuilt-kit.tar.gz"
@@ -53,6 +54,7 @@ NSString *SGUpdateVersion(void);  // nil unless GitHub has a release newer than 
 BOOL SGUpdateIsNewer(NSString *version);   // whether that release is newer than the build running
 BOOL SGVersionIsNewer(NSString *candidate, NSString *current);   // semantic versions, pre-releases included
 NSString *SGUpdateStatus(void);
+NSString *SGUpdateCheckIssue(void); // checking or a failure, nil after success
 BOOL SGCheckForUpdate(BOOL force); // YES if a check is now in flight, including one already running
 UIViewController *SGUpdatePage(void);   // UpdatePage.m: the state and the changelog
 UIViewController *SGLicensesPage(void); // Licenses.m: the mod's license and the third-party ones it ships

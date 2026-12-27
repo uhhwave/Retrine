@@ -65,7 +65,7 @@ extension_plist "$ROOT/extension/LiveActivity" "$APPEX"
 metadata spotifyglass 16.0 "$OUT/app" "$SHARED" "$SHORTCUTS"
 for locale in "$ROOT"/extension/LiveActivity/*.lproj; do
   mkdir -p "$APPEX/${locale##*/}" "$OUT/app/${locale##*/}"
-  cp "$locale/RetrineDJ.strings" "$APPEX/${locale##*/}/"
+  cp "$locale"/{Localizable,RetrineDJ}.strings "$APPEX/${locale##*/}/"
   cp "$locale"/{RetrineDJ,AppShortcuts}.strings "$OUT/app/${locale##*/}/"
 done
 

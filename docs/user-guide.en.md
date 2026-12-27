@@ -24,7 +24,7 @@ Retrine is an open-source extension for Spotify on iOS that adds a Liquid Glass 
 
 ### Supported Versions & Requirements
 
-Retrine officially supports decrypted IPAs of Spotify **9.1.90, 9.2.0, 9.2.2, 9.2.4, 9.2.6 (primary target), and 9.2.10 (experimental compatibility)**. Unlisted versions still launch, but Mod Settings displays a warning banner at the top and some features may not work properly.
+Retrine officially supports decrypted IPAs of Spotify **9.1.90, 9.2.0, 9.2.2, 9.2.4, 9.2.6, and 9.2.10 (primary target)**. Unlisted versions still launch, but Mod Settings displays a warning banner at the top and some features may not work properly.
 
 - **Spotify’s native look:** iOS 16.1+
 - **Live Activity & WireGuard / proxy routing:** iOS 17+
@@ -373,7 +373,7 @@ Displays live playback info on the Lock Screen and Dynamic Island (plus Apple Wa
 
 **Path:** `Mod Settings → Pixie downloads` → **Pixie Download Manager** (Pixie builds)
 
-Targets Spotify 9.2.6 primarily, with compatibility on 9.1.90, 9.2.0, 9.2.2, 9.2.4, and experimental support on 9.2.10 (long-term offline license renewal is unverified).
+Primarily targets Spotify 9.2.10 and supports 9.1.90, 9.2.0, 9.2.2, 9.2.4, and 9.2.6 as compatibility versions. Long-term offline license renewal remains unverified.
 
 - **Downloading & exporting:** `Download current track`, `Download current track’s album` (saves the album to Your Library and keeps it there even after removing the download), `Add single-track downloads to Liked Songs` (Off), `Offline access` (turning off prompts to delete all downloads), `Hide Offline Backup` (Off), `Downloaded tracks` (browse and export), and `Use Ogg format` (Off = M4A). Track `⋯` menus also add `Download`, and artist downloads support multi-select.
 - **Lyrics downloads:** Turn on `Lyrics downloads → Download lyrics` (default Off) to auto-save lyrics for downloaded songs, or run `Download missing lyrics` for earlier downloads.

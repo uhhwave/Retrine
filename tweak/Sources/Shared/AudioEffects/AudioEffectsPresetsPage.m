@@ -378,8 +378,8 @@ UIViewController *SGDSPPresetsPage(void) {
 @interface SGDSPHeadphoneList : SGPage <UISearchBarDelegate>
 @end
 
-static const CGFloat kSearchTop = 8;   // the field's gap from the card over it
-static const CGFloat kFormGap = 4;     // between the field and the form filter under it
+// The glass search field can extend past the bar's bounds.
+static const CGFloat kFormGap = 16;
 static const CGFloat kFormHeight = 32;
 
 typedef NS_ENUM(NSInteger, SGDSPHeadphoneSection) {
@@ -440,7 +440,7 @@ enum { kUseRow, kPresetRow, kOutputRows };
     [NSLayoutConstraint activateConstraints:@[
         [_search.leadingAnchor constraintEqualToAnchor:_searchHeader.leadingAnchor constant:-8],
         [_search.trailingAnchor constraintEqualToAnchor:_searchHeader.trailingAnchor constant:8],
-        [_search.topAnchor constraintEqualToAnchor:_searchHeader.topAnchor constant:kSearchTop],
+        [_search.topAnchor constraintEqualToAnchor:_searchHeader.topAnchor constant:SGSectionGap],
         [_search.heightAnchor constraintEqualToConstant:SGSearchBarHeight()],
         [_formControl.leadingAnchor constraintEqualToAnchor:_searchHeader.leadingAnchor],
         [_formControl.trailingAnchor constraintEqualToAnchor:_searchHeader.trailingAnchor],
@@ -568,7 +568,7 @@ enum { kUseRow, kPresetRow, kOutputRows };
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
-    if (section == SGDSPHeadphoneSearch) return kSearchTop + SGSearchBarHeight() + kFormGap + kFormHeight + 4;
+    if (section == SGDSPHeadphoneSearch) return SGSectionGap + SGSearchBarHeight() + kFormGap + kFormHeight;
     if ([self tableView:table numberOfRowsInSection:section] == 0) return CGFLOAT_MIN;
     return section == SGDSPHeadphoneRemembered ? SGSectionHeaderHeight() : SGSectionGap;
 }

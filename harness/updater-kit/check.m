@@ -107,16 +107,22 @@ int main(int argc, char **argv) {
         HARNESS_CHECK(!SGUpdaterStage(@"2.0.0", nil, bundle, NO, NO, work(@"unknown"), progress));
         fixture = path(@"replacement");
         HARNESS_CHECK(!SGUpdaterStage(version, nil, bundle, NO, NO, work(@"reject-replaced"), progress));
+        HARNESS_CHECK([progress.userInfo[SGUpdaterRejectedDigestsKey] isEqual:valid]);
+        NSDictionary *alternate = metadata(fixture);
+        pins = alternate;
+        HARNESS_CHECK(SGUpdaterStage(version, nil, bundle, NO, NO, work(@"accept-republished"), progress));
+        HARNESS_CHECK(!progress.userInfo[SGUpdaterRejectedDigestsKey]);
         fixture = path(@"valid");
-        NSDictionary *alternate = metadata(path(@"replacement"));
         for (NSString *key in valid) {
             NSMutableDictionary *mismatched = [valid mutableCopy];
             mismatched[key] = alternate[key];
             pins = mismatched;
             HARNESS_CHECK(!SGUpdaterStage(version, nil, bundle, NO, NO, work([@"reject-" stringByAppendingString:key]), progress));
+            HARNESS_CHECK([progress.userInfo[SGUpdaterRejectedDigestsKey] isEqual:mismatched]);
         }
         pins = nil;
         HARNESS_CHECK(!SGUpdaterStage(version, nil, bundle, NO, NO, work(@"legacy"), progress));
+        HARNESS_CHECK([progress.localizedAdditionalDescription isEqual:@"Missing release digests. Check for releases again."]);
         for (NSString *name in @[@"checksum", @"digest", @"version", @"traversal", @"symlink"]) {
             fixture = path(name);
             pins = metadata(fixture);

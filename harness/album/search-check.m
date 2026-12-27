@@ -396,6 +396,19 @@ static void checkAlbumControls(UIViewController *controller, AlbumList *list, UI
     type(field, @"Zoë");
     [pick sendActionsForControlEvents:UIControlEventTouchUpInside];
     HARNESS_CHECK(!barItem(controller, search) && barItem(controller, cancel));
+    [page.window layoutIfNeeded];
+    [table layoutIfNeeded];
+    SGLikedMark *match = (id)SGFirstView([table cellForRowAtIndexPath:first], ^BOOL(UIView *v) {
+        return [v isKindOfClass:SGLikedMark.class];
+    });
+    HARNESS_CHECK([match.uri isEqual:guestTrack]);
+    CGRect circle = [match.indicator convertRect:match.indicator.bounds toView:page.window];
+    CGPoint center = CGPointMake(CGRectGetMidX(circle), CGRectGetMidY(circle));
+    await(^BOOL{ return [page.window hitTest:center withEvent:nil] == match; }, @"filtered album selection circle hit target");
+    [match sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(match.selected && [barItem(controller, actions).accessibilityLabel isEqual:@"Selected: 1"]);
+    [match sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(!match.selected && [barItem(controller, actions).accessibilityLabel isEqual:@"Selected: 0"]);
     [pick sendAction:menuItems(pick)[@"Select All"]];
     HARNESS_CHECK([barItem(controller, actions).accessibilityLabel isEqual:@"Selected: 1"]);
     list.contentOffset = CGPointMake(0, 180);

@@ -54,7 +54,7 @@ static BOOL enabled(void) {
 static NSMutableSet<NSString *> *members, *verified, *suppressed, *present, *capacity;
 static NSMutableSet<NSString *> *projected, *refresh;
 static int64_t projectedBytes;
-static BOOL statisticsLoading, statisticsAgain, catalogKnown, sizeChanged, refreshAfterRead;
+static BOOL statisticsLoading, statisticsAgain, statisticsFailed, catalogKnown, sizeChanged, refreshAfterRead;
 static NSUInteger completed, saved, failed, notFound;
 static NSUInteger scanCompleted, scanTotal;
 static NSMutableDictionary<NSString *,NSDictionary *> *marks;
@@ -175,7 +175,7 @@ static NSArray *lookupOptions(void) {
     NSMutableArray *result = NSMutableArray.array;
     for (NSString *key in SGLyricsOrder()) [result addObject:@[key,@(SGLyricsSourceTypes(key))]];
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    for (NSString *key in @[SGKeyLyricsAskMode, SGKeyLyricsPreferWordTiming, SGKeyLyricsTranslationLanguage,
+    for (NSString *key in @[SGKeyLyricsAskMode, SGKeyLyricsPreferWordTiming, SGKeyLyricsJoinPair, SGKeyLyricsTranslationLanguage,
             @"spotifyglass.lyrics.pixie.spicyRevision", @"spotifyglass.lyrics.pixie.deezerRevision"])
         [result addObject:[d objectForKey:key] ?: @""];
     return result;
@@ -214,16 +214,21 @@ static void statistics(void) {
     [SGOfflineLyricsStore statistics:^(NSArray *ids, int64_t bytes) {
         dispatch_async(dispatch_get_main_queue(), ^{
             statisticsLoading = NO;
-            if (statisticsAgain) { statisticsAgain = NO; statistics(); return; }
-            projected = [NSMutableSet setWithArray:ids];
-            if (refreshAfterRead) {
-                [suppressed minusSet:projected];
-                [refresh unionSet:projected];
-                refreshAfterRead = NO;
-                persist();
+            statisticsFailed = !ids;
+            if (ids) {
+                projected = [NSMutableSet setWithArray:ids];
+                if (refreshAfterRead) {
+                    [suppressed minusSet:projected];
+                    [refresh unionSet:projected];
+                    refreshAfterRead = NO;
+                    persist();
+                }
+                projectedBytes = bytes;
+                notify(); if (pending.count) schedule(0);
+            } else {
+                SGLog(@"offline lyrics: what is saved could not be read");
             }
-            projectedBytes = bytes;
-            notify(); if (pending.count) schedule(0);
+            if (statisticsAgain) { statisticsAgain = NO; statistics(); }
         });
     }];
 }
@@ -578,7 +583,7 @@ static void update(void) {
         if (SGPixieLyricsPatched()) {
             refreshAfterRead = YES;
             if (active && !catalogKnown && !scanEvents) reconcile(NO,NO);
-            else if (active) statistics();
+            else if (active && !statisticsFailed) statistics();
         }
         options = selected; persist();
     }
@@ -656,8 +661,8 @@ NSDictionary *SGPixieLyricsCounts(void) {
     return @{@"enabled":@(on), @"available":@(SGPixieLyricsAvailable() && key && !paused),
         @"unavailable_reason":reason ?: @"", @"source":key ? SGLyricsProviderFor(key).name ?: key : @"—",
         @"tracks":counts[@"saved"], @"bytes":@(projectedBytes), @"statistics_loading":@(statisticsLoading),
-        @"library_known":@(catalogKnown && !reason), @"library_total":@(verified.count), @"library_missing":counts[@"missing"],
-        @"all_saved":@(catalogKnown && !reason && ![counts[@"missing"] boolValue]), @"scan_active":@(scanEvents != nil && !takingDeletionSnapshot),
+        @"library_known":@(catalogKnown && !statisticsFailed && !reason), @"library_total":@(verified.count), @"library_missing":counts[@"missing"],
+        @"all_saved":@(catalogKnown && !statisticsFailed && !reason && ![counts[@"missing"] boolValue]), @"scan_active":@(scanEvents != nil && !takingDeletionSnapshot),
         @"scan_completed":@(scanCompleted), @"scan_total":@(scanTotal),
         @"batch":@{@"active":@(active && !paused && left > 0), @"kind":[refresh intersectsSet:verified] ? @"refresh" : @"download",
                    @"waiting":waitTitle ?: @"", @"can_start":@(scanFailed || waitReason == AutomaticDeferred),

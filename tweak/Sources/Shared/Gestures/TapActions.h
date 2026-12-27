@@ -10,6 +10,8 @@ extern NSString *const SGTapNowPlayingBar;
 typedef NS_ENUM(NSInteger, SGTapKind) {
     SGTapDouble,
     SGTapHold,
+    SGTapSwipeUp,
+    SGTapSwipeSide,
 };
 
 // Stored by number, with SGGestureAction's numbers below these. 102 is taken by upstream's DJ, which is not here.
@@ -30,6 +32,7 @@ NSInteger SGTapActionOf(NSString *place, SGTapKind kind);
 NSInteger SGTapPickedOf(NSString *place, SGTapKind kind);
 void SGSetTapAction(NSString *place, SGTapKind kind, NSInteger action);
 BOOL SGTapTakesHold(NSString *place);
+BOOL SGTapTakesSwipeSide(NSString *place);
 // Whether any place has one.
 BOOL SGTapAnySet(void);
 // The actions a page offers, in order, and the name of one, in the user's language. Lyrics only in the redesign.
@@ -44,8 +47,9 @@ BOOL SGTapWaits(NSString *place, void (^single)(void), void (^twice)(void));
 BOOL SGTapWaiting(void);
 // Does what is set for a place.
 void SGTapPerform(NSString *place, SGTapKind kind);
-// A hold a bar recognized itself: its haptic, and the action.
+// A hold or swipe a bar recognized itself: its haptic, and the action.
 void SGTapHeld(NSString *place);
+void SGTapSwiped(NSString *place, SGTapKind kind);
 
 // The hold on `view`, and its taps too when it is one of Spotify's items (TabRoute.m), not a control, which says its own to
 // SGTapWaits. Again on every pass of the bar, as `place` can change and Spotify adds its recognizers later.

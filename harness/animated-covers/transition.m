@@ -44,15 +44,18 @@ UIView *SGRPlayerOpeningStill(UIImage *image, CGRect bounds) { return nil; }
 BOOL SGRPlayerWantsStill(void) { return NO; }
 void SGRPlayerOpeningCoverChanged(UIView *overlay, BOOL opening) {}
 CGRect SGRPlayerOpeningCoverIn(UIView *host) { return CGRectNull; }
+UIView *SGRPlayerOpeningHeaderIn(UIView *host) { return nil; }
 void SGRPlayerLandOpeningCover(UIView *host) {}
 CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) { return CGRectNull; }
 void SGRPlayerSetCoverHidden(BOOL hidden) {}
 CGFloat SGRPlayerCoverScale(void) { return 1; }
 CGFloat SGRPlayerCoverRadius(void) { return 12; }
+CGFloat SGRPlayerCoverRadiusFor(CGFloat side, BOOL thumbnail) { return thumbnail ? 8 : 12; }
 BOOL SGRPlayerCoverHidden(void) { return NO; }
 SGRArtworkField *SGRPlayerField(void) { return nil; }
 void SGRPlayerFieldMorphChanged(id morph, BOOL active) {}
 BOOL SGRPlayerBackdropShowing(void) { return NO; }
+CALayer *SGRPlayerMorphBackdrop(UIView *container, CGFloat *feather) { return nil; }
 UIImage *SGCurrentArtwork(void) { return [UIImage systemImageNamed:@"square.fill"]; }
 NSNotificationName const SGCurrentArtworkDidChange = @"fixture.picture";
 

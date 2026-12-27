@@ -12,6 +12,8 @@
 #import "Core/SGCounterStore.h"
 #import "Shared/LocalFiles/LocalAudioImport.h"
 #import "Settings/SGModPage.h"
+#import "Settings/SGPageStyle.h"
+#import "Settings/SGRestartBar.h"
 #import "Settings/SGSettingsIndex.h"
 #import "Settings/SGSettingsSearch.h"
 #import "Shared/Player/PlayerSettings.h"
@@ -625,6 +627,47 @@ static void checkSearchMargins(SGModPage *page) {
     HARNESS_CHECK(fabs(frame.size.width - wide) <= 0.5);
 }
 
+@interface _TtC22NowPlaying_BarPageImplP33_CCC0D2EEA6D4725EECD8965E8C38C86D20TouchPassthroughView : UIView
+@end
+@implementation _TtC22NowPlaying_BarPageImplP33_CCC0D2EEA6D4725EECD8965E8C38C86D20TouchPassthroughView
+@end
+
+static void checkPlayerMotion(SGModPage *page) {
+    UINavigationController *nav = page.navigationController;
+    UITableView *table = page.tableView;
+    UIView *field = SGSettingsSearchField(page).field.superview.superview;
+    nav.additionalSafeAreaInsets = UIEdgeInsetsMake(0, 0, 147, 0);
+    [nav.view layoutIfNeeded];
+    CGFloat top = CGRectGetMaxY(nav.view.bounds) - nav.view.safeAreaInsets.bottom;
+    UIView *player = [[_TtC22NowPlaying_BarPageImplP33_CCC0D2EEA6D4725EECD8965E8C38C86D20TouchPassthroughView alloc]
+                      initWithFrame:CGRectMake(0, top, nav.view.bounds.size.width, 64)];
+    [nav.view addSubview:player];
+    __block CGFloat drop = 0;
+    SGPlayerBarDrop = ^CGFloat { return drop; };
+    for (NSNumber *pending in @[@NO, @YES]) {
+        if (pending.boolValue) SGSetFlagOverride(SGRBarAddFlag, @YES);
+        HARNESS_AWAIT((SGRestartBarRoom(table) > 0) == pending.boolValue);
+        [SGSettingsSearchField(page) layoutSearch];
+        UIView *restart = nil;
+        for (UIView *view in nav.view.subviews)
+            if ([view isKindOfClass:NSClassFromString(@"SGRestartBar")]) restart = view;
+        HARNESS_CHECK((restart != nil) == pending.boolValue);
+        CGFloat content = table.contentInset.bottom, indicator = table.verticalScrollIndicatorInsets.bottom;
+        for (NSNumber *shift in @[@64, @0]) {
+            drop = shift.doubleValue;
+            SGPlayerBarMoved();
+            if (restart) HARNESS_CHECK(fabs(CGRectGetMaxY(restart.frame) - (top + drop - 8)) <= 0.5);
+            CGFloat below = restart ? CGRectGetMinY(restart.frame) : top + drop;
+            HARNESS_CHECK(fabs(CGRectGetMaxY(field.frame) - (below - 8)) <= 0.5);
+            HARNESS_CHECK(table.contentInset.bottom == content && table.verticalScrollIndicatorInsets.bottom == indicator);
+        }
+    }
+    SGPlayerBarDrop = nil;
+    SGSetFlagOverride(SGRBarAddFlag, nil);
+    [player removeFromSuperview];
+    nav.additionalSafeAreaInsets = UIEdgeInsetsZero;
+}
+
 @interface SearchScene : UIResponder <UIWindowSceneDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @end
@@ -697,6 +740,7 @@ static void checkSearchMargins(SGModPage *page) {
         search.active = NO;
         HARNESS_AWAIT(!results.window && !search.transitionCoordinator);
         checkSearchMargins(page);
+        if (redesign) checkPlayerMotion(page);
         printf("PASS settings search tint: %s, cached and active, preferences and theme, Clear\n", key.UTF8String);
         exit(0);
     });

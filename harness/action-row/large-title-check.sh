@@ -14,16 +14,15 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST
-for f in Kit/SGRScrolledTitle Album/AlbumField; do
+for f in Kit/SGRScrolledTitle Album/AlbumField Artist/ArtistField; do
     "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/$f.x" > "$OUT/${f##*/}.m"
 done
 sed -n '/^UIView \*SGRPlaylistPageOf(/,/^}/p' "$SRC/Redesigned/Playlist/PlaylistHeader.x" > "$OUT/pages.inc"
-sed -n '/^static NSString \*const kPageIdentifier =/p; /^UIView \*SGRArtistPageOf(/,/^}/p' "$SRC/Redesigned/Artist/ArtistField.x" >> "$OUT/pages.inc"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -Wno-deprecated-declarations \
     -I"$SRC" -I"$SRC/Redesigned/Kit" -I"$SRC/Redesigned/Album" -I"$OUT" \
-    "$HERE/large-title-check.m" "$OUT/SGRScrolledTitle.m" "$OUT/AlbumField.m" \
+    -I"$SRC/Redesigned/Artist" "$HERE/large-title-check.m" "$OUT/SGRScrolledTitle.m" "$OUT/AlbumField.m" "$OUT/ArtistField.m" \
     "$SRC/Core/SGViewTree.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLog.m" \
     -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
     -o "$APP/Contents/MacOS/large-title-check"

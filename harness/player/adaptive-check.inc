@@ -254,8 +254,14 @@ static void checkQueueColumnCover(UIView *overlay, UIView *host) {
                 SGRPlayerToggleLyrics();
                 HARNESS_CHECK(getenv("HARNESS_NO_LYRICS") ? SGRPlayerQueueSideShown() : SGRPlayerLyricsOpen());
                 if (!getenv("HARNESS_NO_LYRICS")) {
+                    SGModRow *background = SGRLyricsBackgroundRow();
+                    background.chosen(2);
+                    HARNESS_CHECK(SGRPlayerTwoColumns() && SGRPlayerField().fullBleedBackdrop);
                     queue.onTap();
+                    HARNESS_CHECK(!SGRPlayerField().fullBleedBackdrop);
                     SGRPlayerToggleLyrics();
+                    HARNESS_CHECK(SGRPlayerField().fullBleedBackdrop);
+                    background.chosen(0);
                     HARNESS_AWAIT(stage.subviews.count == 1 && !list.window && stage.subviews.firstObject.alpha == 1);
                     HARNESS_CHECK(!(queue.accessibilityTraits & UIAccessibilityTraitSelected) && stage.userInteractionEnabled);
                 }

@@ -8,6 +8,9 @@
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRLogoMotion.h"
 #import "Redesigned/Kit/SGRLogoTrim.h"
+#import "Redesigned/Album/Album.h"
+#import "Artist.h"
+#import "ArtistLogoEffect.h"
 
 static NSString *chooseTitle(void) { return SGL(@"settings.artist.logo.choose", @"Choose Logo"); }
 static NSString *automaticTitle(void) { return SGL(@"settings.artist.logo.automatic", @"Use Automatic"); }
@@ -50,6 +53,172 @@ static const CGFloat minimumStageHeight = 104;
 }
 @end
 
+// One effect drawn still over the logo being edited, as the header fits it, on the page's own field.
+@interface SGRLogoShaderThumb : UIView
+@property (nonatomic, readonly) SGRLogoEffectView *effectView;
+@property (nonatomic, readonly) UIImageView *plain;
+@property (nonatomic, strong) UIImage *image;
+@end
+@implementation SGRLogoShaderThumb
+static const CGFloat kThumbWidth = 96, kThumbHeight = 40, kThumbInset = 6;
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.layer.cornerRadius = 10;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.clipsToBounds = YES;
+    _plain = [UIImageView new];
+    _plain.contentMode = UIViewContentModeScaleAspectFit;
+    _plain.tintColor = UIColor.whiteColor;
+    [self addSubview:_plain];
+    _effectView = [SGRLogoEffectView new];
+    _effectView.shown = YES;
+    __weak SGRLogoShaderThumb *weakSelf = self;
+    _effectView.drawn = ^{
+        SGRLogoShaderThumb *thumb = weakSelf;
+        if (thumb) thumb->_plain.hidden = thumb->_effectView.effect != SGRLogoEffectOff;
+    };
+    [self addSubview:_effectView];
+    [NSLayoutConstraint activateConstraints:@[[self.widthAnchor constraintEqualToConstant:kThumbWidth],
+                                              [self.heightAnchor constraintEqualToConstant:kThumbHeight]]];
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    SGRLogoEffect effect = _effectView.effect;
+    CGFloat margin = SGRLogoEffectMargin(effect);
+    CGRect room = CGRectInset(self.bounds, kThumbInset, kThumbInset);
+    _plain.frame = room;
+    _plain.image = _image;
+    _effectView.frame = CGRectInset(room, -margin, -margin);
+    CGSize size = _image.size;
+    BOOL off = effect == SGRLogoEffectOff || size.width <= 0 || size.height <= 0;
+    _effectView.hidden = off;
+    if (off) {
+        _plain.hidden = NO;
+        [_effectView showImage:nil frame:CGRectZero room:CGRectZero ink:nil paper:NO];
+        return;
+    }
+    CGRect inner = CGRectInset(_effectView.bounds, margin, margin);
+    CGFloat fit = MIN(inner.size.width / size.width, inner.size.height / size.height);
+    CGRect frame = CGRectMake(CGRectGetMidX(inner) - size.width * fit / 2, CGRectGetMidY(inner) - size.height * fit / 2, size.width * fit, size.height * fit);
+    UIColor *ink = _image.renderingMode == UIImageRenderingModeAlwaysTemplate ? _plain.tintColor : nil;
+    [_effectView showImage:_image frame:frame room:inner ink:ink paper:NO];
+}
+@end
+
+// Every logo effect over the logo being edited, found by name, and whether its light follows the tilt.
+@interface SGRLogoShaderPicker : UITableViewController <UISearchResultsUpdating>
+@property (nonatomic, strong) UIImage *sample;
+@property (nonatomic, strong) UIColor *field;
+@property (nonatomic) SGRLogoEffect chosen;
+@property (nonatomic, copy) void (^picked)(SGRLogoEffect effect);
+@end
+@implementation SGRLogoShaderPicker {
+    NSArray<NSString *> *_names;
+    NSArray<NSNumber *> *_shown;
+}
+static NSString *const kShaderCell = @"shader", *const kTiltCell = @"tilt";
+static const NSInteger kThumbTag = 1, kNameTag = 2;
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.title = SGL(@"studio.logo.shader", @"Logo shader");
+    _names = SGRLogoEffectNames();
+    [self filter:nil];
+    [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:kShaderCell];
+    [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:kTiltCell];
+    UISearchController *search = [[UISearchController alloc] initWithSearchResultsController:nil];
+    search.searchResultsUpdater = self;
+    search.obscuresBackgroundDuringPresentation = NO;
+    search.searchBar.placeholder = SGL(@"studio.logo.shader.search", @"Search shaders");
+    self.navigationItem.searchController = search;
+    self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    self.definesPresentationContext = YES;
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:SGL(@"common.done", @"Done")
+        style:UIBarButtonItemStyleDone target:self action:@selector(done)];
+}
+- (void)done { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)filter:(NSString *)text {
+    NSMutableArray<NSNumber *> *shown = [NSMutableArray array];
+    [_names enumerateObjectsUsingBlock:^(NSString *name, NSUInteger i, BOOL *stop) {
+        if (!text.length || [name localizedStandardContainsString:text]) [shown addObject:@(i)];
+    }];
+    _shown = shown;
+}
+- (void)updateSearchResultsForSearchController:(UISearchController *)search {
+    [self filter:[search.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]];
+    [self.tableView reloadData];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    return section == 0 ? _shown.count : 1;
+}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    if (path.section == 1) {
+        UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:kTiltCell forIndexPath:path];
+        UIListContentConfiguration *content = cell.defaultContentConfiguration;
+        content.text = SGL(@"settings.artist.logo_tilt.title", @"Reacts to tilt");
+        content.secondaryText = SGL(@"settings.artist.logo_tilt.subtitle", @"The logo effect’s light moves as you tilt the phone");
+        cell.contentConfiguration = content;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        UISwitch *toggle = [UISwitch new];
+        toggle.on = SGEnabled(SGRKeyArtistLogoTilt);
+        toggle.accessibilityLabel = content.text;
+        [toggle addTarget:self action:@selector(tilt:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        return cell;
+    }
+    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:kShaderCell forIndexPath:path];
+    SGRLogoEffect effect = (SGRLogoEffect)_shown[path.row].integerValue;
+    SGRLogoShaderThumb *thumb = [cell.contentView viewWithTag:kThumbTag];
+    UILabel *name = [cell.contentView viewWithTag:kNameTag];
+    if (!thumb) {
+        thumb = [SGRLogoShaderThumb new];
+        thumb.tag = kThumbTag;
+        name = [UILabel new];
+        name.tag = kNameTag;
+        name.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        name.adjustsFontForContentSizeCategory = YES;
+        name.numberOfLines = 0;
+        for (UIView *view in @[thumb, name]) {
+            view.translatesAutoresizingMaskIntoConstraints = NO;
+            [cell.contentView addSubview:view];
+        }
+        UILayoutGuide *margins = cell.contentView.layoutMarginsGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [thumb.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+            [thumb.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
+            [thumb.topAnchor constraintGreaterThanOrEqualToAnchor:margins.topAnchor],
+            [name.leadingAnchor constraintEqualToAnchor:thumb.trailingAnchor constant:14],
+            [name.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+            [name.topAnchor constraintGreaterThanOrEqualToAnchor:margins.topAnchor],
+            [name.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
+        ]];
+    }
+    thumb.backgroundColor = self.field ?: UIColor.blackColor;
+    thumb.image = self.sample;
+    thumb.effectView.effect = effect;
+    [thumb setNeedsLayout];
+    name.text = _names[effect];
+    cell.accessoryType = effect == self.chosen ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    cell.accessibilityLabel = name.text;
+    cell.accessibilityTraits = effect == self.chosen ? UIAccessibilityTraitSelected : UIAccessibilityTraitNone;
+    return cell;
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [table deselectRowAtIndexPath:path animated:YES];
+    if (path.section != 0) return;
+    self.chosen = (SGRLogoEffect)_shown[path.row].integerValue;
+    if (self.picked) self.picked(self.chosen);
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+- (void)tilt:(UISwitch *)toggle {
+    SGSetEnabled(SGRKeyArtistLogoTilt, toggle.on);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRArtistLookDidChange object:nil];
+    if (self.picked) self.picked(self.chosen);
+}
+@end
+
 @interface SGRArtistLogoSheet : UIViewController <PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
 @property (nonatomic, strong) SGArtistLogoEdit *edit;
 @property (nonatomic, copy) NSString *artist;
@@ -78,6 +247,7 @@ static const CGFloat minimumStageHeight = 104;
     UISlider *_scale, *_offset;
     UISlider *_x, *_y;
     UIButton *_effect;
+    UIButton *_shader;
     SGArtworkDesign _design;
     UIImageView *_coverPreview;
     NSData *_albumPNG;
@@ -419,6 +589,7 @@ static const CGFloat minimumStageHeight = 104;
     } else {
         [self logoStage];
         [self logoControls];
+        [self shaderControls];
     }
     _scale = [self slider:SGL(@"settings.artist.logo.scale", @"Scale") minimum:SGArtworkMinScale maximum:SGArtworkMaxScale];
     _x = [self slider:SGL(@"studio.x", @"Horizontal focus") minimum:0 maximum:1];
@@ -479,6 +650,43 @@ static const CGFloat minimumStageHeight = 104;
     _look.color = _color.selectedColor;
     _tint.selectedSegmentIndex = UISegmentedControlNoSegment;
     [self adjust];
+}
+// The logo effect the page this logo goes on draws it with: an album's follows the artist pick while it is on.
+- (SGRLogoEffect)shaderInForce {
+    return self.albumURI ? SGRAlbumLogoEffect() : SGRArtistLogoEffect();
+}
+- (void)shaderControls {
+    [self label:SGL(@"studio.logo.shader", @"Logo shader")];
+    _shader = [self button:@"" symbol:@"sparkles" action:@selector(chooseShader)];
+}
+- (void)showShader {
+    UIButtonConfiguration *config = _shader.configuration;
+    config.title = SGRLogoEffectNames()[[self shaderInForce]];
+    _shader.configuration = config;
+    SGRLogoEffectApply(_preview, [self shaderInForce]);
+}
+- (void)chooseShader {
+    if (self.presentedViewController) return;
+    SGRLogoShaderPicker *picker = [[SGRLogoShaderPicker alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    picker.sample = _preview.titleImageView.image;
+    picker.field = self.field;
+    picker.chosen = [self shaderInForce];
+    __weak typeof(self) weak = self;
+    BOOL album = self.albumURI != nil;
+    picker.picked = ^(SGRLogoEffect effect) {
+        if (album && effect == SGRLogoEffectOff) SGSetEnabled(SGRKeyAlbumLogoEffect, NO);
+        else {
+            if (effect != SGRArtistLogoEffect()) SGSetInt(SGRKeyArtistLogoEffect, effect);
+            if (album) SGSetEnabled(SGRKeyAlbumLogoEffect, YES);
+        }
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRArtistLookDidChange object:nil];
+        [weak showShader];
+    };
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:picker];
+    navigation.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
+    navigation.sheetPresentationController.prefersGrabberVisible = YES;
+    SGPresentDark(navigation);
+    [self presentViewController:navigation animated:YES completion:nil];
 }
 - (void)selectTint {
     _look.color = nil;
@@ -607,6 +815,7 @@ static const CGFloat minimumStageHeight = 104;
     SGRStopLogo(_preview);
     [_preview showTitleImage:image trimRect:ink adjustments:adjustments];
     SGRPlayLogo(_preview, _look, _design, _draft, SGRAccent());
+    [self showShader];
 }
 - (void)setSubmitting:(BOOL)submitting {
     _submitting = submitting;

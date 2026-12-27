@@ -23,6 +23,7 @@ static SGModRow *sizeRow(NSString *title, SGRLyricsPlace place) {
 // is read back into them; their own changes are not, so a slider is never reloaded under the finger.
 @interface SGRLyricsStyleSheet : SGModPage
 @property (nonatomic, readonly) CGFloat fittedHeight;   // the table's content once laid out, 0 before
+@property (nonatomic, weak) SGModSection *placesSection;
 @end
 
 @implementation SGRLyricsStyleSheet {
@@ -57,13 +58,16 @@ static SGModRow *sizeRow(NSString *title, SGRLyricsPlace place) {
 }
 
 - (void)lookChanged:(NSNotification *)note {
-    SGModSection *places = self.sections.lastObject;
+    SGModSection *places = self.placesSection;
     NSArray *names = SGRLyricsSizeNames();
-    BOOL resized = ![places.rows.firstObject.menu isEqualToArray:names];
+    BOOL resized = places && ![places.rows.firstObject.menu isEqualToArray:names];
     if (resized) for (SGModRow *row in places.rows) row.menu = names;
     if (note.object != self) [self.tableView reloadData];
-    else if (resized) [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:[self.sections indexOfObject:places]]
-                                   withRowAnimation:UITableViewRowAnimationNone];
+    else if (resized) {
+        NSUInteger index = [self.sections indexOfObject:places];
+        if (index != NSNotFound) [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:index]
+                                               withRowAnimation:UITableViewRowAnimationNone];
+    }
 }
 
 - (void)close {
@@ -159,14 +163,20 @@ static void presentStyleSheet(UIViewController *owner) {
             SGRSetLyricsLook(look, nil);
         }),
     ];
+    SGModSection *placesSection = SGNotedSection(SGL(@"settings.lyricslook.place.header", @"Size in each place"),
+                                                 places, placesFooter);
+    SGModRow *reset = SGEraseRow(SGL(@"common.reset", @"Reset"), nil, ^{
+        SGRResetLyricsLook(nil);
+    });
     SGRLyricsStyleSheet *page = [[SGRLyricsStyleSheet alloc] initWithTitle:SGL(@"settings.lyricslook.adjust", @"Adjust style") intro:nil
                                                                  sections:@[SGNotedSection(SGL(@"settings.lyricslook.lines", @"Lines"), sliders[0], note),
                                                                             SGNotedSection(SGL(@"settings.lyricslook.words", @"Words"), sliders[1], footer),
                                                                             SGNotedSection(SGL(@"settings.lyricslook.harmony", @"Backing vocals"), sliders[2], nil),
                                                                             SGNotedSection(nil, follow, nil),
-                                                                            SGNotedSection(SGL(@"settings.lyricslook.place.header", @"Size in each place"),
-                                                                                           places, placesFooter)]
+                                                                            placesSection,
+                                                                            SGSection(nil, @[reset])]
                                                                    footer:nil];
+    page.placesSection = placesSection;
     sheetPage = page;
     page.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose
                                                                                           target:page action:@selector(close)];
@@ -188,6 +198,10 @@ static void presentStyleSheet(UIViewController *owner) {
     sheet.prefersGrabberVisible = YES;
     sheet.prefersScrollingExpandsWhenScrolledToEdge = NO;   // a slider dragged near the top does not grow it
     [owner presentViewController:nav animated:YES completion:nil];
+}
+
+void SGRPresentLyricsStyleSheet(UIViewController *owner) {
+    presentStyleSheet(owner);
 }
 
 #pragma mark - the page
@@ -433,10 +447,11 @@ static SGModSection *colorSection(void) {
 }
 
 UIViewController *SGRLyricsSettingsPage(NSString *title, NSArray<SGModSection *> *sections) {
-    SGModRow *rhymes = SGOptionRow(SGL(@"settings.lyrics.rhymes.title", @"Highlight English rhymes"),
-                                   SGL(@"settings.lyrics.rhymes.subtitle", @"Underline rhyming words at the ends of nearby lines"),
+    SGModRow *rhymes = SGOptionRow(SGL(@"settings.lyrics.rhymes.title", @"Highlight rhymes"),
+                                   SGL(@"settings.lyrics.rhymes.subtitle", @"Highlight rhyming words across nearby lines in matching colors"),
                                    SGRKeyLyricsRhymes);
     rhymes.changed = ^(BOOL on) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRLyricsRhymesDidChangeNotification object:nil];
         [NSNotificationCenter.defaultCenter postNotificationName:SGRLyricsStyleDidChangeNotification object:nil];
     };
     SGModRow *study = SGOptionRow(SGL(@"settings.lyrics.study.title", @"Word study"),

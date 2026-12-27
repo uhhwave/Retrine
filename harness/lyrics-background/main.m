@@ -55,7 +55,7 @@ int main(void) {
         };
         [defaults setVolatileDomain:invalid forName:NSArgumentDomain];
         SGLyricsBackgroundStyle clamped = SGLyricsBackgroundRead(prefix);
-        check(clamped.mode == 4 && clamped.darkness == .85 && clamped.blur == 0 && clamped.color == 0, @"stored values clamp to their bounds");
+        check(clamped.mode == 7 && clamped.darkness == .85 && clamped.blur == 0 && clamped.color == 0, @"stored values clamp to their bounds");
         check([[defaults volatileDomainForName:NSArgumentDomain] isEqual:invalid], @"reading does not mutate preferences");
         [defaults setVolatileDomain:@{
             [prefix stringByAppendingString:@".mode"]: @"bad",
@@ -82,7 +82,7 @@ int main(void) {
         check(other != sharp && CGImageGetWidth(other) == 320, @"raster size separates cached images");
         CGImageRelease(other);
 
-        for (SGLyricsBackgroundMode mode = 0; mode <= 4; mode++) {
+        for (SGLyricsBackgroundMode mode = 0; mode <= SGLyricsBackgroundMaxMode; mode++) {
             SGLyricsBackgroundStyle style = {mode, 0, 20, 0x336699};
             CFAbsoluteTime at = CFAbsoluteTimeGetCurrent();
             CGImageRef image = SGLyricsBackgroundCreate(detailed, CGSizeMake(1200, 1600), style);
@@ -118,6 +118,24 @@ int main(void) {
               && channel(blueGradient, 320, 2) > 250 && channel(blueGradient, 320, 0) < 5,
               @"gradient colors come from the actual album, not a preset palette");
         style = sharpStyle;
+        style.mode = SGLyricsBackgroundMesh;
+        CGImageRef redMesh = SGLyricsBackgroundCreate(red, size, style);
+        CGImageRef blueMesh = SGLyricsBackgroundCreate(blue, size, style);
+        check(channel(redMesh, 320, 0) > channel(redMesh, 320, 2) &&
+              channel(blueMesh, 320, 2) > channel(blueMesh, 320, 0) &&
+              channel(redMesh, 320, 0) != channel(redMesh, 96, 0), @"mesh blends radial fields from the actual album colors");
+        CGImageRelease(redMesh); CGImageRelease(blueMesh);
+        style.mode = SGLyricsBackgroundVignette;
+        CGImageRef vignette = SGLyricsBackgroundCreate(red, size, style);
+        check(channel(vignette, 320, 0) > 250 && channel(vignette, 0, 0) < 150, @"vignette darkens edges but preserves center");
+        CGImageRelease(vignette);
+        style.mode = SGLyricsBackgroundPureBlack;
+        CGImageRef black = SGLyricsBackgroundCreate(red, size, style);
+        style.darkness = .85;
+        CGImageRef same = SGLyricsBackgroundCreate(blue, size, style);
+        check(same == black, @"OLED ignores cover and darkness in the render cache");
+        CGImageRelease(black); CGImageRelease(same);
+        style = sharpStyle;
         style.darkness = .85;
         CGImageRef dark = SGLyricsBackgroundCreate(red, size, style);
         check(abs((int)channel(dark, 320, 0) - 38) <= 1, @"85 percent darkening has the expected brightness");
@@ -126,10 +144,17 @@ int main(void) {
         SGLyricsBackgroundStyle fallback = sharpStyle;
         fallback.darkness = .45;
         check([SGLyricsBackgroundIdentity(style) isEqual:SGLyricsBackgroundIdentity(fallback)], @"non-finite style normalizes before identity");
-        for (NSInteger mode = 0; mode <= 4; mode++) {
+        for (NSInteger mode = 0; mode <= SGLyricsBackgroundMaxMode; mode++) {
             style = (SGLyricsBackgroundStyle){mode, 0, 20, 0x336699};
             CGImageRef empty = SGLyricsBackgroundCreate(NULL, size, style);
-            check(channel(empty, 320, 0) == (mode == 4 ? 0x33 : 0x18)
+            if (mode == SGLyricsBackgroundPureBlack) {
+                NSData *data = pixels(empty);
+                const uint8_t *p = data.bytes;
+                BOOL opaqueBlack = YES;
+                for (NSUInteger i = 0; i < data.length; i += 4)
+                    opaqueBlack &= !p[i] && !p[i+1] && !p[i+2] && p[i+3] == 255;
+                check(opaqueBlack, @"OLED is opaque black throughout");
+            } else check(channel(empty, 320, 0) == (mode == 4 ? 0x33 : 0x18)
                   && channel(empty, 320, 2) == (mode == 4 ? 0x99 : 0x1B), @"no cover is safe; Solid still uses the chosen color");
             CGImageRelease(empty);
         }

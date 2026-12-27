@@ -458,7 +458,33 @@ static void checkTurns(CGSize launch, CGSize turned) {
     closePage(page);
 }
 
+@interface DetachedHome : UIView
+@property (nonatomic) BOOL inspected;
+@property (nonatomic) BOOL visitedResponder;
+@end
+@implementation DetachedHome
+- (UIResponder *)nextResponder {
+    _visitedResponder = YES;
+    return super.nextResponder;
+}
+- (NSArray<UIView *> *)subviews {
+    _inspected = YES;
+    return super.subviews;
+}
+@end
+
 static void checkWindows(void) {
+    DetachedHome *offscreen = [DetachedHome new];
+    offscreen.inspected = NO;
+    UIView *unshown = nil;
+    HARNESS_CHECK(!shownPage(offscreen, &unshown) && !offscreen.inspected);
+    UIViewController *other = [UIViewController new];
+    UICollectionViewCell *row = [UICollectionViewCell new];
+    [offscreen addSubview:other.view];
+    [other.view addSubview:row];
+    offscreen.visitedResponder = NO;
+    SGRHomeContentChanged(row);
+    HARNESS_CHECK(!offscreen.visitedResponder);
     HarnessHomePage *page = openPage(kPortrait, YES);
     for (NSUInteger i = 0; i < sizeof kWindows / sizeof kWindows[0]; i++) {
         resize(page, kWindows[i]);
@@ -1029,6 +1055,11 @@ static SGRThemePalette *themeForPill(UIView *view) {
     return [view isKindOfClass:SGRHomeGlassHolder.class] ? (id)pillTheme : nil;
 }
 
+@interface _TtCO22Reprise_LiquidGlassKit11LiquidGlass13ChipGlassView : UIView
+@end
+@implementation _TtCO22Reprise_LiquidGlassKit11LiquidGlass13ChipGlassView
+@end
+
 static UIControl *filterChip(NSString *identifier, NSString *title, NSMutableArray *actions) {
     UIControl *chip = [UIControl new];
     chip.accessibilityIdentifier = identifier;
@@ -1058,9 +1089,11 @@ static void checkRadioShelf(void) {
     UIView *shelf = SGFirstView(list, ^BOOL(UIView *view) { return [view.accessibilityIdentifier isEqual:@"radio.shelf"]; });
     HARNESS_CHECK(shelf.window && CGRectGetMaxY(shelf.frame) == 0 && shelf.bounds.size.width == list.bounds.size.width);
     HARNESS_CHECK(list.contentInset.top == initial + 180);
+    HARNESS_CHECK(list.contentOffset.y == -list.adjustedContentInset.top);
     SGSetInt(SGRKeyRadioPlacement, SGRRadioTab);
     [NSNotificationCenter.defaultCenter postNotificationName:SGRRadioPlacementChanged object:nil];
     HARNESS_CHECK(!shelf.superview && list.contentInset.top == initial);
+    HARNESS_CHECK(list.contentOffset.y == -list.adjustedContentInset.top);
     for (Class controller in @[_TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController.class,
                                _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController.class]) {
         arrive(page, @[]);
@@ -1156,6 +1189,7 @@ static void checkQuickFollowing(void) {
     HARNESS_CHECK(filterAction(@"Abonnements").state == UIMenuElementStateOff);
     following.selected = YES;
     HARNESS_CHECK(filterAction(@"Abonnements").state == UIMenuElementStateOn);
+    HARNESS_CHECK(filterAction(@"Music").state == UIMenuElementStateOff);
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setBool:YES forKey:SGRKeyHomeFollowingButton];
@@ -1905,7 +1939,246 @@ static void checkFridayListReplaced(void) {
 }
 @end
 
+static void checkShowcaseShortcuts(void) {
+    UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
+    layout.itemSize = CGSizeMake(176, 48);
+    layout.sectionInset = UIEdgeInsetsMake(0, 16, 0, 16);
+    layout.minimumLineSpacing = layout.minimumInteritemSpacing = 8;
+    UICollectionView *grid = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 392, 216) collectionViewLayout:layout];
+    grid.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    grid.traitOverrides.displayScale = 2;
+    [grid registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"cell"];
+    HarnessFeedList *source = [HarnessFeedList new];
+    NSMutableArray<HarnessCellContent> *tiles = [NSMutableArray array];
+    for (NSInteger i = 0; i < 8; i++) {
+        [tiles addObject:^(UIView *content) {
+            UIButton *tile = addCard(content, @"Shortcut.Card.Home", @"Mix", content.bounds, [UIImageView new]);
+            tile.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        }];
+    }
+    source.items = tiles;
+    grid.dataSource = source;
+    [host().view addSubview:grid];
+    [grid layoutIfNeeded];
+    drainMainQueue();
+    [grid layoutIfNeeded];
+    HARNESS_CHECK(grid.visibleCells.count == 8 && grid.dataSource == source);
+    NSMutableDictionary<NSNumber *, NSMutableSet *> *rows = [NSMutableDictionary dictionary];
+    for (UICollectionViewCell *cell in grid.visibleCells) {
+        NSNumber *y = @(CGRectGetMinY(cell.frame));
+        if (!rows[y]) rows[y] = [NSMutableSet set];
+        [rows[y] addObject:@(CGRectGetMinX(cell.frame))];
+    }
+    HARNESS_CHECK(rows.count == 2);
+    for (NSSet *columns in rows.allValues) HARNESS_CHECK(columns.count == 4);
+    [grid removeFromSuperview];
+    puts("PASS Showcase cold launch: two rows of four shortcuts");
+}
+
+static void checkAlternateLayout(NSInteger layout) {
+    BOOL focus = layout == 2, gallery = layout == 3;
+    CGSize size = focus ? CGSizeMake(140, 194) : gallery ? CGSizeMake(257, 321) : CGSizeMake(335, 208);
+    UIView *shelf = harnessTopPicksShelf(CGRectMake(0, 0, 390, 400));
+    UIImageView *source = [UIImageView new];
+    UIButton *card = addCard(shelf, @"Components.UI.HomeCard", @"Mix", (CGRect){CGPointZero, size}, source);
+    source.image = picture(UIColor.orangeColor);
+    HARNESS_CHECK(SGRHomeStyleLargeCard(card));
+    UIImageView *copy = harnessTopPicksCopy(card);
+    HARNESS_CHECK(copy.image == source.image && CGRectContainsRect(card.bounds, copy.frame));
+    if (!focus && !gallery) {
+        HARNESS_CHECK(copy.frame.origin.x > 120 && copy.frame.size.width == 144);
+        checkShowcaseShortcuts();
+        return;
+    }
+    HARNESS_CHECK(copy.frame.origin.y == (focus ? 8 : 0) && copy.frame.size.width == size.width);
+    HarnessHomePage *page = openPage(kPortrait, YES);
+    page.view.traitOverrides.displayScale = 2;
+    UIStackView *stack = page.element.header.stack;
+    NSMutableArray *actions = [NSMutableArray array];
+    UIControl *all = filterChip(@"home-feed-default", @"All", actions);
+    UIControl *music = filterChip(@"home-feed-music-chip", @"Music", actions);
+    all.selected = YES;
+    music.frame = CGRectMake(80, 0, 60, 44);
+    [stack addSubview:all];
+    [stack addSubview:music];
+    [stack setNeedsLayout];
+    [stack layoutIfNeeded];
+    UISegmentedControl *strip = (id)SGFirstView(page.element.header, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UISegmentedControl.class] && !v.hidden;
+    });
+    HARNESS_CHECK(strip.numberOfSegments == 2 && strip.selectedSegmentIndex == 0);
+    arrive(page, @[cardShelf(kOtherHeading, kOtherCard, size.width, YES, [UIImageView new])]);
+    HARNESS_CHECK(page.feedList.contentInset.top == 16 && page.feedList.contentOffset.y == -page.feedList.adjustedContentInset.top);
+    strip.selectedSegmentIndex = 1;
+    [strip sendActionsForControlEvents:UIControlEventValueChanged];
+    HARNESS_CHECK([actions isEqual:@[@"Music"]]);
+    UIControl *podcasts = filterChip(@"home-feed-podcasts-chip", @"Podcasts", actions);
+    UIControl *books = filterChip(@"home-feed-audiobooks-chip", @"Audiobooks", actions);
+    UIControl *following = filterChip(@"home-feed-music-following-chip", @"Following", actions);
+    UIControl *outgoing = filterChip(@"home-feed-music-following-chip", @"Old Following", actions);
+    UIControl *oldMusic = filterChip(@"home-feed-music-chip", @"Old Music", actions);
+    UIControl *oldPodcasts = filterChip(@"home-feed-podcasts-chip", @"Old Podcasts", actions);
+    podcasts.frame = CGRectMake(160, 0, 60, 44);
+    books.frame = CGRectMake(240, 0, 60, 44);
+    outgoing.frame = CGRectMake(140, 0, 60, 44);
+    oldMusic.frame = music.frame;
+    [stack addSubview:podcasts];
+    [stack addSubview:books];
+    NSArray *base = @[@"All", @"Music", @"Podcasts", @"Audiobooks"];
+    NSArray *expanded = @[@"All", @"Music", @"Following", @"Podcasts", @"Audiobooks"];
+    void (^checkFilters)(NSArray *, NSInteger) = ^(NSArray *titles, NSInteger selected) {
+        [stack setNeedsLayout];
+        [stack layoutIfNeeded];
+        HARNESS_CHECK(!strip.hidden && strip.numberOfSegments == titles.count && strip.selectedSegmentIndex == selected);
+        for (NSUInteger i = 0; i < titles.count; i++)
+            HARNESS_CHECK([strip isEnabledForSegmentAtIndex:i] && [[strip titleForSegmentAtIndex:i] isEqual:titles[i]]);
+    };
+    all.selected = NO;
+    music.selected = YES;
+    checkFilters(base, 1);
+    UIMenu *musicMenu = (id)menuElements().firstObject;
+    UIAction *musicAction = (id)musicMenu.children.firstObject;
+    HARNESS_CHECK([musicAction.title isEqual:@"Music"]);
+    HARNESS_CHECK(!(musicAction.attributes & UIMenuElementAttributesDisabled));
+    [actions removeAllObjects];
+    [musicAction performWithSender:strip target:nil];
+    HARNESS_CHECK([actions isEqual:@[@"Music"]]);
+    void (^tapMusic)(void) = ^{
+        [actions removeAllObjects];
+        strip.selectedSegmentIndex = 1;
+        [strip sendActionsForControlEvents:UIControlEventValueChanged];
+    };
+    following.frame = CGRectMake(20, 0, 0, 44);
+    [stack addSubview:following];
+    following.selected = YES;
+    checkFilters(expanded, 2);
+    following.frame = CGRectMake(-60, 0, 60, 44);
+    checkFilters(expanded, 2);
+    tapMusic();
+    HARNESS_CHECK([actions isEqual:@[@"Following"]]);
+    following.selected = NO;
+    checkFilters(expanded, 1);
+    following.selected = YES;
+    checkFilters(expanded, 2);
+    following.enabled = NO;
+    tapMusic();
+    HARNESS_CHECK(!actions.count);
+    [stack layoutIfNeeded];
+    HARNESS_CHECK(strip.selectedSegmentIndex == 2 && ![strip isEnabledForSegmentAtIndex:1]);
+    following.enabled = YES;
+    checkFilters(expanded, 2);
+    following.hidden = YES;
+    tapMusic();
+    HARNESS_CHECK(!actions.count);
+    following.hidden = NO;
+    following.selected = NO;
+    UIView *row = [UIView new];
+    row.alpha = 0;
+    [stack addSubview:row];
+    for (UIView *chip in @[all, music, following, podcasts, books]) [row addSubview:chip];
+    UIView *musicGlass = [_TtCO22Reprise_LiquidGlassKit11LiquidGlass13ChipGlassView new];
+    UIView *followingGlass = [_TtCO22Reprise_LiquidGlassKit11LiquidGlass13ChipGlassView new];
+    [music addSubview:musicGlass];
+    [following addSubview:followingGlass];
+    music.selected = NO;
+    musicGlass.hidden = YES;
+    oldPodcasts.hidden = YES;
+    oldPodcasts.selected = YES;
+    outgoing.selected = YES;
+    outgoing.enabled = NO;
+    resize(page, CGSizeMake(kPortrait.width - strip.bounds.size.width + 315, kPortrait.height));
+    NSArray *compact = @[@"All", @"Music", @"Following", @"Podcasts"];
+    for (NSNumber *first in @[@YES, @NO]) {
+        for (UIView *old in @[oldMusic, oldPodcasts, outgoing]) {
+            if (first.boolValue) [row insertSubview:old atIndex:0];
+            else [row addSubview:old];
+        }
+        music.frame = CGRectMake(first.boolValue ? -100 : 320, 0, 60, 44);
+        podcasts.frame = CGRectMake(first.boolValue ? 0 : -120, 0, 60, 44);
+        checkFilters(compact, 1);
+        [actions removeAllObjects];
+        strip.selectedSegmentIndex = 2;
+        [strip sendActionsForControlEvents:UIControlEventValueChanged];
+        HARNESS_CHECK([actions isEqual:@[@"Following"]]);
+        followingGlass.hidden = YES;
+        outgoing.enabled = YES;
+        outgoing.selected = NO;
+        checkFilters(compact, 2);
+        strip.selectedSegmentIndex = 3;
+        [strip sendActionsForControlEvents:UIControlEventValueChanged];
+        HARNESS_CHECK([actions isEqual:(@[@"Following", @"Podcasts"])]);
+        followingGlass.hidden = NO;
+        outgoing.enabled = NO;
+        outgoing.selected = YES;
+        musicGlass.hidden = NO;
+        music.selected = YES;
+        checkFilters(compact, 1);
+        strip.selectedSegmentIndex = 1;
+        [strip sendActionsForControlEvents:UIControlEventValueChanged];
+        HARNESS_CHECK([actions.lastObject isEqual:@"Music"]);
+        music.selected = NO;
+        musicGlass.hidden = YES;
+        outgoing.enabled = YES;
+        outgoing.frame = CGRectMake(140, 0, 0, 44);
+        for (NSNumber *staleSelection in @[@NO, @YES]) {
+            outgoing.selected = staleSelection.boolValue;
+            checkFilters(compact, 1);
+            [actions removeAllObjects];
+            strip.selectedSegmentIndex = 2;
+            [strip sendActionsForControlEvents:UIControlEventValueChanged];
+            HARNESS_CHECK([actions isEqual:@[@"Following"]]);
+            followingGlass.hidden = YES;
+            checkFilters(compact, 2);
+            tapMusic();
+            HARNESS_CHECK([actions isEqual:@[@"Following"]]);
+            followingGlass.hidden = NO;
+        }
+        outgoing.frame = CGRectMake(140, 0, 60, 44);
+        outgoing.enabled = NO;
+    }
+    [oldMusic removeFromSuperview];
+    [oldPodcasts removeFromSuperview];
+    [outgoing removeFromSuperview];
+    followingGlass.hidden = YES;
+    [actions removeAllObjects];
+    [musicAction performWithSender:strip target:nil];
+    HARNESS_CHECK([actions isEqual:@[@"Following"]]);
+    followingGlass.hidden = NO;
+    UIMenu *overflow = (id)menuElements().firstObject;
+    UIAction *bookAction = (id)overflow.children.firstObject;
+    HARNESS_CHECK(overflow.children.count == 1 && [bookAction.title isEqual:@"Audiobooks"]);
+    books.enabled = NO;
+    podcasts.enabled = NO;
+    UIControl *newBooks = filterChip(@"home-feed-audiobooks-chip", @"New books", actions);
+    UIControl *newPodcasts = filterChip(@"home-feed-podcasts-chip", @"New podcasts", actions);
+    [row addSubview:newBooks];
+    [row addSubview:newPodcasts];
+    [actions removeAllObjects];
+    [bookAction performWithSender:strip target:nil];
+    strip.selectedSegmentIndex = 3;
+    [strip sendActionsForControlEvents:UIControlEventValueChanged];
+    HARNESS_CHECK([actions isEqual:(@[@"New books", @"New podcasts"])]);
+    [newPodcasts removeFromSuperview];
+    [newBooks removeFromSuperview];
+    books.enabled = YES;
+    podcasts.enabled = YES;
+    [following removeFromSuperview];
+    musicGlass.hidden = NO;
+    podcasts.selected = YES;
+    checkFilters(base, 2);
+    podcasts.selected = NO;
+    all.selected = YES;
+    checkFilters(base, 0);
+    closePage(page);
+}
+
 static void run(void) {
+    NSInteger layout = [NSUserDefaults.standardUserDefaults integerForKey:SGRKeyHomeLayout];
+    if (layout) {
+        withPage(^{ checkAlternateLayout(layout); });
+        printf("PASS Home layout %ld\n", (long)layout);
+        exit(0);
+    }
     BOOL pinned = [NSUserDefaults.standardUserDefaults boolForKey:SGRKeyHomeKeepTitle];
     withPage(^{ checkScrollPill(pinned); });
     if (pinned) {

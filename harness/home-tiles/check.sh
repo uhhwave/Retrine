@@ -19,6 +19,8 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
     "$SRC/Core/SGLog.m" "$SRC/Core/SGViewTree.m" "$SRC/Settings/SGPageStyle.m" "$SRC/../../harness/shared/settings-bars.m" "$SRC/Core/SGLocalize.m" \
     "$SRC/Core/SGPrefs.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGGlass.m" \
+    "$SRC/Redesigned/Home/HomeCinema.m" \
+    "$SRC/Core/SGVisualMode.m" "$SRC/Redesigned/Kit/SGRModeCover.m" \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Foundation \
     -o "$APP/Contents/MacOS/home-tiles-check"
@@ -49,3 +51,5 @@ check -spotifyglass.redesign.glass.tint 3
 check -spotifyglass.redesign.home.shortcutGlass NO
 check -harness.below26 YES
 check -harness.below26 YES -spotifyglass.redesign.legacyglass YES
+sh "$HERE/../launch-catalyst.sh" "$APP" 'PASS Home tiles poster' --args -spotifyglass.redesign.home.layout 1
+check cinema

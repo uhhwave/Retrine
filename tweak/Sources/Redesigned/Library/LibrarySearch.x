@@ -31,7 +31,7 @@ static void capsule(UIView *shape) {
 %hook _TtC28YourLibrary_YourLibraryXImpl21YourLibrarySearchView
 - (void)layoutSubviews {
     %orig;
-    UIView *header = SGRChildOfClass((UIView *)self, NSClassFromString(@"YourLibrary_YourLibraryXImpl.YourLibrarySearchHeaderView"));
+    UIView *header = SGRChildOfClass((UIView *)self, SGClassOnce(NSClassFromString(@"YourLibrary_YourLibraryXImpl.YourLibrarySearchHeaderView")));
     if (!header) return;
     SGRLibraryClearScrim(header);
     UIView *field = SGRFindByIdentifier(header, @"Components.Header.UI.Toolbar.SearchField", &kFieldKey);

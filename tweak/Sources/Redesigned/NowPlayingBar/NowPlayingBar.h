@@ -13,6 +13,7 @@
 // The minimized row's own choice (SGRKeyBarInlineConnect) wins there.
 #define SGRHideBarConnect @"spotifyglass.redesign.hide.barConnect"
 #define SGRHideBarProgress @"spotifyglass.redesign.hide.barProgress"
+#define SGRHideBarCover @"spotifyglass.redesign.hide.barCover"
 extern __weak UIView *sgr_hiddenBarProgress;
 // Whether the card is in the minimized tab bar's row with its device button kept there (NowPlayingBar.x tuckExtras).
 BOOL SGRBarRowKeepsConnect(void);
@@ -21,12 +22,8 @@ BOOL SGRBarRowKeepsConnect(void);
 // as the card goes into the row or leaves it, so both read the same state in one pass.
 void SGRBarPlaceConnect(UIView *bar);
 void SGRBarTrackListeningBanner(UIView *tooltip, BOOL listening);
-// Spotify's own flag for the card's add button. Without an override (the Mini player section's row stores one either
-// way, the All flags page may too) the redesign answers it off at launch (NowPlayingBarSettings.m), so the card ends
-// in play and Next as the Music app's does; a reset to stock shows it.
+// Spotify builds the saved-state button at launch. The redesign controls its visibility in the stack.
 #define SGRBarAddFlag @"ios-feature-nowplayingbar.add_button"
-// Whether the add button is left out: the override's answer where there is one, else hidden unless reset to stock.
-BOOL SGRBarAddHidden(void);
 // The device button kept on the card in the minimized tab bar's row (NowPlayingBar.x), off unless set: by
 // default the row has the cover, the title and play alone, as the Music app's. Read each time the card goes
 // into the row, so a change shows the next time the bar minimizes.
@@ -38,9 +35,45 @@ typedef NS_ENUM(NSInteger, SGRBarArtists) {
     SGRBarArtistsAll, SGRBarArtistsMain, SGRBarArtistsNone,
 };
 #define SGRKeyBarArtists @"spotifyglass.redesign.nowPlayingBar.artists"
-// A Next button after play on the full card, as the Music app's mini player has, on until switched off
-// (NowPlayingBar.x SGRBarNextButton). The minimized row keeps play alone. A change lays the bar out again at once.
+typedef NS_ENUM(NSInteger, SGRBarTitleLines) {
+    SGRBarTitleLinesOne = 0,
+    SGRBarTitleLinesTwo = 1,
+};
+#define SGRKeyBarTitleLines @"spotifyglass.redesign.nowPlayingBar.titleLines"
+typedef NS_ENUM(NSInteger, SGRBarArtistPosition) {
+    SGRBarArtistUnder = 0,
+    SGRBarArtistBeside = 1,
+};
+#define SGRKeyBarArtistPosition @"spotifyglass.redesign.nowPlayingBar.artistPosition"
+typedef NS_ENUM(NSInteger, SGRBarButtonSize) {
+    SGRBarButtonSizeCompact = 0,
+    SGRBarButtonSizeStandard = 1,
+    SGRBarButtonSizeLarge = 2,
+};
+#define SGRKeyBarButtonSize @"spotifyglass.redesign.nowPlayingBar.buttonSize"
 #define SGRKeyBarNextButton @"spotifyglass.redesign.nowPlayingBar.nextButton"
+#define SGRKeyBarControls @"spotifyglass.redesign.nowPlayingBar.controls"
+#define SGRKeyBarInlineControls @"spotifyglass.redesign.nowPlayingBar.inlineControls"
+#define SGRKeyBarInlineTrackDepth @"spotifyglass.redesign.nowPlayingBar.inlineTrackDepth"
+typedef NS_ENUM(NSInteger, SGRBarControls) {
+    SGRBarPlayOnly, SGRBarPlayLike, SGRBarPlayNext, SGRBarPreviousPlayNext,
+};
+static inline BOOL SGRBarLegacyLike(void) {
+    id shown = SGFlagOverride(SGRBarAddFlag);
+    return shown ? [shown boolValue] : SGFlag(SGKeyStock, NO);
+}
+static inline SGRBarControls SGRBarFullControls(void) {
+    NSInteger choice = SGInt(SGRKeyBarControls, NSNotFound);
+    if (choice >= SGRBarPlayOnly && choice <= SGRBarPreviousPlayNext) return choice;
+    if (SGRBarLegacyLike()) return SGRBarPlayLike;
+    return SGEnabled(SGRKeyBarNextButton) ? SGRBarPlayNext : SGRBarPlayOnly;
+}
+static inline BOOL SGRBarFullHasNext(SGRBarControls controls) {
+    // Older installations could enable both Like and Next. Keep both until a preset is chosen.
+    return controls >= SGRBarPlayNext || (controls == SGRBarPlayLike &&
+        SGInt(SGRKeyBarControls, NSNotFound) == NSNotFound && SGEnabled(SGRKeyBarNextButton));
+}
+BOOL SGRBarIsInline(void);
 // The cover's shape on the card; the player's open and close morph from it. A change lays the
 // bar out again at once.
 typedef NS_ENUM(NSInteger, SGRBarArtworkShape) {
@@ -74,6 +107,11 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(UIWindow *window);
 // Spotify hides it for the player's open and close.
 CGRect SGRNowPlayingCardFrameIn(UIView *host, CGFloat *radius);
 UIView *SGRNowPlayingCardSource(UIView **glass);
+#define SGRRadioBarDidChange @"SGRRadioBarDidChange"
+UIView *SGRNowPlayingRadioMini(void);
+#if SG_CLOVER
+UIView *SGRNowPlayingShaderGlass(void);
+#endif
 CGRect SGRLegacyNowPlayingTouchRect(UIView *host);
 UIView *SGRInlineGlassSource(CGFloat *shift);
 void SGRRestoreInlineGlass(void);
@@ -87,3 +125,4 @@ CGRect SGRNowPlayingArtworkFrameIn(UIView *host, CGFloat *radius);
 // (Navbar.h's SGRTabBarInlineSlot); TabBar.x calls it inside its own animation.
 void SGRNowPlayingBarFollowTabBar(void);
 CGFloat SGRNowPlayingInlineHeight(UIWindow *window);
+CGFloat SGRNowPlayingCompactHeight(UIWindow *window, CGFloat available);

@@ -5,7 +5,7 @@
   "uuid": "822de92a98b6334d9b6b32553faa105b",
   "shared_uuid": "fdee4ec0e10e32a0aa1cb91303433175",
   "pixie_version": "1.4",
-  "primary": false,
+  "primary": true,
   "minimum_ios": "15.0",
   "preferred_address": "0x100000000",
   "provenance": {

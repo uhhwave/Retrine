@@ -3,6 +3,7 @@
 #import "Shared/Account/SGAccountScope.h"
 #import "Shared/VitrineDJ/SGDJMessages.h"
 #import "SGPinOrder.h"
+#import "SGRLibraryFilter.h"
 #import "Library.h"
 
 // Local to the installation, not part of a settings export.
@@ -10,6 +11,7 @@ static NSString *const kOrders = @"retrine.library.pinOrder";
 static NSHashTable *lists;
 static dispatch_queue_t updates;
 static NSMutableDictionary<NSString *, NSArray<NSString *> *> *orders;
+static NSMutableDictionary<NSData *, NSNumber *> *removedCounts;
 static NSArray<NSString *> *wholeOrder;
 static SGAccountScope *account;
 
@@ -32,6 +34,7 @@ static void accountChanged(void) {
         SGAccountScope *current = SGAccountScope.current;
         if (account == current) return;
         if (account) [lists removeAllObjects];
+        [removedCounts removeAllObjects];
         account = current;
         wholeOrder = nil;
     }
@@ -80,17 +83,50 @@ static void showOrder(void) {
 %hook SPTEsperantoCosmosTransport
 - (id)callStream:(NSString *)service method:(NSString *)method payload:(NSData *)payload onResponse:(BOOL (^)(NSData *))next {
     if (![method isEqualToString:@"StreamAll"] || ![service isEqualToString:@"spotify.your_library_esperanto.proto.YourLibraryService"]) return %orig;
+    BOOL hideLiked = SGFlag(SGRKeyLibraryHideLikedSongs, NO);
+    BOOL hideEpisodes = SGFlag(SGRKeyLibraryHideYourEpisodes, NO);
+    BOOL hideLocal = SGFlag(SGRKeyLibraryHideLocalFiles, NO);
+    BOOL filtering = hideLiked || hideEpisodes || hideLocal;
     SGPinList kind = SGPinListOf(payload);
-    if (kind == SGPinListOther) return %orig;
-    SGPinnedList *list = [SGPinnedList new];
-    list.kind = kind;
-    list.next = next;
-    @synchronized (lists) {
-        accountChanged();
-        [lists addObject:list];
+    if (!filtering && kind == SGPinListOther) return %orig;
+
+    NSData *listKey = filtering ? SGRLibraryFilterListKey(payload) : nil;
+    uint64_t skip = filtering ? SGRLibraryRequestSkip(payload) : 0;
+    uint64_t priorRemoved = 0;
+    if (filtering && listKey && skip > 0) {
+        @synchronized (lists) {
+            accountChanged();
+            priorRemoved = removedCounts[listKey].unsignedLongLongValue;
+        }
+        if (priorRemoved > 0) {
+            payload = SGRLibraryShiftRequestSkip(payload, priorRemoved) ?: payload;
+        }
     }
+
+    SGPinnedList *list = nil;
+    if (kind != SGPinListOther) {
+        list = [SGPinnedList new];
+        list.kind = kind;
+        list.next = next;
+        @synchronized (lists) {
+            accountChanged();
+            [lists addObject:list];
+        }
+    }
+
     return %orig(service, method, payload, ^BOOL(NSData *answer) {
-        return [answer isKindOfClass:NSData.class] ? [list take:answer replay:NO] : list.next(answer);
+        if (![answer isKindOfClass:NSData.class]) return list ? list.next(answer) : next(answer);
+        NSData *effective = answer;
+        if (filtering) {
+            NSUInteger droppedMain = 0;
+            NSData *filtered = SGRLibraryFilterAnswer(answer, hideLiked, hideEpisodes, hideLocal,
+                                                      skip > 0 ? priorRemoved : 0, &droppedMain, NULL);
+            if (listKey && skip == 0) {
+                @synchronized (lists) { removedCounts[listKey] = @(droppedMain); }
+            }
+            if (filtered) effective = filtered;
+        }
+        return list ? [list take:effective replay:NO] : next(effective);
     });
 }
 %end
@@ -198,8 +234,10 @@ static BOOL accepts(SGPinDrag *drag, UICollectionView *view, NSIndexPath *path) 
     if (!cell || path.section || path.item >= (NSInteger)pinsOf(view).count) return %orig;
     UIDragPreviewParameters *preview = [UIDragPreviewParameters new];
     preview.backgroundColor = UIColor.secondarySystemBackgroundColor;
-    CGRect plate = showsPin(cell) ? CGRectInset(cell.bounds, 8, 2) : CGRectInset(cell.bounds, -6, -6);
-    preview.visiblePath = [UIBezierPath bezierPathWithRoundedRect:plate cornerRadius:12];
+    BOOL listRow = cell.bounds.size.width > 200 && showsPin(cell);
+    CGRect plate = listRow ? CGRectInset(cell.bounds, 8, 2) : CGRectInset(cell.bounds, -4, -4);
+    CGFloat radius = listRow ? 12 : (SGRLibraryLayoutStored() == SGRLibraryLayoutSmallGrid ? 8 : 10);
+    preview.visiblePath = [UIBezierPath bezierPathWithRoundedRect:plate cornerRadius:radius];
     return preview;
 }
 - (BOOL)collectionView:(UICollectionView *)view canHandleDropSession:(id<UIDropSession>)session {
@@ -274,6 +312,7 @@ static NSArray<UIAccessibilityCustomAction *> *movesOf(UICollectionViewCell *cel
     if (!SGRedesignedUI()) return;
     lists = [NSHashTable weakObjectsHashTable];
     orders = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kOrders] mutableCopy] ?: [NSMutableDictionary dictionary];
+    removedCounts = [NSMutableDictionary dictionary];
     updates = dispatch_queue_create("retrine.library.pinOrder", DISPATCH_QUEUE_SERIAL);
     [NSNotificationCenter.defaultCenter addObserverForName:SGAccountDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
         accountChanged();

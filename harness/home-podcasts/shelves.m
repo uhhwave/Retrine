@@ -148,6 +148,15 @@ static void djReuse(void) {
     list.delegate = page;
     [list addSubview:cell];
     UIView *element = cell.contentView.subviews.firstObject;
+    if (SGRHomeLook()) {
+        UIView *shelf = element.subviews.firstObject;
+        HARNESS_CHECK(SGRHomeShelfList(shelf) == list);
+        UIViewController<UICollectionViewDelegate> *detail = (id)[UIViewController new];
+        list.delegate = detail;
+        HARNESS_CHECK(!SGRHomeShelfList(shelf));
+        list.delegate = page;
+        HARNESS_CHECK(SGRHomeShelfList(shelf) == list);
+    }
     [element.subviews.firstObject removeFromSuperview];
     UIView *heading = [Fixture_Home_HeadingElementKit new], *preview = [Fixture_MediumDensityCard new], *dj = [_TtC30Discovery_MediumDensityCardKit9DJMDCView new];
     UIView *lazy = [_TtGC13Element_UIKit15LazyElementViewVV22Discovery_DJElementKit12DJMDCElement5Props_ new];
@@ -177,6 +186,7 @@ typedef UICollectionViewCell *(^ShelfProvider)(UICollectionView *, NSIndexPath *
 @interface ShelfFeedFixture : NSObject
 + (NSObject *)renderer;
 + (BOOL)rejectsScalarRenderer;
++ (BOOL)readsOnlySectionHeads;
 + (id)generation:(NSInteger)phase;
 + (void)publish:(id)generation renderer:(NSObject *)renderer;
 @end
@@ -259,6 +269,7 @@ static void finishShelves(void) {
             return made;
         }];
     HARNESS_CHECK([ShelfFeedFixture rejectsScalarRenderer]);
+    HARNESS_CHECK([ShelfFeedFixture readsOnlySectionHeads]);
     self.renderer = [ShelfFeedFixture renderer];
     self.collectionViewRenderer = self.renderer;
     self.unavailableCase = [NSProcessInfo.processInfo.environment[@"SG_SHELF_CASE"] isEqualToString:@"unavailable"];
@@ -652,7 +663,9 @@ static void waitUntil(BOOL (^condition)(void), NSString *event) {
         [self.list layoutIfNeeded];
         return self.list.visibleCells.count && self.list.contentSize.height == 2688;
     }, @"restore every duplicate from a fully collapsed feed");
+    SGRHomeSelectShelf(@"Hidden shelf");
     SGRHomeSetShelfShown(@"Hidden shelf", NO);
+    HARNESS_CHECK(!SGRHomeTopPicksFrom());
     waitUntil(^BOOL{
         [self.list layoutIfNeeded];
         return !self.list.visibleCells.count && self.list.contentSize.height == 0;

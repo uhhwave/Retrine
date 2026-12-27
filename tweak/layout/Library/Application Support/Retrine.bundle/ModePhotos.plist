@@ -1,0 +1,304 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PixelCity</key>
+	<dict>
+		<key>title</key>
+		<string>Arcade 115641</string>
+		<key>artist</key>
+		<string>Kaido Varep</string>
+		<key>source</key>
+		<string>https://commons.wikimedia.org/wiki/File:Arcade_115641.jpg</string>
+		<key>license</key>
+		<string>CC BY-SA 2.0</string>
+		<key>terms</key>
+		<string>https://creativecommons.org/licenses/by-sa/2.0/</string>
+	</dict>
+	<key>Bubbles</key>
+	<dict>
+		<key>title</key>
+		<string>Burbuja subacuática, Cabo San Lucas</string>
+		<key>artist</key>
+		<string>Diego Delso, delso.photo</string>
+		<key>source</key>
+		<string>https://commons.wikimedia.org/wiki/File:Burbuja_subacu%C3%A1tica,_Cabo_San_Lucas,_Baja_California,_M%C3%A9xico,_2024-12-18,_DD_27.jpg</string>
+		<key>license</key>
+		<string>CC BY-SA 4.0</string>
+		<key>terms</key>
+		<string>https://creativecommons.org/licenses/by-sa/4.0/</string>
+	</dict>
+	<key>Periapsis</key>
+	<dict>
+		<key>title</key>
+		<string>Interstellar (2014)</string>
+		<key>archive</key>
+		<string>FilmGrab</string>
+		<key>source</key>
+		<string>https://film-grab.com/2015/04/17/interstellar/</string>
+		<key>still</key>
+		<string>https://film-grab.com/wp-content/uploads/photo-gallery/31%20(510).jpg</string>
+	</dict>
+	<key>DigitalRain</key>
+	<dict>
+		<key>title</key>
+		<string>The Matrix (1999)</string>
+		<key>archive</key>
+		<string>FilmGrab</string>
+		<key>source</key>
+		<string>https://film-grab.com/2017/02/13/the-matrix/</string>
+		<key>still</key>
+		<string>https://film-grab.com/wp-content/uploads/photo-gallery/imported_from_media_libray/thematrix060.jpg</string>
+	</dict>
+	<key>Aurora</key>
+	<dict>
+		<key>title</key>
+		<string>Aurora over small village</string>
+		<key>artist</key>
+		<string>Martin Stojanovski</string>
+		<key>source</key>
+		<string>https://commons.wikimedia.org/wiki/File:Aurora_over_small_village.jpg</string>
+		<key>license</key>
+		<string>CC BY-SA 4.0</string>
+		<key>terms</key>
+		<string>https://creativecommons.org/licenses/by-sa/4.0/</string>
+	</dict>
+	<key>Sundown</key>
+	<dict>
+		<key>title</key>
+		<string>Roy’s Motel &amp; Cafe at dusk</string>
+		<key>artist</key>
+		<string>Blervis</string>
+		<key>source</key>
+		<string>https://commons.wikimedia.org/wiki/File:Roy%27s_Motel_%26_Cafe_at_dusk.jpg</string>
+		<key>license</key>
+		<string>CC0</string>
+		<key>terms</key>
+		<string>https://creativecommons.org/publicdomain/zero/1.0/</string>
+	</dict>
+	<key>LunaXP</key>
+	<dict>
+		<key>title</key>
+		<string>Xp Reloaded</string>
+		<key>artist</key>
+		<string>Marco Rosanova</string>
+		<key>source</key>
+		<string>https://commons.wikimedia.org/wiki/File:Xp_Reloaded_(67866923).jpeg</string>
+		<key>license</key>
+		<string>CC BY 3.0</string>
+		<key>terms</key>
+		<string>https://creativecommons.org/licenses/by/3.0/</string>
+	</dict>
+	<key>TokyoStereo</key>
+	<dict>
+		<key>title</key>
+		<string>Yasukuni-dori buildings in Kabukichō at night</string>
+		<key>artist</key>
+		<string>Jason Zhang</string>
+		<key>source</key>
+		<string>https://commons.wikimedia.org/wiki/File:Yasukuni-dori_buildings_in_Kabukich%C5%8D_at_night.jpg</string>
+		<key>license</key>
+		<string>CC BY-SA 3.0</string>
+		<key>terms</key>
+		<string>https://creativecommons.org/licenses/by-sa/3.0/</string>
+	</dict>
+	<key>NightCity</key>
+	<dict>
+		<key>title</key>
+		<string>Blade Runner 2049 (2017)</string>
+		<key>archive</key>
+		<string>Wallhaven</string>
+		<key>source</key>
+		<string>https://wallhaven.cc/w/8xz8jo</string>
+		<key>still</key>
+		<string>https://w.wallhaven.cc/full/8x/wallhaven-8xz8jo.jpg</string>
+	</dict>
+	<key>AfterHours</key>
+	<dict>
+		<key>title</key>
+		<string>After Hours (1985)</string>
+		<key>archive</key>
+		<string>FilmGrab</string>
+		<key>source</key>
+		<string>https://film-grab.com/2014/06/04/after-hours/</string>
+		<key>still</key>
+		<string>https://film-grab.com/wp-content/uploads/photo-gallery/21%20(43).jpg</string>
+	</dict>
+	<key>LastRide</key>
+	<dict>
+		<key>title</key>
+		<string>Fallen Angels (1995)</string>
+		<key>archive</key>
+		<string>FilmGrab</string>
+		<key>source</key>
+		<string>https://film-grab.com/2014/09/25/fallen-angels/</string>
+		<key>still</key>
+		<string>https://film-grab.com/wp-content/uploads/photo-gallery/08%20(365).jpg</string>
+	</dict>
+	<key>NightWatch</key>
+	<dict>
+		<key>title</key>
+		<string>Heat (1995)</string>
+		<key>archive</key>
+		<string>RogerEbert.com</string>
+		<key>source</key>
+		<string>https://www.rogerebert.com/far-flung-correspondents/why-heat-is-the-greatest-heist-movie-ever-made</string>
+		<key>still</key>
+		<string>https://s3.amazonaws.com/static.rogerebert.com/uploads/blog_post/primary_image/far-flung-correspondents/why-heat-is-the-greatest-heist-movie-ever-made/heat3.jpg</string>
+	</dict>
+	<key>TwistContest</key>
+	<dict>
+		<key>title</key>
+		<string>Pulp Fiction (1994)</string>
+		<key>archive</key>
+		<string>Grayson Rogers · Medium</string>
+		<key>source</key>
+		<string>https://medium.com/%40graysonrogers107/my-favorite-quote-from-pulp-fiction-and-what-we-can-learn-from-it-0c8bba9c17e1</string>
+		<key>still</key>
+		<string>https://miro.medium.com/1%2Anj6d4ANdVH9m6qOrQ84a_w%402x.jpeg</string>
+	</dict>
+	<key>TheSignal</key>
+	<dict>
+		<key>title</key>
+		<string>The Batman (2022)</string>
+		<key>archive</key>
+		<string>FilmGrab</string>
+		<key>source</key>
+		<string>https://film-grab.com/2022/07/11/the-batman/</string>
+		<key>still</key>
+		<string>https://film-grab.com/wp-content/uploads/photo-gallery/The_Batman032.jpg</string>
+	</dict>
+	<key>BlueSession</key>
+	<dict>
+		<key>title</key>
+		<string>Cowboy Bebop · Ballad of Fallen Angels (1998)</string>
+		<key>archive</key>
+		<string>Fancaps</string>
+		<key>source</key>
+		<string>https://fancaps.net/anime/episodeimages.php?3114-Cowboy_Bebop/Episode_5__Ballad_of_Fallen_Angels</string>
+		<key>still</key>
+		<string>https://cdni.fancaps.net/file/fancaps-animeimages/2004562.jpg</string>
+	</dict>
+	<key>Blackout</key>
+	<dict>
+		<key>title</key>
+		<string>Neon Genesis Evangelion · The Day Tokyo-3 Stood Still (1995)</string>
+		<key>archive</key>
+		<string>Fancaps</string>
+		<key>source</key>
+		<string>https://fancaps.net/anime/episodeimages.php?23660-Neon_Genesis_Evangelion/Episode_11</string>
+		<key>still</key>
+		<string>https://cdni.fancaps.net/file/fancaps-animeimages/15919442.jpg</string>
+	</dict>
+	<key>OctoberFlight</key>
+	<dict>
+		<key>title</key>
+		<string>It’s the Great Pumpkin, Charlie Brown (1966)</string>
+		<key>archive</key>
+		<string>ABC</string>
+		<key>source</key>
+		<string>https://abc.com/news/dedd3e12-6bc5-42a6-a6f2-797ee05841f0/category/1138628</string>
+		<key>still</key>
+		<string>https://cdn1.edgedatg.com/aws/migrated/cms/ABC/greatpumpkinbeagle/8d747d17-df1e-4107-bb7d-e7aa205690b3.jpg</string>
+	</dict>
+	<key>SixthStation</key>
+	<dict>
+		<key>title</key>
+		<string>Spirited Away (2001)</string>
+		<key>archive</key>
+		<string>Studio Ghibli</string>
+		<key>source</key>
+		<string>https://www.ghibli.jp/works/chihiro/</string>
+		<key>still</key>
+		<string>https://www.ghibli.jp/gallery/chihiro042.jpg</string>
+	</dict>
+	<key>JellyfishJam</key>
+	<dict>
+		<key>title</key>
+		<string>SpongeBob SquarePants · Jellyfish Jam (1999)</string>
+		<key>archive</key>
+		<string>SpongeBuddy Mania</string>
+		<key>source</key>
+		<string>https://www.sbmania.net/pictures.php?id=7b</string>
+		<key>still</key>
+		<string>https://www.sbmania.net/pictures.php?img=WDVWV2ZaVFlZejBZV2Y4aTgrZGl6Slc3QmREdlVucE5OWW90eGFOeXo4ST0%3D</string>
+	</dict>
+	<key>WingsOfLight</key>
+	<dict>
+		<key>title</key>
+		<string>The End of Evangelion (1997)</string>
+		<key>archive</key>
+		<string>Fancaps</string>
+		<key>source</key>
+		<string>https://fancaps.net/movies/MovieImages.php?movieid=3255&amp;name=Neon_Genesis_Evangelion_The_End_of_Evangelion_1997</string>
+		<key>still</key>
+		<string>https://cdni.fancaps.net/file/fancaps-movieimages/7346971.jpg</string>
+	</dict>
+	<key>Wildfire</key>
+	<dict>
+		<key>title</key>
+		<string>Portrait of a Lady on Fire (2019)</string>
+		<key>archive</key>
+		<string>FilmGrab</string>
+		<key>source</key>
+		<string>https://film-grab.com/2021/04/23/portrait-of-a-lady-on-fire/</string>
+		<key>still</key>
+		<string>https://film-grab.com/wp-content/uploads/photo-gallery/Portrait_of_a_Lady_on_Fire_026.jpg</string>
+	</dict>
+	<key>LastFloor</key>
+	<dict>
+		<key>title</key>
+		<string>The Shining (1980)</string>
+		<key>archive</key>
+		<string>Marie Claire</string>
+		<key>source</key>
+		<string>https://www.marieclaire.com/culture/movies/scariest-paranormal-movies/</string>
+		<key>still</key>
+		<string>https://cdn.mos.cms.futurecdn.net/CoJwLDAfDuBQgxmbfUNErW.jpg</string>
+	</dict>
+	<key>Caravan</key>
+	<dict>
+		<key>title</key>
+		<string>Whiplash (2014)</string>
+		<key>archive</key>
+		<string>FilmGrab</string>
+		<key>source</key>
+		<string>https://film-grab.com/2015/05/22/whiplash/</string>
+		<key>still</key>
+		<string>https://film-grab.com/wp-content/uploads/photo-gallery/52%20(1260).jpg</string>
+	</dict>
+	<key>TimeSignal</key>
+	<dict>
+		<key>title</key>
+		<string>Back to the Future (1985)</string>
+		<key>archive</key>
+		<string>FilmGrab</string>
+		<key>source</key>
+		<string>https://film-grab.com/2015/10/20/back-to-the-future/</string>
+		<key>still</key>
+		<string>https://film-grab.com/wp-content/uploads/photo-gallery/58%20(94).jpg</string>
+	</dict>
+	<key>Arrakis</key>
+	<dict>
+		<key>title</key>
+		<string>Dune: Part Two (2024)</string>
+		<key>archive</key>
+		<string>FilmGrab</string>
+		<key>source</key>
+		<string>https://film-grab.com/2024/04/08/dune-part-2/</string>
+		<key>still</key>
+		<string>https://film-grab.com/wp-content/uploads/photo-gallery/Dune_Part_2_26.jpg</string>
+	</dict>
+	<key>Totem</key>
+	<dict>
+		<key>title</key>
+		<string>Inception (2010)</string>
+		<key>archive</key>
+		<string>TMDB</string>
+		<key>source</key>
+		<string>https://www.themoviedb.org/movie/27205-inception/images/backdrops</string>
+		<key>still</key>
+		<string>https://image.tmdb.org/t/p/original/z2WReSrav4Wgy4NwLDvgw8Y5KUh.jpg</string>
+	</dict>
+</dict>
+</plist>

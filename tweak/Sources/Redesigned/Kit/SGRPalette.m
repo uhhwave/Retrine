@@ -202,7 +202,7 @@ static void drawRamp(CGContextRef context, size_t height, CGFloat y0, CGFloat a0
     CGGradientRelease(gradient);
 }
 
-static UIImage *finished(CGImageRef blurred) {
+static UIImage *finished(CGImageRef blurred, BOOL fullBleed) {
     size_t width = CGImageGetWidth(blurred), height = CGImageGetHeight(blurred);
     CGContextRef context = newBitmap(width, height);
     if (!context) return nil;
@@ -211,7 +211,7 @@ static UIImage *finished(CGImageRef blurred) {
     CGContextTranslateCTM(context, 0, height);
     CGContextScaleCTM(context, 1, -1);
     drawRamp(context, height, 0, 0.25, kFadeFrom, 0.55, kCGBlendModeNormal);
-    drawRamp(context, height, kFadeFrom, 1, 1, 0, kCGBlendModeDestinationIn);
+    if (!fullBleed) drawRamp(context, height, kFadeFrom, 1, 1, 0, kCGBlendModeDestinationIn);
     CGImageRef result = CGBitmapContextCreateImage(context);
     CGContextRelease(context);
     UIImage *image = result ? [UIImage imageWithCGImage:result scale:1 orientation:UIImageOrientationUp] : nil;
@@ -358,7 +358,7 @@ static UIColor *tintOf(CGImageRef image, UIColor *surface, BOOL strong) {
             if (area.width > 0 && area.height > 0) {
                 size_t width = (size_t)kBackdropWidth, height = (size_t)MIN(kBackdropMaxHeight, round(kBackdropWidth * area.height / area.width));
                 CGImageRef blurred = newBlurred(cg, width, MAX(height, 1), kBackdropSigma);
-                if (blurred) palette.backdrop = finished(blurred);
+                if (blurred) palette.backdrop = finished(blurred, request.fullBleed);
                 CGImageRelease(blurred);
             }
             if (request.flow) palette.flowColors = flowColorsOf(cg, flowCeiling);

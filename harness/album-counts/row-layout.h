@@ -24,8 +24,11 @@
 
 @interface _TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow : UIView @end
 @implementation _TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow
+- (CGSize)intrinsicContentSize { return CGSizeMake(UIViewNoIntrinsicMetric, 56); }
 - (void)layoutSubviews { [super layoutSubviews]; }
 @end
+
+BOOL SGRObserveImageForKey(UIImageView *view, const void *key, void (^changed)(UIImageView *)) { return NO; }
 
 BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *)) {
     if (![view isKindOfClass:AlbumTextBox.class]) return NO;
@@ -263,7 +266,15 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
     download.accessibilityIdentifier = @"Components.UI.DownloadIcon";
     [artist.superview addSubview:download];
     [cell layoutIfNeeded];
-    expect(!showsSpotifyCount(row), @"count yields to a download badge in its slot");
+    CGRect arrow = [download convertRect:download.bounds toView:row];
+    CGRect song = [title convertRect:title.bounds toView:row];
+    expect(showsSpotifyCount(row) && fitsCount() && count.numberOfLines == 2 &&
+           (rtl ? CGRectGetMinX(count.frame) >= CGRectGetMaxX(arrow) + 4 && CGRectGetMinX(arrow) >= CGRectGetMaxX(stack.frame)
+                : CGRectGetMaxX(count.frame) <= CGRectGetMinX(arrow) - 4 && CGRectGetMaxX(arrow) <= CGRectGetMinX(stack.frame)),
+           @"wrapped count fits before the download, saved check and menu");
+    expect(!CGRectIntersectsRect(song, arrow) && !CGRectIntersectsRect(song, count.frame) &&
+           title.bounds.size.width < title.intrinsicContentSize.width && title.lineBreakMode == NSLineBreakByTruncatingTail,
+           @"long title truncates before the trailing count and download");
     [download removeFromSuperview];
     settleRow();
     expect(showsSpotifyCount(row), @"reused row recovers when the download badge leaves");
@@ -293,7 +304,51 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
                [cell preferredLayoutAttributesFittingAttributes:natural].size.height == height,
                @"FYBR count and full credits fit the settled height");
     }
+    content.autoresizingMask = row.autoresizingMask = UIViewAutoresizingFlexibleHeight;
+    NSArray *edges = @[
+        [row.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [row.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+        [row.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+    ];
+    UICollectionViewLayoutAttributes *returning = [natural copy];
+    returning.size = cell.bounds.size;
+    CGFloat settled = 0;
+    for (int pass = 0; pass < 3; pass++) {
+        [cell prepareForReuse];
+        if (pass == 1) {
+            row.translatesAutoresizingMaskIntoConstraints = NO;
+            [NSLayoutConstraint activateConstraints:edges];
+        }
+        title.text = @"LUCKY LUKE (feat. Thaiboy Digital & Yung Lean)";
+        artist.text = @"Bladee";
+        cell.bounds = (CGRect){CGPointZero, returning.size};
+        content.frame = cell.bounds;
+        [cell setNeedsLayout];
+        [cell layoutIfNeeded];
+        returning = [cell preferredLayoutAttributesFittingAttributes:returning];
+        cell.bounds = (CGRect){CGPointZero, returning.size};
+        [cell setNeedsLayout];
+        [cell layoutIfNeeded];
+        CGRect heading = [title convertRect:title.bounds toView:cell];
+        CGRect credit = [artist convertRect:artist.bounds toView:cell];
+        CGRect plays = [count convertRect:count.bounds toView:cell];
+        expect(title.numberOfLines == 0 && returning.size.height <= 140 && (!pass || returning.size.height == settled),
+               [NSString stringWithFormat:@"returning wrapped title stays compact (pass %d height %.1f previous %.1f heading %@ row %@)",
+                pass, returning.size.height, settled, NSStringFromCGRect(heading), NSStringFromCGRect(row.frame)]);
+        expect(showsSpotifyCount(row) && CGRectContainsRect(cell.bounds, plays) &&
+               CGRectGetMinY(credit) >= CGRectGetMaxY(heading) && CGRectGetMinY(credit) - CGRectGetMaxY(heading) <= 4 &&
+               CGRectGetMinY(plays) - CGRectGetMaxY(credit) == 9 && CGRectGetMaxY(plays) == returning.size.height - 8 &&
+               fabs(CGRectGetMidY([stack convertRect:stack.bounds toView:cell]) - returning.size.height / 2) <= .5,
+               [NSString stringWithFormat:@"wrapped title, artist and count stay together with controls centered (%@ %@ %@ height %.1f)",
+                NSStringFromCGRect(heading), NSStringFromCGRect(credit), NSStringFromCGRect(plays), returning.size.height]);
+        settled = returning.size.height;
+    }
     [cell prepareForReuse];
+    [NSLayoutConstraint deactivateConstraints:edges];
+    row.translatesAutoresizingMaskIntoConstraints = YES;
+    content.autoresizingMask = row.autoresizingMask = UIViewAutoresizingNone;
+    content.frame = row.frame = (CGRect){CGPointZero, natural.size};
     [page addSubview:cell];
     [host removeFromSuperview];
     cell.bounds = (CGRect){CGPointZero, natural.size};
@@ -390,9 +445,14 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
         expect(count.superview == row && gap >= 8 && credit.size.width > 0 && credit.size.width < artist.intrinsicContentSize.width
                && artist.lineBreakMode == NSLineBreakByTruncatingTail, @"loaded artist truncates clear of count after independent Encore layout");
         CGFloat indent = rtl ? CGRectGetMaxX(heading) - CGRectGetMaxX(credit) : CGRectGetMinX(credit) - CGRectGetMinX(heading);
-        expect(indent == (icon == download ? 17 : 0),
-               [NSString stringWithFormat:@"artist uses vacated explicit slot but clears download (rtl=%d, icon=%@, title %@, artist %@)",
+        expect(indent == 0,
+               [NSString stringWithFormat:@"artist uses vacated badge slot (rtl=%d, icon=%@, title %@, artist %@)",
                 rtl, icon.accessibilityIdentifier, NSStringFromCGRect(heading), NSStringFromCGRect(credit)]);
+        if (icon == download) {
+            CGRect offline = [download convertRect:download.bounds toView:row];
+            expect(rtl ? CGRectGetMinX(count.frame) >= CGRectGetMaxX(offline) + 4 : CGRectGetMaxX(count.frame) <= CGRectGetMinX(offline) - 4,
+                   @"loaded count clears download");
+        }
         if (!icon) {
             SGRAlbumSetArtist(page, artist.text);
             [cell layoutIfNeeded];

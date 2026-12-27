@@ -152,7 +152,15 @@ static void learnFrom(SGLyricsQuery *query, SGLyricsResult *result) {
     if (query.seconds <= 0 && result.seconds > 0) query.seconds = result.seconds;
 }
 
-static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsResult *fresh) {
+static NSArray<SGKaraokeLine *> *linesOf(SGLyricsResult *result) {
+    return result.clean ? result.clean.karaokeLines : result.karaokeLines;
+}
+
+static NSArray<NSString *> *pageOf(SGLyricsResult *result) {
+    return result.clean ? result.clean.texts : result.texts;
+}
+
+static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsResult *fresh, NSUInteger forcedRank) {
     if (!SGLyricsCurrentWalk(walk)) return NO;
     SGLyricsQuery *query = walk.query;
     SGLyricsResult *merged = walk.merged;
@@ -177,10 +185,13 @@ static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsR
         walk.terminal = YES;
         return NO;
     }
+    NSArray<SGKaraokeLine *> *incomingLines = linesOf(fresh);
+    NSArray<NSString *> *incomingTexts = pageOf(fresh);
+    NSArray<NSNumber *> *incomingStarts = fresh.clean.starts ?: fresh.starts;
     SGLyricsTypes allowed = SGLyricsSourceTypes(provider.key);
-    SGSheetQuality candidate = quality(fresh.karaokeLines);
-    if (fresh.karaokeLines.count && !candidate.sung && ![provider.key isEqual:SGImportedLRCKey]) return YES;
-    SGKaraokeTiming timing = fresh.karaokeLines.count ? candidate.timing
+    SGSheetQuality candidate = quality(incomingLines);
+    if (incomingLines.count && !candidate.sung && ![provider.key isEqual:SGImportedLRCKey]) return YES;
+    SGKaraokeTiming timing = incomingLines.count ? candidate.timing
         : fresh.synced ? SGKaraokeTimingLine : SGKaraokeTimingNone;
     if (![provider.key isEqualToString:SGImportedLRCKey] &&
         ((allowed == SGLyricsTypesSynced && timing == SGKaraokeTimingNone) ||
@@ -197,22 +208,27 @@ static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsR
         walk.terminal = YES;
         return NO;
     }
-    NSUInteger rank = [walk.originalOrder indexOfObject:provider.key];
+    NSUInteger rank = forcedRank != NSNotFound ? forcedRank : [walk.originalOrder indexOfObject:provider.key];
     NSComparisonResult comparison = compareSheets(candidate, quality(merged.karaokeLines));
     BOOL finer = comparison == NSOrderedDescending || (comparison == NSOrderedSame &&
-        walk.typeFirst && fresh.karaokeLines.count && rank < walk.lineRank &&
+        walk.typeFirst && incomingLines.count && rank < walk.lineRank &&
         !(walk.concurrent && timing == SGKaraokeTimingWords));
     // Decide both replacements against the old merged answer, not the newly selected lines.
-    BOOL replaceText = walk.typeFirst ? fresh.texts.count && (!merged.texts.count || timing < walk.pageTiming ||
+    BOOL replaceText = walk.typeFirst ? incomingTexts.count && (!merged.texts.count || timing < walk.pageTiming ||
         (timing == walk.pageTiming && rank < walk.pageRank)) : betterTexts(merged, fresh);
-    if (fresh.texts.count && merged.texts.count && fresh.karaokeLines.count &&
+    if (incomingTexts.count && merged.texts.count && incomingLines.count &&
         walk.lineRank == walk.pageRank && comparison != NSOrderedSame && (walk.typeFirst || timing == walk.pageTiming))
         replaceText = finer;
     if (finer) {
         walk.lineRank = rank;
-        merged.lineSource = provider.key;
+        merged.lineSource = fresh.lineSource ?: provider.key;
         merged.seconds = fresh.seconds;
-        merged.karaokeLines = SGLyricsMergeTiming(merged.karaokeLines, fresh.karaokeLines);
+        merged.karaokeLines = SGLyricsMergeTiming(merged.karaokeLines, incomingLines);
+        merged.wordSets = fresh.clean.wordSets ?: fresh.wordSets;
+        merged.cleanedBy = fresh.cleanedBy;
+        merged.agreed = fresh.agreed;
+        merged.unspaced = fresh.unspaced;
+        merged.spacedBy = fresh.spacedBy;
         merged.doubtful = fresh.doubtful;
         merged.wordTimed = timing == SGKaraokeTimingWords;
         merged.provider = fresh.provider ?: provider.name;
@@ -225,13 +241,21 @@ static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsR
         walk.pageRank = rank;
         merged.pageSource = provider.key;
         walk.pageTiming = timing;
-        merged.starts = fresh.starts;
-        merged.texts = fresh.texts;
+        merged.starts = incomingStarts;
+        merged.texts = incomingTexts;
         merged.synced = fresh.synced && timing != SGKaraokeTimingNone;
         if (!merged.provider) merged.provider = fresh.provider ?: provider.name;
+        if (!merged.wordSets) {
+            merged.wordSets = fresh.clean.wordSets ?: fresh.wordSets;
+            merged.cleanedBy = fresh.cleanedBy;
+        }
         merged.pageProvider = fresh.provider ?: provider.name;
     }
     return SGLyricsCurrentWalk(walk);
+}
+
+static NSString *pairPartner(NSString *key) {
+    return [key isEqualToString:@"musixmatch"] ? @"netease" : [key isEqualToString:@"netease"] ? @"musixmatch" : nil;
 }
 
 void SGLyricsReselect(SGLyricsWalk *walk) {
@@ -240,18 +264,41 @@ void SGLyricsReselect(SGLyricsWalk *walk) {
     walk.lineRank = walk.pageRank = NSNotFound;
     walk.pageTiming = SGKaraokeTimingNone;
     walk.terminal = walk.instrumental = walk.pickedAnswered = NO;
+    walk.turnedDown = walk.partnerOut = walk.partnerFailed = NO;
     walk.waitingForPriority = NO;
-    BOOL outstanding = NO;
+    BOOL outstanding = NO, joins = walk.joins;
     for (NSString *key in walk.sequence) {
+        NSString *partner = joins ? pairPartner(key) : nil;
+        if (partner) joins = NO;   // at the place of the first of the two
         SGLyricsResult *reply = walk.answers[key];
         if (walk.wordWindow && [walk.inFlight containsObject:key] && (![key isEqual:walk.picked] || walk.pickTimer)) outstanding = YES;
-        if (outstanding && (reply.instrumental || (reply.karaokeLines.count &&
-            quality(reply.karaokeLines).timing == SGKaraokeTimingWords))) {
+        if (reply && SGLyricsWalkIsAnotherSong(walk, key, reply)) {
+            walk.turnedDown = YES;
+            continue;
+        }
+        if (partner && SGLyricsWalkCanJoin(walk, key)) {
+            walk.partnerOut = [walk.inFlight containsObject:partner] || ![walk.started containsObject:partner] || walk.joining;
+            walk.partnerFailed = [walk.failures containsObject:partner];
+            SGLyricsResult *both = walk.joined;
+            BOOL counts = both && !(both.explicitVersion && SGLyricsIsAnotherSong(walk.query.trackID, both));
+            if (counts && SGLyricsWalkCanJoin(walk, partner)) {
+                if (outstanding) {
+                    walk.waitingForPriority = YES;
+                    continue;
+                }
+                NSUInteger rank = [walk.originalOrder indexOfObject:key];
+                if (!mergeReply(walk, SGLyricsProviderFor(@"netease"), both, rank)) break;
+                if (!walk.typeFirst && SGLyricsCompleteSync(walk.merged)) break;
+                continue;
+            }
+        }
+        if (outstanding && (reply.instrumental || (linesOf(reply).count &&
+            quality(linesOf(reply)).timing == SGKaraokeTimingWords))) {
             // Lower-priority lines may be shown immediately, but not a speculative winner.
             walk.waitingForPriority = YES;
             continue;
         }
-        if (!mergeReply(walk, SGLyricsProviderFor(key), reply)) break;
+        if (!mergeReply(walk, SGLyricsProviderFor(key), reply, NSNotFound)) break;
         if (!walk.typeFirst && SGLyricsCompleteSync(walk.merged)) break;
     }
     if (walk.concurrent && !walk.merged.karaokeLines.count && !walk.merged.texts.count)
@@ -281,7 +328,10 @@ void SGLyricsFallBackOnDoubtful(SGLyricsWalk *walk) {
     if (walk.merged.karaokeLines.count || walk.merged.texts.count || walk.merged.instrumental) return;
     if (!walk.doubtfulReplies.count || walk.offline || walk.pinnedAnswered || SGKaraokeSpotifyLines(walk.query.trackID).count) return;
     walk.replaying = YES;
-    for (NSString *key in walk.sequence)
-        if (walk.doubtfulReplies[key] && !mergeReply(walk, SGLyricsProviderFor(key), walk.doubtfulReplies[key])) break;
+    for (NSString *key in walk.sequence) {
+        SGLyricsResult *reply = walk.doubtfulReplies[key];
+        if (!reply || SGLyricsWalkIsAnotherSong(walk, key, reply)) continue;
+        if (!mergeReply(walk, SGLyricsProviderFor(key), reply, NSNotFound)) break;
+    }
     walk.replaying = NO;
 }

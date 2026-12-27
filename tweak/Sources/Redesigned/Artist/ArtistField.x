@@ -14,6 +14,7 @@
 // (Native/Artist/Artist.x). With its switch off (SGRKeyArtistHideTabs) the strip and the paging stay Spotify's.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Album/Album.h"
 #import "Artist.h"
 
 static NSString *const kPageIdentifier = @"creator-page";
@@ -57,6 +58,8 @@ SGRArtworkField *SGRArtistField(UIView *view) {
     if (![page.accessibilityIdentifier isEqualToString:kPageIdentifier] || page.bounds.size.height < 200) return;
     // The page the repaint hook keeps clear is the one laying out, which is the one on screen.
     sgr_artistRoot = page;
+    // Settle UIKit's back platter before the artwork hold, even without an ImageHeaderView yet.
+    SGRClearPageNavigationBar(page);
     SGRArtworkField *field = SGRPageFieldIn(page, &kFieldKey, @"artist");
     // The page comes in whole once its photo has been read (Kit/SGRField.h).
     [field holdPage:page];

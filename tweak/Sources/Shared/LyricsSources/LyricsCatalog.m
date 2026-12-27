@@ -36,19 +36,19 @@ NSArray<SGLyricsProvider *> *SGLyricsAllProviders(void) {
         };
         all = @[
             make(SGImportedLRCKey, SGL(@"settings.lyricssources.importedlrc.title", @"Imported lyrics"), SGL(@"settings.lyricssources.importedlrc.subtitle", @"Your own LRC, TTML or text files"), SGImportedLRCAsk),
-            make(@"binilyrics", @"BiniLyrics", SGL(@"settings.lyricssources.binilyrics.subtitle", @"Apple Music word timing"), SGBiniLyricsAsk),
+            make(@"binilyrics", @"BiniLyrics", SGL(@"settings.lyricssources.binilyrics.subtitle", @"Apple Music timing, by word or line"), SGBiniLyricsAsk),
             make(@"amll", @"AMLL", SGL(@"settings.lyricssources.amll.subtitle", @"Community word timing, limited catalog"), SGAMLLAsk),
             make(@"open-lyrics", @"Open Lyrics", SGL(@"settings.lyricssources.openlyrics.subtitle", @"Word and line timing, including Apple Music"), SGOpenLyricsAsk),
             make(@"lyricsplus", @"LyricsPlus", SGL(@"settings.lyricssources.lyricsplus.subtitle", @"Word and line timing, multiple catalogs"), SGLyricsPlusAsk),
             make(@"musixmatch", @"Musixmatch", SGL(@"settings.lyricssources.musixmatch.subtitle", @"Spotify's licensed catalog"), SGMusixmatchAsk),
             make(@"unison", @"Unison", SGL(@"settings.lyricssources.unison.subtitle", @"Hand-timed, few tracks"), SGUnisonAsk),
             make(@"netease", @"NetEase", SGL(@"settings.lyricssources.netease.subtitle", @"Word timing, censored"), SGNetEaseAsk),
-            make(@"lrclib", @"LRCLIB", SGL(@"settings.lyricssources.lrclib.subtitle", @"Line timing, open fallback"), SGLrcLibAsk),
+            make(@"lrclib", @"LRCLIB", SGL(@"settings.lyricssources.lrclib.subtitle", @"Mostly line timing, some word timing or untimed"), SGLrcLibAsk),
             make(@"bugs", @"Bugs", SGL(@"settings.lyricssources.bugs.subtitle", @"Line timing, Korean catalog"), SGBugsAsk),
             make(@"genie", @"Genie", SGL(@"settings.lyricssources.genie.subtitle", @"Line timing, Korean catalog"), SGGenieAsk),
             make(@"alsong", @"ALSong", SGL(@"settings.lyricssources.alsong.subtitle", @"Line timing, may include pronunciation and Korean translation"), SGAlsongAsk),
-            make(@"petitlyrics", @"PetitLyrics", SGL(@"settings.lyricssources.petitlyrics.subtitle", @"Word and line timing, Japanese catalog"), SGPetitLyricsAsk),
-            make(SGSpicyLyricsKey, @"Spicy Lyrics", SGL(@"settings.lyricssources.spicylyrics.subtitle", @"Community word syncs, your own key"), SGSpicyLyricsAsk),
+            make(@"petitlyrics", @"PetitLyrics", SGL(@"settings.lyricssources.petitlyrics.subtitle", @"Word, line or no timing, Japanese catalog"), SGPetitLyricsAsk),
+            make(SGSpicyLyricsKey, @"Spicy Lyrics", SGL(@"settings.lyricssources.spicylyrics.subtitle", @"Word, line or no timing, your own key"), SGSpicyLyricsAsk),
             make(@"qqmusic", @"QQ Music", SGL(@"settings.lyricssources.qqmusic.subtitle", @"Line timing, Chinese catalog"), SGQQMusicAsk),
             make(@"kugou", @"KuGou", SGL(@"settings.lyricssources.kugou.subtitle", @"Word timing, Chinese catalog"), SGKuGouAsk),
             make(@"deezer", @"Deezer", SGL(@"settings.lyricssources.deezer.subtitle", @"Word and line timing, your own ARL"), SGDeezerAsk),
@@ -117,7 +117,7 @@ void SGLyricsSetOrder(NSArray<NSString *> *keys) {
 
 NSArray *SGLyricsSelection(void) {
     return @[SGLyricsOrder(), @((BOOL)(SGInt(SGKeyLyricsAskMode, 1) != 0 || SGFlag(SGKeyLyricsPreferWordTiming, NO))),
-             @(SGSpicyLyricsKeySet()), @(SGDeezerARLSet())];
+             @(SGSpicyLyricsKeySet()), @(SGDeezerARLSet()), @(SGLyricsJoinsPair())];
 }
 
 // With EeveeSpotify injected, its own lyrics answer Spotify's requests and the mod's stand aside: two
@@ -182,6 +182,7 @@ UIViewController *SGLyricsSourcesPage(void) {
     for (SGLyricsProvider *provider in SGLyricsAllProviders()) {
         // The page is made on every open, so a key refused since the last one says so here.
         NSString *detail = [provider.key isEqualToString:SGSpicyLyricsKey] ? SGSpicyLyricsStatus() ?: provider.detail : provider.detail;
+        if ([provider.key isEqualToString:@"musixmatch"] && SGMusixmatchQuiet()) detail = SGL(@"settings.lyricssources.offers.unanswered", @"Not answering right now");
         SGSource *source = [SGSource sourceWithKey:provider.key name:provider.name detail:detail];
         source.status = ^{ return hostStatus(provider.key); };
         [all addObject:source];

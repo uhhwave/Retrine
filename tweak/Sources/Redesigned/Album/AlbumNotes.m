@@ -196,7 +196,9 @@ NSString *SGRAlbumJoinedMetadata(NSArray<NSString *> *parts, UIView *page) {
 
 NSString *SGRAlbumMetadataLine(NSArray<NSString *> *parts, UIView *page, UIFont *font, CGFloat width) {
     if (!parts.count) return nil;
-    NSString *line = SGRAlbumJoinedMetadata(parts, page);
+    BOOL hideType = SGHidden(SGRKeyAlbumHideType), hideYear = SGHidden(SGRKeyAlbumHideYear);
+    BOOL rtl = SGRRightToLeft(page);
+    NSString *line = (hideType || hideYear) ? SGRAlbumFilterMetadataLine(parts, hideType, hideYear, rtl) : SGRAlbumJoinedMetadata(parts, page);
     SGRAlbumNotesState *state = objc_getAssociatedObject(page, &kNotesKey);
     BOOL compact = SGFlag(SGRKeyAlbumCompactMetadata, NO);
     NSString *genre = SGFlag(SGRKeyAlbumGenre, NO) ? state.genre : nil;
@@ -205,9 +207,15 @@ NSString *SGRAlbumMetadataLine(NSArray<NSString *> *parts, UIView *page, UIFont 
     NSNumber *year = metadataYear(parts, &conflict);
     if (conflict) return line;
     NSString *type = compact && year.integerValue > 0 ? releaseType(parts) : nil;
-    if (type) line = SGRAlbumJoinedMetadata(@[type, @"·", year.stringValue], page);
+    if (type) {
+        if (!hideType && !hideYear) line = SGRAlbumJoinedMetadata(@[type, @"·", year.stringValue], page);
+        else if (!hideType && hideYear) line = SGRAlbumJoinedMetadata(@[type], page);
+        else if (hideType && !hideYear) line = SGRAlbumJoinedMetadata(@[year.stringValue], page);
+        else line = nil;
+    }
     if (!genre || !font) return line;
-    NSString *candidate = [NSString stringWithFormat:SGRRightToLeft(page) ? @"\u200f\u2068%@\u2069 · %@" : @"%@ · %@", genre, line];
+    if (!line.length) return genre;
+    NSString *candidate = [NSString stringWithFormat:rtl ? @"\u200f\u2068%@\u2069 · %@" : @"%@ · %@", genre, line];
     if ([candidate rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) return line;
     NSDictionary *attributes = @{NSFontAttributeName:font};
     CGSize size = [candidate sizeWithAttributes:attributes];
@@ -605,7 +613,14 @@ void SGRAlbumNotesObserveCell(UICollectionViewCell *cell) {
     } else {
         UIView *consumption = SGRFindByIdentifier(content, @"Album.ConsumptionExperience", NULL);
         if (!consumption) return;
-        NSString *text = SGRFirstLabelText(consumption) ?: @"";
+        __block NSString *text = nil;
+        SGFirstView(consumption, ^BOOL(UIView *v) {
+            if (![v isKindOfClass:UILabel.class]) return NO;
+            NSString *raw = SGRAlbumUnfilteredLabelText((UILabel *)v);
+            if (raw.length) text = raw;
+            return text != nil;
+        });
+        text = text ?: @"";
         if ([state.consumptionText isEqual:text]) return;
         state.consumptionText = text;
         NSNumber *count = countInText(text);

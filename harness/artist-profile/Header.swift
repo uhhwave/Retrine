@@ -71,15 +71,11 @@ final class ProfileStats: NSObject {
         let top = TopArtist(artist: .init(uri: uri))
         cell.contentConfiguration = StatsConfiguration(props: StatsDetailsSocialTopArtistElement.Props(
             socialTopArtist: .init(topArtist: top), isPlaceholder: true))
-        cell.setNeedsLayout()
-        cell.layoutIfNeeded()
     }
 
     @objc(configure:uri:blurred:)
     static func configure(_ cell: UICollectionViewCell, uri: URL, blurred: Bool) {
         cell.contentConfiguration = StatsConfiguration(props: StatsDetailsArtistElement.Props(uri: uri, isBlurred: blurred))
-        cell.setNeedsLayout()
-        cell.layoutIfNeeded()
     }
 }
 

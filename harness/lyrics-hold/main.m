@@ -37,6 +37,11 @@ void SGRShareLyricCard(NSArray<SGRLyricCardLine *> *lines, BOOL pronunciation, N
     sg_sharedCardLines = [lines copy];
     if (done) done(YES);
 }
+void SGRShareLyricCardVideo(NSArray<SGRLyricCardLine *> *lines, BOOL pronunciation, BOOL showMark, NSString *trackID,
+                            UIViewController *host, UIBarButtonItem *item, BOOL (^cancelled)(void), void (^done)(BOOL shared)) {
+    sg_sharedCardLines = [lines copy];
+    if (done) done(YES);
+}
 
 static int failures;
 
@@ -538,8 +543,9 @@ static void runPreShareDumpChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *>
             after(0.6, ^{
                 SGHarnessLyricCardPresented = nil;
                 [picker.tableView layoutIfNeeded];
-                UITableViewCell *correctedCell = [picker.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
-                UITableViewCell *plainCell = [picker.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:2 inSection:0]];
+                NSInteger linesSection = picker.tableView.numberOfSections - 1;
+                UITableViewCell *correctedCell = [picker.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:linesSection]];
+                UITableViewCell *plainCell = [picker.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:2 inSection:linesSection]];
                 UIListContentConfiguration *config = (UIListContentConfiguration *)correctedCell.contentConfiguration;
                 NSString *pickerDump = SGScreenTree();
                 check(correctedCell && plainCell && [config.text isEqualToString:@"a plain line, fixed"]

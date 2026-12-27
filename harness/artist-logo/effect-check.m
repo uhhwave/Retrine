@@ -2,7 +2,8 @@
 // (Kit/SGRHeaderInfo.m), drawn by Metal in a Mac Catalyst window and read back from the drawables themselves.
 //
 //     check   Off makes nothing; every effect draws the logo's shape and only that, unlike the plain logo and unlike the
-//             others; the clock and the tilt run only while they may, and nothing is drawn once they may not
+//             others; the latest follow the tilt; an album's header hosts them too; the clock and the tilt run only while
+//             they may, and nothing is drawn once they may not
 //     plain   a device with no Metal: the plain logo stays and no error is thrown
 //     sheet   writes every effect as it rests, lit from either side, on a logo of its own colors and on a light page to
 //             $EFFECT_PNG/effects.png
@@ -19,6 +20,7 @@
 #import "../harness-wait.h"
 #import "../shared/plain-check-stubs.h"
 #import "Core/SGCore.h"
+#import "Redesigned/Album/Album.h"
 #import "Redesigned/Artist/Artist.h"
 #import "Redesigned/Artist/ArtistLogoEffect.h"
 #import "Redesigned/Kit/SGRHeaderClip.h"
@@ -538,6 +540,101 @@ static void checkTakenAway(void) {
     NSLog(@"[harness] PASS picked off, the plain logo is back at once and the effect is gone");
 }
 
+static NSData *drawnAt(SGRLogoEffectView *view, CGPoint pose) {
+    [view setValue:[NSValue valueWithCGPoint:pose] forKey:@"pose"];
+    lastFrame = nil;
+    [view performSelector:@selector(redraw)];
+    HARNESS_AWAIT(lastFrame != nil && idle(view));
+    return lastFrame;
+}
+
+static void checkTilt(void) {
+    // Each of the latest effects follows the light: lit from either side, the logo reads differently.
+    HARNESS_CHECK(SGRLogoEffectNames().count == SGRLogoEffectCount);
+    SGRLogoEffectView *view = [[SGRLogoEffectView alloc] initWithFrame:CGRectMake(0, 0, 300, 94)];
+    [window addSubview:view];
+    __block BOOL drew = NO;
+    view.drawn = ^{ drew = YES; };
+    view.shown = YES;
+    for (SGRLogoEffect effect = SGRLogoEffectLiquidGlass; effect < SGRLogoEffectCount; effect++) {
+        for (NSNumber *paper in @[@NO, @YES]) {
+            drew = NO;
+            view.effect = effect;
+            [view showImage:wordmark(@"RETRINE", !paper.boolValue) frame:view.bounds room:view.bounds
+                        ink:paper.boolValue ? [UIColor colorWithWhite:0.1 alpha:1] : nil paper:paper.boolValue];
+            HARNESS_AWAIT(drew && idle(view));
+            NSData *left = drawnAt(view, CGPointMake(-0.8, -0.3)), *right = drawnAt(view, CGPointMake(0.7, 0.5));
+            const uint8_t *a = left.bytes, *b = right.bytes;
+            double sum = 0, count = 0;
+            for (size_t i = 0; i < left.length; i += 4) {
+                if (a[i + 3] < 100) continue;
+                for (int k = 0; k < 3; k++) sum += abs(a[i + k] - b[i + k]);
+                count += 3;
+            }
+            double moved = count ? sum / count : 0;
+            NSLog(@"[harness] effect %ld %@ turned with the tilt by %.1f", (long)effect, paper.boolValue ? @"on a light page" : @"on a dark page", moved);
+            if (moved < 4) HARNESS_FAIL(@"effect %ld does not follow the tilt (%.2f)", (long)effect, moved);
+        }
+    }
+    [view removeFromSuperview];
+    NSLog(@"[harness] PASS the latest effects follow the tilt on a dark and a light page");
+}
+
+static void checkAlbumHost(void) {
+    // An album's header hosts the same effect over its own logo, through SGRLogoEffectApply, and lets it go as cleanly.
+    SGSetInt(SGRKeyArtistLogoEffect, SGRLogoEffectTitanium);
+    HARNESS_CHECK(SGEnabled(SGRKeyAlbumLogoEffect) && SGRAlbumLogoEffect() == SGRLogoEffectTitanium);
+    SGSetEnabled(SGRKeyAlbumLogoEffect, NO);
+    HARNESS_CHECK(SGRAlbumLogoEffect() == SGRLogoEffectOff);
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyAlbumLogoEffect];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyArtistLogoEffect];
+    SGPrefsChanged();
+    HARNESS_CHECK(SGRAlbumLogoEffect() == SGRLogoEffectOff);
+
+    UIView *page = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 402, 360)];
+    [artist.view addSubview:page];
+    SGRHeaderInfo *album = [[SGRHeaderInfo alloc] initWithFrame:page.bounds];
+    [page addSubview:album];
+    [album showTitle:@"Aurora" creator:@"Retrine" length:@"Album · 2026" about:nil];
+    [album showTitleImage:wordmark(@"AURORA", YES)];
+    [album layoutIfNeeded];
+    UIView *logo = [album valueForKey:@"logo"];
+    UIImageView *pixels = [album valueForKey:@"logoPixels"];
+    HARNESS_CHECK(logo && pixels.image);
+    __weak SGRLogoEffectView *weakView;
+    @autoreleasepool {
+        SGRLogoEffectView *view = nil;
+        for (SGRLogoEffect effect = SGRLogoEffectLiquidGlass; effect < SGRLogoEffectCount; effect++) {
+            SGRLogoEffectApply(album, effect);
+            [album layoutIfNeeded];
+            view = effectIn(album);
+            HARNESS_CHECK(view.effect == effect && album.titleImagePlaced);
+            HARNESS_AWAIT(view.alpha == 1 && pixels.alpha == 0);
+        }
+        // A logo motion stopped between two passes takes the hooks with it; the next pass puts them back.
+        album.titleImagePlaced = nil;
+        album.barCutMoved = nil;
+        SGRLogoEffectApply(album, SGRLogoEffectPrism);
+        HARNESS_CHECK(album.titleImagePlaced && album.barCutMoved && effectIn(album) == view);
+        expectMoving(view, YES, @"the album logo under the tilt");
+        page.hidden = YES;
+        HARNESS_AWAIT(!clockOf(view));
+        expectStill(view, @"the album header hidden");
+        page.hidden = NO;
+        expectMoving(view, YES, @"the album header back");
+        // Another album's logo: plain in the same pass, the effect once its own frame is there.
+        [album showTitleImage:wordmark(@"NEXT", NO)];
+        HARNESS_CHECK(pixels.alpha == 1 && view.alpha == 0);
+        HARNESS_AWAIT(pixels.alpha == 0 && view.alpha == 1);
+        weakView = view;
+        SGRLogoEffectApply(album, SGRLogoEffectOff);
+    }
+    HARNESS_CHECK(!effectIn(album) && pixels.alpha == 1 && logo.clipsToBounds && !album.titleImagePlaced && !motionRunning);
+    HARNESS_AWAIT(!weakView);
+    [page removeFromSuperview];
+    NSLog(@"[harness] PASS an album header hosts each latest effect over its own logo and lets it go");
+}
+
 static void checkNoMetal(void) {
     choose(SGRLogoEffectChrome);
     HARNESS_AWAIT(devicesMade == 1);
@@ -563,7 +660,7 @@ static UIImage *imageOf(NSData *pixels, size_t width, size_t height) {
 
 static void writeSheet(NSString *folder) {
     static const CGFloat kCell = 330, kRow = 116, kName = 120;
-    NSArray<NSString *> *names = @[@"Off", @"Sheen", @"Chrome", @"Gold foil", @"Holographic", @"Neon glow", @"Frosted glass", @"Emboss", @"Rainbow", @"Sparkle", @"Mother-of-pearl"];
+    NSArray<NSString *> *names = SGRLogoEffectNames();
     typedef struct { CGPoint pose; double time; BOOL colored, paper; } Look;
     const Look looks[] = {{{-0.22, -0.18}, 0, NO, NO}, {{-0.8, -0.3}, 1.3, NO, NO}, {{0.7, 0.5}, 2.9, NO, NO}, {{0.1, 0}, 0.6, YES, NO}, {{-0.1, 0}, 0.6, NO, YES}};
     const int columns = sizeof(looks) / sizeof(looks[0]);
@@ -657,7 +754,7 @@ static NSString *mode;
         if (noMetal) checkNoMetal();
         else {
             // A pool each, so nothing one leaves behind keeps the view the last expects gone.
-            void (*const checks[])(void) = {checkOff, checkPresets, checkLight, checkDrawableRecovery, checkFirstFrame, checkClock, checkNestedPresentation, checkBar, checkPicture, checkTakenAway};
+            void (*const checks[])(void) = {checkOff, checkPresets, checkLight, checkTilt, checkDrawableRecovery, checkFirstFrame, checkClock, checkNestedPresentation, checkBar, checkPicture, checkTakenAway, checkAlbumHost};
             for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) @autoreleasepool { checks[i](); }
         }
     }

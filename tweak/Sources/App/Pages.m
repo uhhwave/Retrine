@@ -1,5 +1,6 @@
 #import "Core/SGCore.h"
 #import "Shared/AppBackground/SGAppBackgroundSettings.h"
+#import "Shared/LaunchAnimation/SGLaunchAnimationSettings.h"
 #import "Core/SGOptionalWork.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/ArtworkManager/SGArtworkItems.h"
@@ -12,6 +13,7 @@
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Pages.h"
+#import "Appearance/Studio.h"
 #import "SGFontPreview.h"
 #import "RedesignHelp.h"
 #import "Shared/ArtistBlock/ArtistBlock.h"
@@ -29,6 +31,9 @@
 #import "Shared/Sing/Sing.h"
 #import "Shared/SongStats/SongStats.h"
 #import "Native/Appearance/Appearance.h"
+#import "Core/SGVisualMode.h"
+#import "App/ModePicker.h"
+#import "Core/SGAccentWash.h"
 #import "Native/Navbar/Navbar.h"
 #import "Native/NowPlayingBar/NowPlayingBar.h"
 #import "Native/Player/NowPlaying.h"
@@ -128,19 +133,66 @@ static SGModRow *named(SGModRow *row, NSString *name) {
     return SGSearchIdentified(row, [NSString stringWithFormat:@"page.%@", name]);
 }
 
-// The stored look's own rows, then the font and the app icon, which work under either look on any iOS.
-// Redesigned UI itself leads Mod Settings' main page.
-//
-// A row is remembered by the search under its own key (SGModRow.searchIdentifier falls back to it), which is already
-// the look's: the native look's Accent color rows store under SGKeyAccent and SGKeyAmoled, the redesign's under
-// SGRKeyAccent and SGRKeyAccentAuto, so one recent place can never lead into the other look's setting. The rows of
-// either look's list that have no key of their own (the accent preset and color rows, whose keys their blocks hold)
-// carry a searchIdentifier set where they are built.
+static SGModRow *visualModeRow(void) {
+    NSArray *looks = SGClassicModeTitles();
+    NSArray<NSString *> *notes = @[
+        SGL(@"settings.visual_mode.normal_note", @"Use your usual theme and backgrounds."),
+        SGL(@"settings.visual_mode.day_note", @"Wind turbines, clear water and silver glass in the midday sun."),
+        SGL(@"settings.visual_mode.night_note", @"The same shoreline under the stars, with deep blue glass."),
+        SGL(@"settings.visual_mode.pixel_note", @"Arcade cabinets, gold keys and a segmented progress bar."),
+        SGL(@"settings.visual_mode.bubbles_note", @"An air bubble off Cabo San Lucas with rounded-square covers and a wavy progress bar."),
+        SGL(@"settings.visual_mode.night_city_note", @"A hologram above Los Angeles. Open the player to reach the bridge in Blade Runner 2049."),
+        SGL(@"settings.visual_mode.periapsis_note", @"Saturn in Interstellar with a precision time scale."),
+        SGL(@"settings.visual_mode.rain_note", @"The Matrix in green code with terminal keys."),
+        SGL(@"settings.visual_mode.aurora_note", @"Northern lights over a village with mint controls."),
+        SGL(@"settings.visual_mode.sundown_note", @"A roadside motel at dusk with red and cream enamel controls."),
+        SGL(@"settings.visual_mode.luna_note", @"Green hills, a blue taskbar and raised Windows XP buttons."),
+        SGL(@"settings.visual_mode.tokyo_stereo_note", @"A Tokyo street after dark, an orange tape deck key and twin progress meters."),
+    ];
+    // The three original cinema modes retain their public names and IDs.
+    NSMutableArray *titles = [looks mutableCopy], *details = [notes mutableCopy];
+    NSMutableArray *searchTerms = [looks mutableCopy];
+    for (SGVisualMode mode = SGModeNightCity; mode < SGModeCount; ++mode) {
+        const SGCinemaStyle *film = SGModeCinema(mode);
+        if (!film) continue;
+        [searchTerms addObjectsFromArray:@[film->film, film->scene]];
+        if (!SGModeFilmStyle(mode)) continue;
+        [titles addObject:film->film];
+        [details addObject:[NSString stringWithFormat:SGL(@"settings.visual_mode.cinema_note", @"Open the player to reveal %@."), film->scene]];
+    }
+    SGModRow *visual = SGChoiceRow(SGL(@"settings.visual_mode.title", @"Visual mode"), nil, SGKeyVisualMode, titles, SGModeNormal);
+    visual.page = ^UIViewController *{ return SGModePicker(titles, details); };
+    SGSearchKeywords(visual, [[searchTerms componentsJoinedByString:@" "] stringByAppendingString:@" Windows 7 Windows XP Bliss Frutiger Aero Cinema"]);
+    return SGWithSymbol(SGNeedsRestart(visual), @"sun.horizon.fill");
+}
+
 UIViewController *SGAppearancePage(void) {
-    NSMutableArray *sections = [(SGRedesignedUIStored() ? SGRAppearanceSections() : SGNativeAppearanceSections()) mutableCopy];
-    for (SGModSection *section in sections)
-        foundBy(section.rows, SGL(@"settings.search.appearance.look.keywords", @"theme colour color accent typeface amoled black dark"));
-    [sections insertObject:SGSection(nil, @[SGAppBackgroundRow()]) atIndex:0];
+    BOOL redesign = SGRedesignedUIStored();
+    // The rows the studio's swatches stand in for, by the names the look's builders give them.
+    NSSet<NSString *> *swatched = [NSSet setWithObjects:SGRKeyAccent, @"menu.redesigned.accentPreset",
+                                                        SGKeyAccent, @"menu.native.accentPreset", nil];
+    NSMutableArray<SGModSection *> *sections = [NSMutableArray array];
+    for (SGModSection *section in redesign ? SGRAppearanceSections() : SGNativeAppearanceSections()) {
+        NSMutableArray<SGModRow *> *rows = [NSMutableArray array];
+        for (SGModRow *row in section.rows)
+            if (!row.searchIdentifier || ![swatched containsObject:row.searchIdentifier]) [rows addObject:row];
+        if (!rows.count) continue;
+        foundBy(rows, SGL(@"settings.search.appearance.look.keywords", @"theme colour color accent typeface amoled black dark"));
+        section.rows = rows;
+        [sections addObject:section];
+    }
+    SGModRow *wash = SGBlockSwitchRow(SGL(@"settings.appearance.tint.title", @"Tint backgrounds"),
+        SGL(@"settings.appearance.tint.detail", @"Add a soft tint using your accent color. Each color remembers its own setting."),
+        ^BOOL{ return SGAccentWashEnabled(SGAccentWashRGB(redesign)); },
+        ^(BOOL on) { SGSetAccentWashEnabled(SGAccentWashRGB(redesign), on); });
+    SGWithSymbol(SGSearchIdentified(wash, @"appearance.tint"), @"paintbrush.pointed");
+    NSMutableArray *background = [NSMutableArray array];
+    if (redesign) [background addObject:visualModeRow()];
+    [background addObjectsFromArray:@[SGAppBackgroundRow(), SGParticleSettingsRow()]];
+    SGModRow *launchAnimation = [NSClassFromString(@"SGLaunchAnimationSettings") settingsRow];
+    if (launchAnimation) [background addObject:launchAnimation];
+    [background addObject:SGAppliesAtOnce(wash)];
+    [sections insertObject:SGSection(nil, background) atIndex:0];
     NSString *menus = SGL(@"menu.section", @"Menus");
     SGModRow *album = SGOptionRow(SGL(@"menu.song_album.title", @"Album in song menus"),
         SGL(@"menu.song_album.subtitle", @"Show the album name next to the artist in a song’s More menu"), SGKeySongMenuAlbum);
@@ -161,27 +213,22 @@ UIViewController *SGAppearancePage(void) {
             break;
         }
     }
-    if (pagesSection) {
+    if (planLabel && pagesSection) {
         pagesSection.rows = [pagesSection.rows arrayByAddingObject:planLabel];
-    } else {
+    } else if (planLabel) {
         [sections addObject:SGSection(pagesHeader, @[planLabel])];
     }
-    SGModSection *fonts = SGAppFontSection([SGFontPreview new]);
-    foundBy(fonts.rows, SGL(@"settings.search.appearance.everywhere.keywords", @"typeface font app icon"));
-    [sections addObject:fonts];
-    SGModRow *icon = SGAppIconRow();
-    if (icon) [sections addObject:SGSection(nil, @[icon])];
+    [sections addObject:SGAppFontSection([SGFontPreview new])];
     SGModRow *studio = named(SGPageRow(SGL(@"studio.title", @"Cover & Logo Studio"), ^UIViewController *{
         return SGRArtworkManager();
     }), @"appearance.artworkStudio");
     studio.value = ^NSString *{ return SGArtworkCount(); };
     SGSearchKeywords(studio, SGL(@"studio.keywords", @"custom album covers artist logos artwork photos design effects focus scale"));
     [sections addObject:SGSection(nil, @[SGWithSymbol(studio, @"photo.stack")])];
-    return [[SGTrackColorPage alloc] initWithTitle:SGL(@"settings.appearance.title", @"Appearance")
-        intro:SGRedesignedUIStored()
-            ? SGL(@"settings.appearance.intro", @"Explicit badge applies immediately. Restart Spotify to apply Saved mark and some color and layout changes.")
-            : SGL(@"settings.appearance.native.note", @"Explicit badge applies immediately. Some color and layout changes require restarting Spotify.")
-        sections:sections footer:nil];
+    NSString *note = redesign
+        ? SGL(@"settings.appearance.intro", @"Explicit badge applies immediately. Restart Spotify to apply Saved mark and some color and layout changes.")
+        : SGL(@"settings.appearance.native.note", @"Explicit badge applies immediately. Some color and layout changes require restarting Spotify.");
+    return SGStudioAppearancePage(sections, note, wash);
 }
 
 UIViewController *SGNavbarPage(void) {
@@ -280,7 +327,7 @@ static UIViewController *lyricsPage(void) {
                 SGLyricsAlphabetRow(), SGLyricsJapaneseReadingRow(), SGLyricsFuriganaRow()],
                 SGL(@"settings.lyrics.pronunciation.alphabet.footer", @"Hangul reads Japanese and Chinese offline, replacing the Japanese reading choice. Other languages keep their usual readings. Applies at once."))];
         [sections addObject:SGSection(SGL(@"settings.lyrics.while_open", @"While the lyrics are open"), @[
-                SGRLyricsKeepAwakeRow(), SGRLyricsFullRateRow(),
+                SGRLyricsBackgroundRow(), SGRLyricsKeepAwakeRow(), SGRLyricsFullRateRow(),
                 SGOptionRow(SGL(@"settings.lyrics.break_labels.title", @"Name the breaks"), SGL(@"settings.lyrics.break_labels.subtitle", @"Intro, Interlude or Outro beside the dots"), SGRKeyLyricsBreakLabels),
                 backing,
                 highlight,
@@ -419,6 +466,8 @@ UIViewController *SGPlayerSettingsPage(void) {
         SGWithTile(remember, @"speedometer", UIColor.systemOrangeColor),
         SGWithTile(SGAppliesAtOnce(SGSwitchRow(SGL(@"settings.player.picture_in_picture.title", @"Picture in Picture"),
             SGL(@"settings.player.picture_in_picture.subtitle", @"Keep Spotify videos playing in a small window when you leave Spotify. Applies from the next video."), SGKeyPictureInPicture)), @"pip", UIColor.systemTealColor),
+        SGWithTile(SGNeedsRestart(SGHideRow(SGL(@"settings.player.disable_jam.title", @"Disable Jam"),
+            SGL(@"settings.player.disable_jam.subtitle", @"Hide buttons and menu items for starting or joining a Jam throughout Spotify."), SGKeyHideJam)), @"person.2.slash", UIColor.systemIndigoColor),
     ])];
     if (native) {
         [sections addObject:SGSection(nil, @[

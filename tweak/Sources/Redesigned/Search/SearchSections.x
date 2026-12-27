@@ -54,9 +54,9 @@ static BOOL isBrowseCell(UIView *content) {
     return SGClassNamed(object_getClass(content), @"Browse_BrowsePageImpl15BrowseStructure");
 }
 
-// What collapses, read at launch: the watch feed carousels (SGRKeySearchHideWatchFeeds) and every other kind but the
-// cards (SGRKeySearchHideOther).
-static BOOL sg_hideWatchFeeds, sg_hideOther;
+// What collapses, read at launch: the watch feed carousels (SGRKeySearchHideWatchFeeds), every other kind but the
+// cards (SGRKeySearchHideOther), Browse genres (SGRKeySearchHideGenres), and featuring/editorial cards (SGRKeySearchHideCards).
+static BOOL sg_hideWatchFeeds, sg_hideOther, sg_hideGenres, sg_hideCards;
 
 // A carousel's cell holds its heading and WatchFeedCarouselEntryPointElement (01.txt:26-30, as on the artist page).
 static BOOL isWatchFeed(UIView *root) {
@@ -69,10 +69,11 @@ static BOOL isWatchFeed(UIView *root) {
 
 static SGRSearchKind kindOf(UIView *root) {
     if (!root) return SGRSearchKindPending;
-    if ([root.accessibilityIdentifier isEqualToString:@"Components.UI.CategoryCardBrowse"]) return SGRSearchKindKeep;
-    // Both on, the default: no walk of the cell is needed to drop it.
-    if (sg_hideWatchFeeds == sg_hideOther) return sg_hideOther ? SGRSearchKindDrop : SGRSearchKindKeep;
-    return (isWatchFeed(root) ? sg_hideWatchFeeds : sg_hideOther) ? SGRSearchKindDrop : SGRSearchKindKeep;
+    if ([root.accessibilityIdentifier isEqualToString:@"Components.UI.CategoryCardBrowse"]) {
+        return sg_hideGenres ? SGRSearchKindDrop : SGRSearchKindKeep;
+    }
+    if (isWatchFeed(root)) return sg_hideWatchFeeds ? SGRSearchKindDrop : SGRSearchKindKeep;
+    return (sg_hideOther || sg_hideCards) ? SGRSearchKindDrop : SGRSearchKindKeep;
 }
 
 // What a dropped cell holds, for the log: the first identifier in it, else its root's class.
@@ -213,8 +214,10 @@ static void measureSoon(void) {
     if (!SGRedesignedUI()) return;
     sg_hideWatchFeeds = SGEnabled(SGRKeySearchHideWatchFeeds);
     sg_hideOther = SGEnabled(SGRKeySearchHideOther);
-    // Both off, every cell is Spotify's to size.
-    if (!sg_hideWatchFeeds && !sg_hideOther) return;
+    sg_hideGenres = SGRSearchHidesKind(SGRSearchContentGenre);
+    sg_hideCards = SGRSearchHidesKind(SGRSearchContentCard);
+    // All off, every cell is Spotify's to size.
+    if (!sg_hideWatchFeeds && !sg_hideOther && !sg_hideGenres && !sg_hideCards) return;
     %init;
     SGRequireClasses(@[@"_TtC12Element_List18CollectionViewCell"]);
 }

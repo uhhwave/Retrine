@@ -8,6 +8,7 @@
 #import <sys/stat.h>
 #import <fcntl.h>
 #import <unistd.h>
+#import "Core/SGPowerMode.h"
 #import "Redesigned/Kit/SGRField.h"
 #import "Redesigned/Kit/SGRFluid.h"
 #import "../harness-fail.h"
@@ -336,17 +337,17 @@ static void exerciseMotion(UINavigationController *nav, BOOL artist) {
     list.contentOffset = CGPointMake(0, 143);
     awaitPlaying(h);
     list.contentOffset = CGPointZero;
-    AVPlayer *visible = graph(h);
+    __block AVPlayer *visible = graph(h);
     postMotion(UIApplicationDidReceiveMemoryWarningNotification);
     HARNESS_CHECK(visible == graph(h) && visible.rate > 0);
     SGRArtworkField *art = [[SGRArtworkField alloc] initWithFrame:field.frame];
     [owner.view insertSubview:art atIndex:0];
     art.fluid = YES;
     SGRFluidLayer *fluid = [art valueForKey:@"fluidLayer"];
-    for (NSNumber *state in @[@1,@2,@0,@3,@1,@4,@1]) {
+    void (^checkMotion)(NSProcessInfoThermalState, BOOL, BOOL) = ^(NSProcessInfoThermalState state, BOOL power, BOOL moving) {
         BOOL wasLowPower = lowPower;
-        lowPower = state.intValue == 4;
-        heat = lowPower ? NSProcessInfoThermalStateFair : (NSProcessInfoThermalState)state.intValue;
+        lowPower = power;
+        heat = state;
         NSNotificationName name = lowPower != wasLowPower ? NSProcessInfoPowerStateDidChangeNotification : NSProcessInfoThermalStateDidChangeNotification;
         __block BOOL delivered = NO;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
@@ -355,7 +356,6 @@ static void exerciseMotion(UINavigationController *nav, BOOL artist) {
             // input just because playback already matched before they read it.
             dispatch_async(dispatch_get_main_queue(), ^{ delivered = YES; });
         });
-        BOOL moving = !lowPower && heat < NSProcessInfoThermalStateSerious;
         double deadline = CACurrentMediaTime() + 30;
         while (!delivered || (visible.rate > 0) != moving || fluid.moving != moving) {
             if (CACurrentMediaTime() >= deadline)
@@ -364,6 +364,27 @@ static void exerciseMotion(UINavigationController *nav, BOOL artist) {
                              (long)UIApplication.sharedApplication.applicationState);
             [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         }
+    };
+    for (NSNumber *optOut in @[@YES, @NO]) {
+        if (optOut.boolValue) {
+            SGSetEnabled(SGKeyOptimizeLowPower, NO);
+        } else {
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyOptimizeLowPower];
+            SGPrefsChanged();
+        }
+        postMotion(SGOptimizedModeDidChange);
+        BOOL movingAtFair = optOut.boolValue;
+        checkMotion(NSProcessInfoThermalStateFair, NO, movingAtFair);
+        checkMotion(NSProcessInfoThermalStateNominal, NO, YES);
+        checkMotion(NSProcessInfoThermalStateSerious, NO, NO);
+        checkMotion(NSProcessInfoThermalStateNominal, NO, YES);
+        checkMotion(NSProcessInfoThermalStateCritical, NO, NO);
+        checkMotion(NSProcessInfoThermalStateFair, NO, movingAtFair);
+        checkMotion(NSProcessInfoThermalStateFair, YES, NO);
+        checkMotion(NSProcessInfoThermalStateFair, NO, movingAtFair);
+        checkMotion(NSProcessInfoThermalStateNominal, NO, YES);
+        checkMotion(NSProcessInfoThermalStateNominal, YES, NO);
+        checkMotion(NSProcessInfoThermalStateNominal, NO, YES);
     }
     // Park the real decoder on frame 3; the host may not deliver a run-loop turn
     // during the fraction of a second in which this frame would normally play.

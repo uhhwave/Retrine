@@ -120,7 +120,7 @@ static SGFolderSubject *headerSubject;
 static void captureHeader(UIView *button) {
     for (UIResponder *r = button.nextResponder; r; r = r.nextResponder) {
         if (![r isKindOfClass:UIViewController.class]) continue;
-        if ([r isKindOfClass:NSClassFromString(@"_TtC22YourLibrary_FolderImpl20FolderViewController")]) {
+        if ([r isKindOfClass:SGClassOnce(NSClassFromString(@"_TtC22YourLibrary_FolderImpl20FolderViewController"))]) {
             headerButton = button;
             headerSubject = [SGFolderSubject header:(id)r pageURI:SGRPageURI(r, @"spt_pageURI")];
         }

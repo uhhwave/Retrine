@@ -33,9 +33,13 @@ static dispatch_block_t cancelImport;
 - (BOOL)withCredentials:(BOOL (^)(NSData *, NSString *, NSData *))use {
     return use(NSData.data, @"", NSData.data);
 }
-+ (instancetype)importP12:(NSData *)p12 password:(NSString *)password profile:(NSData *)profile progress:(NSProgress *)progress {
++ (instancetype)importP12:(NSData *)p12 password:(NSString *)password profile:(NSData *)profile
+                 progress:(NSProgress *)progress error:(SGUpdaterImportError *)error {
     HARNESS_CHECK(progress && !progress.cancelled && p12.length && profile.length && !NSThread.isMainThread);
-    if (importCase == InvalidPair) return nil;
+    if (importCase == InvalidPair) {
+        *error = SGUpdaterImportP12;
+        return nil;
+    }
     stored = [self new];
     if (importCase == CancelAfterInsert) dispatch_async(dispatch_get_main_queue(), cancelImport);
     return stored;
@@ -47,18 +51,59 @@ static dispatch_block_t cancelImport;
 }
 @end
 
-typedef NS_ENUM(NSInteger, InstallCase) { FailStage, CancelStage, DeclineLoss, AcceptLoss, Deliver };
+static BOOL expectTask;
+static dispatch_block_t expiration;
+static const UIBackgroundTaskIdentifier testTask = 730021;
+
+@interface UpdateApplication : UIApplication
+@end
+@implementation UpdateApplication
+- (UIBackgroundTaskIdentifier)beginBackgroundTaskWithExpirationHandler:(void (^)(void))handler {
+    if (!expectTask) return [super beginBackgroundTaskWithExpirationHandler:handler];
+    HARNESS_CHECK(NSThread.isMainThread && handler && !expiration);
+    expectTask = NO;
+    expiration = [handler copy];
+    return testTask;
+}
+- (void)endBackgroundTask:(UIBackgroundTaskIdentifier)identifier {
+    if (identifier != testTask) {
+        [super endBackgroundTask:identifier];
+        return;
+    }
+    HARNESS_CHECK(NSThread.isMainThread && expiration);
+    expiration = nil;
+}
+@end
+
+typedef NS_ENUM(NSInteger, InstallCase) { FailStage, SpecificStage, StillMismatched, CancelStage, ExpireStage, DeclineLoss, AcceptLoss, Deliver };
 static InstallCase installCase;
 static NSURL *staged;
 static dispatch_block_t completeDelivery;
+static NSUInteger metadataChecks;
 
 NSURL *SGUpdaterStage(NSString *version, NSURL *ipa, NSString *bundle, BOOL extensions, BOOL widgets, NSURL *work, NSProgress *progress) {
     HARNESS_CHECK(!NSThread.isMainThread && !ipa && extensions && widgets == (installCase >= AcceptLoss));
     HARNESS_CHECK([version isEqual:@"1.0.0-beta.35"] && [bundle isEqual:@"com.vojta.updateharness"]);
+    SGUpdateRelease *release = SGUpdateNewestRelease();
+    HARNESS_CHECK([release.version isEqual:version] && release.kitDigests.count == 2);
     HARNESS_CHECK([NSFileManager.defaultManager fileExistsAtPath:work.path]);
-    dispatch_async(dispatch_get_main_queue(), ^{ staged = work; });
+    BOOL updated = [release.kitDigests[SGUpdateKitArchive] isEqual:fixtureDigest()];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (staged) {
+            HARNESS_CHECK((installCase == StillMismatched || installCase == Deliver) && updated);
+            HARNESS_CHECK(![NSFileManager.defaultManager fileExistsAtPath:staged.path]);
+        } else if (installCase == StillMismatched || installCase == Deliver) {
+            HARNESS_CHECK(!updated);
+        }
+        staged = work;
+    });
     if (installCase == FailStage) return nil;
-    if (installCase == CancelStage) {
+    if (installCase == SpecificStage || installCase == StillMismatched || !updated) {
+        [progress setUserInfoObject:release.kitDigests forKey:SGUpdaterRejectedDigestsKey];
+        progress.localizedAdditionalDescription = @"Invalid release checksum.";
+        return nil;
+    }
+    if (installCase == CancelStage || installCase == ExpireStage) {
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         progress.cancellationHandler = ^{ dispatch_semaphore_signal(done); };
         if (!progress.cancelled)
@@ -90,7 +135,7 @@ static UIButton *control(UIView *view, NSString *name) {
     return (UIButton *)SGFirstView(view, ^BOOL(UIView *v) {
         if (![v isKindOfClass:UIButton.class]) return NO;
         UIButton *button = (UIButton *)v;
-        return [button.currentTitle isEqual:name] || [button.configuration.title isEqual:name];
+        return [button.currentTitle isEqual:name] || [button.configuration.title isEqual:name] || [button.accessibilityLabel isEqual:name];
     });
 }
 
@@ -108,17 +153,31 @@ static void slideTo(UISlider *slider, float value) {
 static void exerciseInstall(UITableViewCell *cell, UISlider *slider, InstallCase scenario) {
     staged = nil;
     installCase = scenario;
-    slideTo(slider, 1);
-    HARNESS_CHECK(!slider.enabled);
+    metadataChecks = 0;
+    if (scenario == StillMismatched || scenario == Deliver) {
+        NSMutableDictionary *stale = [entry(@(SG_VERSION), @"Old assets") mutableCopy];
+        NSString *oldDigest = [@"b" stringByPaddingToLength:64 withString:@"b" startingAtIndex:0];
+        stale[@"kitDigests"] = @{SGUpdateKitArchive:oldDigest, SGUpdateKitChecksum:oldDigest};
+        [NSUserDefaults.standardUserDefaults setObject:@[stale] forKey:@"spotifyglass.update.releases"];
+    }
+    expectTask = YES;
+    if (scenario == Deliver) HARNESS_CHECK([slider accessibilityActivate]);
+    else slideTo(slider, 1);
+    HARNESS_CHECK(!slider.enabled && expiration);
     HarnessWhen(@"installation reached staging", ^BOOL { return staged != nil; }, ^{
-        if (scenario == CancelStage) {
+        if (scenario == ExpireStage) {
+            dispatch_block_t expire = expiration;
+            HARNESS_CHECK(expire);
+            expire();
+            HARNESS_CHECK(!expiration);
+        } else if (scenario == CancelStage) {
             UIButton *cancel = control(cell, @"Cancel");
             HARNESS_CHECK(cancel.enabled && !cancel.hidden);
             [cancel sendActionsForControlEvents:UIControlEventTouchUpInside];
         } else if (scenario == DeclineLoss || scenario == AcceptLoss) {
             UIButton *proceed = control(cell, @"Continue without these features");
             HarnessWhen(@"review actual omitted features", ^BOOL { return proceed && !proceed.hidden; }, ^{
-                HARNESS_CHECK(!completeDelivery && !slider.enabled && [NSFileManager.defaultManager fileExistsAtPath:staged.path]);
+                HARNESS_CHECK(!expiration && !completeDelivery && !slider.enabled && [NSFileManager.defaultManager fileExistsAtPath:staged.path]);
                 HARNESS_CHECK(visibleNote(cell, scenario == DeclineLoss ? @"Spotify widget" : @"Extensions not included: Share"));
                 UIButton *decision = scenario == DeclineLoss ? control(cell, @"Cancel") : proceed;
                 HARNESS_CHECK(!decision.hidden && decision.enabled);
@@ -133,16 +192,27 @@ static void exerciseInstall(UITableViewCell *cell, UISlider *slider, InstallCase
             });
         }
         HarnessWhen(@"installer ready again", ^BOOL { return slider.enabled; }, ^{
-            HARNESS_CHECK(![NSFileManager.defaultManager fileExistsAtPath:staged.path]);
+            HARNESS_CHECK(!expiration && ![NSFileManager.defaultManager fileExistsAtPath:staged.path]);
+            if (scenario == SpecificStage || scenario == StillMismatched || scenario == Deliver) {
+                HARNESS_CHECK(metadataChecks == 1 && [SGUpdateNewestRelease().kitDigests[SGUpdateKitArchive] isEqual:fixtureDigest()]);
+            }
             if (scenario == FailStage) {
                 HARNESS_CHECK(visibleNote(cell, @"Could not prepare this release"));
+                exerciseInstall(cell, slider, SpecificStage);
+            } else if (scenario == SpecificStage) {
+                HARNESS_CHECK(visibleNote(cell, @"Invalid release checksum."));
+                exerciseInstall(cell, slider, StillMismatched);
+            } else if (scenario == StillMismatched) {
+                HARNESS_CHECK(visibleNote(cell, @"Invalid release checksum.") && !completeDelivery);
                 exerciseInstall(cell, slider, CancelStage);
             } else if (scenario == CancelStage) {
+                exerciseInstall(cell, slider, ExpireStage);
+            } else if (scenario == ExpireStage) {
                 HARNESS_CHECK(!visibleNote(cell, @"Could not prepare this release"));
                 exerciseInstall(cell, slider, DeclineLoss);
             } else if (scenario == DeclineLoss) {
                 HARNESS_CHECK(!completeDelivery);
-                UIButton *certificate = control(cell, @"Signing certificate");
+                UIButton *certificate = control(cell, @"Certificate");
                 [certificate sendAction:(UIAction *)certificate.menu.children[3]];
                 exerciseInstall(cell, slider, AcceptLoss);
             } else if (scenario == AcceptLoss) {
@@ -163,6 +233,7 @@ static void pickCredential(UIViewController *stack, NSURL *url, dispatch_block_t
         UIDocumentPickerViewController *picker = (id)stack.presentedViewController;
         HARNESS_CHECK(picker.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
         [picker.delegate documentPicker:picker didPickDocumentsAtURLs:@[url]];
+        if (!next) return;
         HarnessWhen(@"next import step", ^BOOL {
             return stack.presentedViewController && stack.presentedViewController != picker && !stack.presentedViewController.transitionCoordinator;
         }, next);
@@ -172,47 +243,36 @@ static void pickCredential(UIViewController *stack, NSURL *url, dispatch_block_t
 static void exerciseImport(UITableViewCell *cell, UISlider *slider, ImportCase scenario) {
     importCase = scenario;
     UIViewController *stack = cell.window.rootViewController;
-    UIButton *certificate = control(cell, @"Signing certificate");
+    UIButton *certificate = control(cell, @"Certificate");
     cancelImport = ^{
         UIButton *cancel = control(cell, @"Cancel");
         HARNESS_CHECK(cancel.enabled && !cancel.hidden);
         [cancel sendActionsForControlEvents:UIControlEventTouchUpInside];
     };
     NSURL *fixture = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Info.plist"];
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *first = [files.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    HARNESS_CHECK([files copyItemAtURL:fixture toURL:first error:nil]);
     [control(cell, @"Add certificate") sendActionsForControlEvents:UIControlEventTouchUpInside];
-    pickCredential(stack, fixture, ^{
+    pickCredential(stack, first, ^{
+        HARNESS_CHECK([files removeItemAtURL:first error:nil]);
         pickCredential(stack, fixture, ^{
             UIAlertController *alert = (id)stack.presentedViewController;
             HARNESS_CHECK([alert isKindOfClass:UIAlertController.class] && alert.textFields.firstObject.secureTextEntry);
             UIAlertAction *add = alert.actions.lastObject;
             void (^confirm)(UIAlertAction *) = [add valueForKey:@"handler"];
             HARNESS_CHECK(confirm);
-            Method start = class_getInstanceMethod(fixture.class, @selector(startAccessingSecurityScopedResource));
-            Method stop = class_getInstanceMethod(fixture.class, @selector(stopAccessingSecurityScopedResource));
-            IMP originalStart = method_getImplementation(start), originalStop = method_getImplementation(stop);
-            IMP allow = imp_implementationWithBlock(^BOOL(NSURL *url) {
-                return url == fixture || ((BOOL (*)(id, SEL))originalStart)(url, @selector(startAccessingSecurityScopedResource));
-            });
-            IMP release = imp_implementationWithBlock(^(NSURL *url) {
-                if (url != fixture) ((void (*)(id, SEL))originalStop)(url, @selector(stopAccessingSecurityScopedResource));
-            });
-            method_setImplementation(start, allow);
-            method_setImplementation(stop, release);
             confirm(add);
             HARNESS_CHECK(!slider.enabled);
             [stack dismissViewControllerAnimated:NO completion:nil];
             HarnessWhen(@"credential transaction finished", ^BOOL { return slider.enabled && !stack.presentedViewController; }, ^{
-                method_setImplementation(start, originalStart);
-                method_setImplementation(stop, originalStop);
-                imp_removeBlock(allow);
-                imp_removeBlock(release);
                 cancelImport = nil;
                 if (scenario == ImportWildcard) {
-                    HARNESS_CHECK(stored && [certificate.configuration.subtitle containsString:@"Wildcard Team"]);
+                    HARNESS_CHECK(stored && [certificate.accessibilityValue containsString:@"Wildcard Team"]);
                     HARNESS_CHECK(visibleNote(cell, @"Spotify widget"));
                     exerciseInstall(cell, slider, FailStage);
                 } else {
-                    HARNESS_CHECK(!stored && [certificate.configuration.subtitle containsString:@"Widget Team"]);
+                    HARNESS_CHECK(!stored && [certificate.accessibilityValue containsString:@"Widget Team"]);
                     HARNESS_CHECK((visibleNote(cell, @"Check the .p12 password") != nil) == (scenario == InvalidPair));
                     exerciseImport(cell, slider, scenario == InvalidPair ? CancelAfterInsert : ImportWildcard);
                 }
@@ -221,23 +281,48 @@ static void exerciseImport(UITableViewCell *cell, UISlider *slider, ImportCase s
     });
 }
 
+static void checkNotes(UIViewController *stack, UITableViewCell *cell, UISlider *slider) {
+    slideTo(slider, 0.5);
+    HARNESS_CHECK(slider.enabled && slider.value == 0);
+    UIButton *notes = control(cell, @"1.0.0-beta.35 What’s New");
+    HARNESS_CHECK(notes.enabled && !notes.hidden);
+    [notes sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HarnessWhen(@"selected release notes", ^BOOL {
+        UIViewController *sheet = stack.presentedViewController;
+        return sheet.viewIfLoaded.window && !sheet.transitionCoordinator && visibleNote(sheet.view, @"Beta fix");
+    }, ^{
+        HARNESS_CHECK(!visibleNote(stack.presentedViewController.view, @"Stable fix"));
+        [stack dismissViewControllerAnimated:NO completion:^{
+            NSURL *missing = [NSFileManager.defaultManager.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+            [control(cell, @"Add certificate") sendActionsForControlEvents:UIControlEventTouchUpInside];
+            pickCredential(stack, missing, nil);
+            HarnessWhen(@"unreadable credential", ^BOOL {
+                return slider.enabled && !stack.presentedViewController && visibleNote(cell, @"Could not read the file");
+            }, ^{ exerciseImport(cell, slider, InvalidPair); });
+        }];
+    });
+}
+
 static void checkInstaller(UITableView *table) {
+    [NSNotificationCenter.defaultCenter addObserverForName:SGUpdateCheckedNotification object:nil queue:nil
+                                                usingBlock:^(NSNotification *note) { metadataChecks++; }];
     HarnessWhen(@"visible Updates page", ^BOOL {
         return table.window.windowScene && table.window.windowScene.activationState == UISceneActivationStateForegroundActive;
     }, ^{
-        NSIndexPath *path = [NSIndexPath indexPathForRow:0 inSection:1];
+        NSIndexPath *path = [NSIndexPath indexPathForRow:0 inSection:0];
         [table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
         [table layoutIfNeeded];
         UITableViewCell *cell = [table cellForRowAtIndexPath:path];
         HARNESS_CHECK(cell.window && cell.traitCollection.displayScale == 2);
         UISlider *slider = (UISlider *)SGFirstView(cell, ^BOOL(UIView *v) { return [v isKindOfClass:UISlider.class]; });
-        UITextField *bundle = (UITextField *)SGFirstView(cell, ^BOOL(UIView *v) { return [v isKindOfClass:UITextField.class]; });
+        UIButton *bundle = control(cell, @"Bundle ID");
+        UIViewController *stack = table.window.rootViewController;
         HarnessWhen(@"valid certificate loaded", ^BOOL { return slider.enabled; }, ^{
             HARNESS_CHECK(control(cell, @"Add certificate").enabled);
-            HARNESS_CHECK(control(cell, @"Spotify version").menu.children.count == 2);
-            UIButton *certificate = control(cell, @"Signing certificate");
-            HARNESS_CHECK([certificate.configuration.subtitle containsString:@"com.vojta.*"]);
-            HARNESS_CHECK(visibleNote(cell, @"without widgets"));
+            HARNESS_CHECK(control(cell, @"Spotify").menu.children.count == 2);
+            UIButton *certificate = control(cell, @"Certificate");
+            HARNESS_CHECK([certificate.accessibilityValue containsString:@"Test Team · "]);
+            HARNESS_CHECK(visibleNote(cell, @"Widgets will not be preserved"));
             [certificate sendAction:(UIAction *)certificate.menu.children[1]];
             HARNESS_CHECK(!slider.enabled && visibleNote(cell, @"has expired"));
             [certificate sendAction:(UIAction *)certificate.menu.children[2]];
@@ -245,37 +330,47 @@ static void checkInstaller(UITableView *table) {
             [certificate sendAction:(UIAction *)certificate.menu.children[3]];
             HARNESS_CHECK(slider.enabled);
             UIButton *versions = control(cell, @"Retrine version");
-            HARNESS_CHECK([versions.configuration.subtitle containsString:@"Stable"]);
-            [versions sendAction:(UIAction *)versions.menu.children.lastObject];
-            HARNESS_CHECK([versions.configuration.subtitle containsString:@"Beta"]);
+            HARNESS_CHECK(versions.menu.children.count == 4 && !versions.hidden);
+            UIView *timeline = SGFirstView(cell, ^BOOL(UIView *v) {
+                return (v.accessibilityTraits & UIAccessibilityTraitAdjustable) && [v.accessibilityLabel isEqual:@"Retrine version"];
+            });
+            [timeline accessibilityDecrement];
+            HARNESS_CHECK([timeline.accessibilityValue isEqual:@"1.0.0-beta.35"]);
+            [timeline accessibilityIncrement];
+            HARNESS_CHECK([timeline.accessibilityValue isEqual:@"99.0.0"]);
+            [versions sendAction:(UIAction *)versions.menu.children[1]];
+            HARNESS_CHECK(visibleNote(cell, @"Installed · Running on Spotify 1.0"));
             HARNESS_CHECK([slider.accessibilityLabel isEqual:@"Slide to reinstall"]);
-            HARNESS_CHECK([bundle.text isEqual:@"com.vojta.updateharness"]);
-            for (NSString *invalid in @[@"com.vojta.bad_id", @"com.other.app"]) {
-                bundle.text = invalid;
-                [bundle sendActionsForControlEvents:UIControlEventEditingChanged];
-                HARNESS_CHECK(!slider.enabled && [bundle.textColor isEqual:UIColor.systemRedColor]);
-                HARNESS_CHECK([visibleNote(cell, @"second copy").textColor isEqual:UIColor.systemRedColor]);
-                slideTo(slider, 1);
-                HARNESS_CHECK(bundle.enabled);
-            }
-            bundle.text = @"com.vojta.other";
-            [bundle sendActionsForControlEvents:UIControlEventEditingChanged];
+            HARNESS_CHECK([bundle.accessibilityValue isEqual:@"com.vojta.updateharness"]);
+            [bundle sendAction:(UIAction *)bundle.menu.children[1]];
+            HARNESS_CHECK([bundle.accessibilityValue isEqual:@"com.vojta.retrine"]);
             HARNESS_CHECK(slider.enabled && visibleNote(cell, @"second copy"));
             HARNESS_CHECK([slider.accessibilityLabel isEqual:@"Slide to install"]);
-            bundle.text = @"com.vojta.updateharness";
-            [bundle sendActionsForControlEvents:UIControlEventEditingChanged];
-            slideTo(slider, 0.5);
-            HARNESS_CHECK(slider.enabled && slider.value == 0);
-            UIButton *notes = control(cell, @"What's New · 1.0.0-beta.35");
-            HARNESS_CHECK(notes.enabled && !notes.hidden);
-            [notes sendActionsForControlEvents:UIControlEventTouchUpInside];
-            UIViewController *stack = table.window.rootViewController;
-            HarnessWhen(@"selected release notes", ^BOOL {
-                UIViewController *sheet = stack.presentedViewController;
-                return sheet.viewIfLoaded.window && !sheet.transitionCoordinator && visibleNote(sheet.view, @"Beta fix");
+            [bundle sendAction:(UIAction *)bundle.menu.children.lastObject];
+            HarnessWhen(@"custom bundle editor", ^BOOL {
+                return stack.presentedViewController.viewIfLoaded.window && !stack.presentedViewController.transitionCoordinator;
             }, ^{
-                HARNESS_CHECK(!visibleNote(stack.presentedViewController.view, @"Stable fix"));
-                [stack dismissViewControllerAnimated:NO completion:^{ exerciseImport(cell, slider, InvalidPair); }];
+                UIAlertController *alert = (id)stack.presentedViewController;
+                HARNESS_CHECK([alert isKindOfClass:UIAlertController.class] && alert.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+                UITextField *field = alert.textFields.firstObject;
+                UIAlertAction *save = alert.actions.lastObject;
+                field.text = @"com.vojta.bad_id";
+                [field sendActionsForControlEvents:UIControlEventEditingChanged];
+                HARNESS_CHECK(!save.enabled);
+                field.text = @"com.other.app";
+                [field sendActionsForControlEvents:UIControlEventEditingChanged];
+                HARNESS_CHECK(save.enabled);
+                void (^confirm)(UIAlertAction *) = [save valueForKey:@"handler"];
+                HARNESS_CHECK(confirm);
+                confirm(save);
+                UILabel *error = visibleNote(cell, @"can’t sign com.other.app");
+                HARNESS_CHECK(!slider.enabled && error && opaqueRGB(error.textColor, error) == opaqueRGB(UIColor.systemRedColor, error));
+                slideTo(slider, 1);
+                HARNESS_CHECK(bundle.enabled);
+                [stack dismissViewControllerAnimated:NO completion:^{
+                    [bundle sendAction:(UIAction *)bundle.menu.children.firstObject];
+                    checkNotes(stack, cell, slider);
+                }];
             });
         });
     });

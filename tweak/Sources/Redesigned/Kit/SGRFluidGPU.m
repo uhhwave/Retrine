@@ -4,6 +4,7 @@
 #import "Core/SGCore.h"
 #import "SGRFluid.h"
 #import "SGRFluidGPU.h"
+#import "SGRFrameClock.h"
 #import "SGRTokens.h"
 #import "SGRBridges.h"
 #import "Shared/Player/PlayerEvents.h"
@@ -464,7 +465,8 @@ static id<MTLTexture> target(NSUInteger width, NSUInteger height) {
     id<MTLTexture> _from, _to;
     id<MTLTexture> _copies, _across, _blurred;   // the small picture, its blur's first pass, and the blurred one
     float _progress;
-    CFTimeInterval _fadeStart, _last;
+    CFTimeInterval _fadeStart;
+    SGRFrameClock _clock;
     double _time;
     float _settle;
     float _history[4][3];   // the last four readings of the bands, oldest first
@@ -737,7 +739,7 @@ static float easeInOut(float x) {
         ticker.layer = self;
         _link = [CADisplayLink displayLinkWithTarget:ticker selector:@selector(tick:)];
         _link.preferredFrameRateRange = CAFrameRateRangeMake(15, 120, kDrawFramesPerSecond);
-        _last = 0;
+        _clock = (SGRFrameClock){0};
         [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
         if (_renderingChanged) _renderingChanged();
     } else if (!wants && _link) {
@@ -752,10 +754,10 @@ static float easeInOut(float x) {
         [self update];
         return;
     }
+    if (_acquiring || _firstPending) return;
     CFTimeInterval now = link.timestamp;
-    if (_acquiring || _firstPending || (_last > 0 && now - _last + 1e-6 < 1.0 / kDrawFramesPerSecond)) return;
-    CFTimeInterval step = _last > 0 ? MIN(0.1, now - _last) : 0;
-    _last = now;
+    CFTimeInterval step = SGRFrameStep(&_clock, now, link.duration, kDrawFramesPerSecond);
+    if (step < 0) return;
     if (_moving) _time += step * _rate;
     _settle = (float)MAX(0.0, MIN(1.0, _settle + (_moving ? step : -step) / kSettleClock));
     [self hear];

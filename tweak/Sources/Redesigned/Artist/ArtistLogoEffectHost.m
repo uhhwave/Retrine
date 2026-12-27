@@ -1,4 +1,4 @@
-// The effect over the logo of an artist's header (ArtistLogoEffect.h): made with the first pass that finds one picked
+// The effect over the logo of an artist's or an album's header (ArtistLogoEffect.h): made with the first pass that finds one picked
 // and taken away with the first that finds it off, so a header without one is as it always was. The logo stays drawn
 // until the effect's first frame for that picture is there, then the two cross over; a new picture shows plain again
 // until its own is. The view sits in the logo's, so it fades and collapses with it, and is held still or stopped by
@@ -182,9 +182,9 @@ static char kHostKey, kScrollContext;
 }
 @end
 
-void SGRArtistLogoEffectApply(SGRHeaderInfo *info) {
+void SGRLogoEffectApply(SGRHeaderInfo *info, SGRLogoEffect effect) {
     BOOL moving = SGRLogoMoves(info);
-    SGRLogoEffect effect = moving ? SGRLogoEffectOff : SGRArtistLogoEffect();
+    if (moving) effect = SGRLogoEffectOff;
     SGRLogoEffectHost *host = objc_getAssociatedObject(info, &kHostKey);
     if (effect == SGRLogoEffectOff) {
         if (!host) return;
@@ -200,6 +200,9 @@ void SGRArtistLogoEffectApply(SGRHeaderInfo *info) {
         host = [SGRLogoEffectHost new];
         host.info = info;
         objc_setAssociatedObject(info, &kHostKey, host, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    // SGRStopLogo takes both away with the motion it stops, which an album's logo may do between two passes.
+    if (!info.titleImagePlaced) {
         __weak SGRLogoEffectHost *weakHost = host;
         info.titleImagePlaced = ^(UIView *room, UIImageView *picture) { [weakHost coverPicture:picture in:room]; };
         info.barCutMoved = ^{ [weakHost look]; };
@@ -209,4 +212,8 @@ void SGRArtistLogoEffectApply(SGRHeaderInfo *info) {
     if (host.view.effect == effect) return;
     host.view.effect = effect;
     [info setNeedsLayout];
+}
+
+void SGRArtistLogoEffectApply(SGRHeaderInfo *info) {
+    SGRLogoEffectApply(info, SGRArtistLogoEffect());
 }

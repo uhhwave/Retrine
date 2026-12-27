@@ -300,7 +300,7 @@ UIView *SGRPlayerCoverList(void) { return nil; }
 CGRect SGRPlayerNormalCover(UIView *host, UIView *tilt, CGFloat maxSide) {
     return host && tilt && [tilt isDescendantOfView:host] ? CGRectMake(24, 95, maxSide, maxSide) : CGRectNull;
 }
-void SGRPlayerReserveCover(UIView *tilt, CGFloat reserve) { g_reserveCoverCalls++; }
+void SGRPlayerReserveCover(UIView *tilt, CGFloat reserve, BOOL animated) { g_reserveCoverCalls++; }
 BOOL SGRPlayerReservingCover(void) { return NO; }
 void SGRPlayerToggleLyrics(void) {}
 void SGRPlayerLyricsChanged(void) { g_lyricsChangedCalls++; }
@@ -394,13 +394,17 @@ NSString *SGRLyricsSyncSummary(NSString *trackID) { return nil; }
 void SGLyricsReload(NSString *trackID) {}
 BOOL SGRLyricsKeepAwakeOn(void) { return NO; }
 void SGRLyricsHoldAwake(id holder, BOOL hold) {}
-@implementation SGRLyricCardLine @end
+@implementation SGRLyricCardWord @end
+@implementation SGRLyricCardLine
+- (BOOL)hasTiming { return self.endMs > self.startMs || self.words.count > 0; }
+@end
 void SGRPresentLyricCardPicker(NSArray<SGRLyricCardLine *> *lines, NSUInteger picked, BOOL pronunciation, NSString *trackID) {}
 NSURL *SGLyricsURL(NSString *base, NSDictionary<NSString *, NSString *> *query) { return [NSURL URLWithString:base ?: @"https://example.org"]; }
 BOOL SGLyricsPiPEnabled(void) { return NO; }
 BOOL SGLyricsPiPActive(void) { return NO; }
 BOOL SGLyricsPiPStarting(void) { return NO; }
 void SGLyricsPiPToggle(UIView *from) {}
+void SGLyricsPiPLyricsPageMoved(UIView *page) {}
 NSNotificationName const SGLyricsPiPDidChangeNotification = @"gate.pip";
 SGSingState SGSingCurrentState(void) { return SGSingStateOff; }
 NSString *SGSingStatusText(void) { return @"Off"; }
@@ -1201,6 +1205,21 @@ static void runSceneGateChecks(UIWindowScene *scene) {
         HARNESS_CHECK(g_setOpenCalls == 0 && sg_gate_isLyricsOpen() == YES);
         HarnessAdvanceClock(2 * NSEC_PER_SEC);
         HARNESS_CHECK(g_setOpenCalls == 1 && g_lastSetOpen == NO && sg_gate_isLyricsOpen() == NO);
+        g_linesByTrack[g_trackURI] = @[];
+        SGRKaraokeView *recovery = [[SGRKaraokeView alloc] initWithFrame:CGRectMake(0, 0, 360, 150)];
+        recovery.sizePlace = SGRLyricsPlaceFullScreen;
+        recovery.landscapePlayerColumn = YES;
+        UIView *mic = [recovery valueForKey:@"sing"];
+        mic.hidden = NO;
+        [windowB addSubview:recovery];
+        [recovery layoutIfNeeded];
+        UIScrollView *empty = [recovery valueForKey:@"empty"];
+        CGFloat overflow = empty.contentSize.height - CGRectGetHeight(empty.bounds);
+        HARNESS_CHECK(!empty.hidden && !mic.hidden && overflow > 0);
+        empty.contentOffset = CGPointMake(0, overflow);
+        HARNESS_CHECK(CGRectGetMaxY(empty.frame) + 8 <= CGRectGetMinY(mic.frame));
+        [recovery removeFromSuperview];
+        [g_linesByTrack removeObjectForKey:g_trackURI];
         sg_gate_setLyricsState(YES, NO, hostB, &thumbViewB);
         sourceActive = YES;
         publishTrackWithoutLyrics(@"spotify:track:slow");

@@ -19,7 +19,8 @@ __weak UIView *sgr_nowPlayingRoot;
 NSHashTable<UIView *> *sgr_nowPlayingPainted;
 
 BOOL SGRedesignedUI(void) { return YES; }
-BOOL SGRedesignAvailable(void) { return YES; }
+BOOL harnessLegacyBar;
+BOOL SGRedesignAvailable(void) { return !harnessLegacyBar; }
 NSString *SGL(NSString *key, NSString *english) { return english; }
 NSNotificationName const SGRFieldColorDidChangeNotification = @"harness.field";
 UIColor *SGColorRGB(NSInteger rgb) {
@@ -31,6 +32,8 @@ UIColor *SGColorRGB(NSInteger rgb) {
 NSString *SGURIString(id uri) { return [uri description]; }
 BOOL sg_harnessLyricsOpened, sg_harnessQueueOpened;
 NSString *const SGRPlayerVisibilityDidChangeNotification = @"harness.visibility";
+NSString *const SGRRadioDidChange = @"harness.radio";
+UIView *SGRRadioMiniPlayer(UIView *existing) { return nil; }
 CGRect SGRSettledPlayerRect(UIWindow *window) { return CGRectNull; }
 BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
 @class SGRLook;

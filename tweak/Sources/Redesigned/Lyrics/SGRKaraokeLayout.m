@@ -878,15 +878,34 @@ BOOL SGRKaraokeSameSourceLines(NSArray<SGKaraokeLine *> *a, NSArray<SGKaraokeLin
     return YES;
 }
 
+@implementation SGRKaraokeRhymeMark
++ (instancetype)markWithRange:(NSRange)range group:(NSUInteger)group {
+    SGRKaraokeRhymeMark *mark = [SGRKaraokeRhymeMark new];
+    mark->_range = range;
+    mark->_group = group;
+    return mark;
+}
+@end
+
+@interface SGRRhymeCandidate : NSObject
+@property (nonatomic) NSUInteger line;
+@property (nonatomic) NSRange range;
+@property (nonatomic, copy) NSString *word;
+@property (nonatomic, copy) NSString *sound;
+@property (nonatomic) BOOL endWord, english, matched;
+@property (nonatomic) NSUInteger group;
+@end
+
+@implementation SGRRhymeCandidate
+@end
+
 // Match the final vowel and coda, folding common English spelling variants.
-static NSString *rhymeEnding(NSString *text, NSRange *range) {
-    static NSRegularExpression *last, *ending, *foreign;
+static NSString *englishRhymeSound(NSString *word) {
+    static NSRegularExpression *ending;
     static NSSet *skip;
     static NSDictionary *sounds;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        last = [NSRegularExpression regularExpressionWithPattern:@"\\b[a-z]{3,}\\b(?=[\\p{P}\\s]*$)" options:0 error:nil];
-        foreign = [NSRegularExpression regularExpressionWithPattern:@"[\\p{L}&&[^a-z]]" options:0 error:nil];
         ending = [NSRegularExpression regularExpressionWithPattern:@"[aeiouy]+[^aeiouy]+e?$|[aeiouy]{2,}$" options:0 error:nil];
         skip = [NSSet setWithArray:[@"the and you your her our their they for with that this are was were have has had can will would could should from but not just yeah ooh hmm" componentsSeparatedByString:@" "]];
         sounds = @{@"love": @"uv", @"above": @"uv", @"glove": @"uv", @"dove": @"uv",
@@ -894,13 +913,16 @@ static NSString *rhymeEnding(NSString *text, NSRange *range) {
                    @"knew": @"oo", @"new": @"oo", @"too": @"oo", @"heart": @"art", @"break": @"ake",
                    @"great": @"ate", @"eight": @"ate", @"weight": @"ate", @"wait": @"ate",
                    @"sea": @"ee", @"free": @"ee", @"see": @"ee", @"sun": @"un", @"one": @"un", @"done": @"un",
-                   @"gone": @"on", @"come": @"um", @"some": @"um", @"said": @"ed", @"dead": @"ed", @"head": @"ed"};
+                   @"gone": @"on", @"come": @"um", @"some": @"um", @"said": @"ed", @"dead": @"ed", @"head": @"ed",
+                   @"sky": @"y", @"fly": @"y", @"high": @"y", @"cry": @"y", @"try": @"y", @"die": @"y", @"lie": @"y", @"eye": @"y",
+                   @"eyes": @"ies", @"skies": @"ies", @"lies": @"ies", @"rise": @"ies", @"flies": @"ies", @"cries": @"ies",
+                   @"day": @"ay", @"way": @"ay", @"stay": @"ay", @"play": @"ay", @"say": @"ay", @"away": @"ay", @"gray": @"ay", @"grey": @"ay",
+                   @"know": @"ow", @"show": @"ow", @"glow": @"ow", @"slow": @"ow", @"flow": @"ow", @"snow": @"ow", @"low": @"ow", @"grow": @"ow", @"blow": @"ow",
+                   @"here": @"ear", @"hear": @"ear", @"near": @"ear", @"clear": @"ear", @"fear": @"ear", @"tear": @"ear", @"year": @"ear", @"dear": @"ear",
+                   @"more": @"ore", @"door": @"ore", @"floor": @"ore", @"before": @"ore", @"pour": @"ore", @"shore": @"ore", @"roar": @"ore", @"core": @"ore",
+                   @"soul": @"ole", @"whole": @"ole", @"control": @"ole", @"roll": @"ole",
+                   @"home": @"ome", @"alone": @"one", @"stone": @"one", @"bone": @"one", @"phone": @"one", @"tone": @"one", @"zone": @"one"};
     });
-    NSString *lower = text.lowercaseString;
-    NSRange full = NSMakeRange(0, lower.length);
-    *range = [last rangeOfFirstMatchInString:lower options:0 range:full];
-    if (!range->length || [foreign firstMatchInString:lower options:0 range:full] || text.length != lower.length) return nil;
-    NSString *word = [lower substringWithRange:*range];
     if ([skip containsObject:word]) return nil;
     NSString *sound = sounds[word];
     if (!sound) {
@@ -909,16 +931,50 @@ static NSString *rhymeEnding(NSString *text, NSRange *range) {
         sound = [word substringWithRange:tail];
         if ([sound isEqual:@"ing"] && word.length > 5) return nil;
         if ([sound isEqual:@"ane"]) sound = @"ain";
-        if ([sound isEqual:@"ite"]) sound = @"ight";
+        else if ([sound isEqual:@"ite"]) sound = @"ight";
+        else if ([sound isEqual:@"ey"]) sound = @"ay";
+        else if ([sound isEqual:@"igh"]) sound = @"y";
+        else if ([sound isEqual:@"oe"]) sound = @"ow";
     }
-    return sound;
+    return [@"en:" stringByAppendingString:sound];
 }
 
-static NSDictionary *rhymeRanges(NSArray<SGKaraokeLine *> *lines) {
-    const NSUInteger nearby = 3;
-    NSMutableDictionary *matches = [NSMutableDictionary dictionary];
-    NSMutableDictionary<NSString *, NSNumber *> *previous = [NSMutableDictionary dictionary];
-    NSMutableArray<NSValue *> *ranges = [NSMutableArray array];
+// Unicode Hangul decomposition on the final syllable: medial vowel (중성) + coda (종성).
+static NSString *hangulRhymeSound(NSString *word) {
+    if (word.length < 2) return nil;
+    unichar ch = [word characterAtIndex:word.length - 1];
+    if (ch < 0xAC00 || ch > 0xD7A3) return nil;
+    NSUInteger code = (NSUInteger)(ch - 0xAC00);
+    NSUInteger medial = (code / 28) % 21;
+    NSUInteger finalCoda = code % 28;
+    return [NSString stringWithFormat:@"ko:%lu:%lu", (unsigned long)medial, (unsigned long)finalCoda];
+}
+
+static BOOL atLineEnd(NSString *text, NSRange range) {
+    static NSRegularExpression *trailing;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        trailing = [NSRegularExpression regularExpressionWithPattern:@"^[\\p{P}\\s]*$" options:0 error:nil];
+    });
+    NSUInteger end = NSMaxRange(range);
+    if (end >= text.length) return YES;
+    return [trailing firstMatchInString:text options:0 range:NSMakeRange(end, text.length - end)] != nil;
+}
+
+static NSDictionary<NSArray *, NSArray<SGRKaraokeRhymeMark *> *> *rhymeMarksForLines(NSArray<SGKaraokeLine *> *lines) {
+    static NSRegularExpression *englishWord, *foreign, *hangulWord;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        englishWord = [NSRegularExpression regularExpressionWithPattern:@"\\b[a-z]{3,}\\b" options:0 error:nil];
+        foreign = [NSRegularExpression regularExpressionWithPattern:@"[\\p{L}&&[^a-z]]" options:0 error:nil];
+        hangulWord = [NSRegularExpression regularExpressionWithPattern:@"[\\uAC00-\\uD7A3]{2,}" options:0 error:nil];
+    });
+    const NSUInteger nearbyEnd = 3;
+    const NSUInteger nearbyInternal = 1;
+    NSMutableArray<NSString *> *texts = [NSMutableArray arrayWithCapacity:lines.count];
+    NSMutableArray<NSMutableArray<SGRRhymeCandidate *> *> *perLine = [NSMutableArray arrayWithCapacity:lines.count];
+    NSMutableDictionary<NSString *, NSMutableArray<SGRRhymeCandidate *> *> *bySound = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSNumber *> *groupsBySound = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString *, NSNumber *> *english = [NSMutableDictionary dictionary];
     NLLanguageRecognizer *recognizer = [NLLanguageRecognizer new];
     // Only candidate pairs need line-level evidence, even on an English song.
@@ -930,25 +986,79 @@ static NSDictionary *rhymeRanges(NSArray<SGKaraokeLine *> *lines) {
         }
         return english[text].boolValue;
     };
+    NSUInteger nextGroup = 0;
     for (NSUInteger i = 0; i < lines.count; ++i) {
-        NSString *text = SGKaraokeLineText(lines[i]);
-        NSRange range;
-        NSString *sound = rhymeEnding(text, &range);
-        [ranges addObject:[NSValue valueWithRange:range]];
-        if (!sound) continue;
-        NSNumber *prior = previous[sound];
-        if (!prior || i - prior.unsignedIntegerValue > nearby) {
-            previous[sound] = @(i);
-            continue;
+        NSString *text = SGKaraokeLineText(lines[i]) ?: @"";
+        [texts addObject:text];
+        NSMutableArray<SGRRhymeCandidate *> *lineCandidates = [NSMutableArray array];
+        [perLine addObject:lineCandidates];
+        if (!text.length || !lines[i].words.count) continue;
+        NSString *lower = text.lowercaseString;
+        NSRange full = NSMakeRange(0, text.length);
+        if (text.length == lower.length && ![foreign firstMatchInString:lower options:0 range:full]) {
+            for (NSTextCheckingResult *hit in [englishWord matchesInString:lower options:0 range:full]) {
+                NSString *word = [lower substringWithRange:hit.range];
+                NSString *sound = englishRhymeSound(word);
+                if (!sound) continue;
+                SGRRhymeCandidate *c = [SGRRhymeCandidate new];
+                c.line = i;
+                c.range = hit.range;
+                c.word = word;
+                c.sound = sound;
+                c.endWord = atLineEnd(text, hit.range);
+                c.english = YES;
+                [lineCandidates addObject:c];
+            }
         }
-        NSUInteger j = prior.unsignedIntegerValue;
-        if (!isEnglish(text)) continue;
-        previous[sound] = @(i);
-        NSString *other = SGKaraokeLineText(lines[j]);
-        if ([[other substringWithRange:ranges[j].rangeValue] caseInsensitiveCompare:[text substringWithRange:range]] == NSOrderedSame ||
-            !isEnglish(other)) continue;
-        matches[lines[j].words] = ranges[j];
-        matches[lines[i].words] = ranges[i];
+        for (NSTextCheckingResult *hit in [hangulWord matchesInString:text options:0 range:full]) {
+            NSString *word = [text substringWithRange:hit.range];
+            NSString *sound = hangulRhymeSound(word);
+            if (!sound) continue;
+            SGRRhymeCandidate *c = [SGRRhymeCandidate new];
+            c.line = i;
+            c.range = hit.range;
+            c.word = word;
+            c.sound = sound;
+            c.endWord = atLineEnd(text, hit.range);
+            c.english = NO;
+            [lineCandidates addObject:c];
+        }
+        for (SGRRhymeCandidate *curr in lineCandidates) {
+            NSMutableArray<SGRRhymeCandidate *> *prior = bySound[curr.sound];
+            for (NSInteger k = (NSInteger)prior.count - 1; k >= 0; --k) {
+                SGRRhymeCandidate *prev = prior[(NSUInteger)k];
+                if (i - prev.line > nearbyEnd) break;
+                NSUInteger limit = (prev.endWord && curr.endWord) ? nearbyEnd : nearbyInternal;
+                if (i - prev.line > limit) continue;
+                if ([prev.word caseInsensitiveCompare:curr.word] == NSOrderedSame) continue;
+                if (curr.english && (!isEnglish(texts[curr.line]) || !isEnglish(texts[prev.line]))) continue;
+                NSNumber *group = groupsBySound[curr.sound];
+                if (!group) {
+                    group = @(nextGroup++);
+                    groupsBySound[curr.sound] = group;
+                }
+                prev.matched = YES;
+                prev.group = group.unsignedIntegerValue;
+                curr.matched = YES;
+                curr.group = group.unsignedIntegerValue;
+            }
+            if (!prior) {
+                prior = [NSMutableArray array];
+                bySound[curr.sound] = prior;
+            }
+            [prior addObject:curr];
+        }
+    }
+    NSMutableDictionary<NSArray *, NSArray<SGRKaraokeRhymeMark *> *> *matches = [NSMutableDictionary dictionary];
+    for (NSUInteger i = 0; i < lines.count; ++i) {
+        if (!lines[i].words.count) continue;
+        NSMutableArray<SGRKaraokeRhymeMark *> *marks = nil;
+        for (SGRRhymeCandidate *c in perLine[i]) {
+            if (!c.matched) continue;
+            if (!marks) marks = [NSMutableArray array];
+            [marks addObject:[SGRKaraokeRhymeMark markWithRange:c.range group:c.group]];
+        }
+        if (marks.count) matches[lines[i].words] = [marks copy];
     }
     return matches;
 }
@@ -969,7 +1079,7 @@ NSArray<NSNumber *> *SGRKaraokeLineTops(NSArray<SGKaraokeLine *> *lines, CGFloat
         }
     }
     style.extras = extras;
-    if (style.highlightRhymes) style.rhymeRanges = rhymeRanges(lines);
+    if (style.highlightRhymes) style.rhymeMarks = rhymeMarksForLines(lines);
     NSMutableArray<NSNumber *> *tops = [NSMutableArray arrayWithCapacity:lines.count + 1];
     NSMutableArray<NSNumber *> *baselines = [NSMutableArray arrayWithCapacity:lines.count];
     NSMutableArray<NSNumber *> *rooms = progressive ? [NSMutableArray arrayWithCapacity:lines.count] : nil;

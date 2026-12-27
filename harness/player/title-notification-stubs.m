@@ -62,6 +62,9 @@ BOOL SGVitrineDJCanRefuse(void) { return NO; }
 void SGVitrineDJRefuse(void) {}
 BOOL SGVitrineDJOn(void) { return YES; }
 void SGNowPlayingSetExtras(NSString *owner, NSDictionary *extras, NSString *title) {}
+NSNotificationName const SGPlayerVoiceDidBeginNotification = @"SGPlayerVoiceDidBegin";
+NSData *SGPlayerVoiceLevels(void) { return nil; }
+double SGPlayerSaid(void) { return -1; }
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {
     if (!observers) observers = [NSHashTable weakObjectsHashTable];
     [observers addObject:observer];
@@ -97,6 +100,12 @@ NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"harness.a
 BOOL SGRedesignedUI(void) { return YES; }
 NSInteger SGInt(NSString *key, NSInteger fallback) {
     return [NSUserDefaults.standardUserDefaults objectForKey:key] ? [NSUserDefaults.standardUserDefaults integerForKey:key] : fallback;
+}
+void SGSetInt(NSString *key, NSInteger value) {
+    [NSUserDefaults.standardUserDefaults setInteger:value forKey:key];
+}
+void SGSetEnabled(NSString *key, BOOL on) {
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:key];
 }
 void SGPresentDark(UIViewController *controller) {}
 void SGPrefsChanged(void) {}
@@ -152,8 +161,9 @@ UIColor *SGRInkFor(UIView *view, CGFloat alpha, CGFloat lightAlpha, BOOL *plusL)
     return [UIColor.whiteColor colorWithAlphaComponent:alpha];
 }
 BOOL SGFlag(NSString *key, BOOL fallback) {
+    if ([key isEqual:SGKeyPlayerMarqueeLoop]) return [NSUserDefaults.standardUserDefaults boolForKey:key];
     if ([key hasPrefix:SGRKeyPlayerLandscape]) return [NSUserDefaults.standardUserDefaults boolForKey:key];
-    if ([key isEqual:SGRKeyPlayerCoverCD]) return YES;
+    if ([key isEqual:SGRKeyPlayerCoverCD]) return [[NSUserDefaults.standardUserDefaults objectForKey:key] ?: @YES boolValue];
     if ([key isEqual:SGKeyLyricsSimplifyTitles]) return simplify;
     if ([key isEqual:SGKeyLyricsTranslateTitles]) return translations;
     return fallback;
@@ -197,8 +207,12 @@ void SGRPlayerOpenConnect(void) {}
 void SGRPlayerShowRoute(SGRGlyphView *glyph) {}
 NSString *SGRPlayerRouteName(void) { return nil; }
 UIColor *SGRPlayerLitColor(void) { return UIColor.systemGreenColor; }
-CGFloat SGRPlayerCoverScale(void) { return 1; }
-CGFloat SGRPlayerCoverRadius(void) { return SGRRadiusArtwork; }
+CGFloat SGRPlayerCoverScale(void) {
+    return [[NSUserDefaults.standardUserDefaults objectForKey:SGRKeyPlayerCoverSize] ?: @100 doubleValue] / 100;
+}
+CGFloat SGRPlayerCoverRadius(void) {
+    return [NSUserDefaults.standardUserDefaults integerForKey:SGRKeyPlayerCoverShape] ? 0 : SGRRadiusArtwork;
+}
 SGRSavedMark SGRSavedMarkChosen(void) { return SGInt(SGRKeySavedMark, SGRSavedMarkSpotify); }
 SGSingState SGSingCurrentState(void) { return 0; }
 void SGPlayFeedback(SGFeedback feedback) {}
@@ -245,6 +259,11 @@ UIColor *SGRAccentColor(void) { return nil; }
 SGRPlayerBackgroundKind SGRPlayerBackground(void) {
     return [NSUserDefaults.standardUserDefaults integerForKey:SGRKeyPlayerBackground];
 }
+SGRPlayerBackgroundKind SGRPlayerRenderedBackground(void) { return SGRPlayerBackground(); }
+SGRLyricsBackgroundKind SGRActiveLyricsBackground(void) { return SGRLyricsBackgroundPlayer; }
+BOOL SGRConfigureLyricsField(SGRArtworkField *field) { return NO; }
+void SGRSyncLyricsBackground(void) {}
+void SGRPlayerMotionFieldLaidOut(void) {}
 BOOL SGRPlayerTrackHasNoClip(void) { return [SGURIString(state.track.URI) isEqual:@"spotify:track:no-clip"]; }
 BOOL SGRPlayerNoClipHoldEnabled(void) { return NO; }
 void SGRPlayerConfigureField(SGRArtworkField *field, BOOL withoutClip) {

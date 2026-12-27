@@ -1,5 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import "Core/SGViewTree.h"
+#import "Core/SGVisualMode.h"
 #import "Shared/ContextMenu/SGMenuPageURI.h"
 #import "Shared/Home/SGHomeFeed.h"
 
@@ -15,8 +17,27 @@ void SGBackgroundRefreshRoot(UIView *root);
 
 // The identified host has its URI before the push, while the creative-work template loads later.
 static inline BOOL SGAlbumPageHost(UIResponder *owner) {
-    return [owner isKindOfClass:objc_lookUpClass("_TtC33Navigation_PageAPIIntegrationImpl35IdentifiedPageHostingViewController")] &&
+    return [owner isKindOfClass:SGClassOnce(objc_lookUpClass("_TtC33Navigation_PageAPIIntegrationImpl35IdentifiedPageHostingViewController"))] &&
         [SGRPageURI(owner, @"URI") hasPrefix:@"spotify:album:"];
+}
+
+static inline BOOL SGDrawerContentController(Class cls) {
+    return SGClassNamed(cls, @"SideDrawer") &&
+        (SGClassNamed(cls, @"ListPage") || SGClassNamed(cls, @"Header") ||
+         SGClassNamed(cls, @"Profile") || SGClassNamed(cls, @"Content"));
+}
+
+static inline BOOL SGDrawerPage(UIView *view) {
+    if ([view isKindOfClass:UICollectionView.class] && SGClassNamed(view.class, @"SideDrawerListCollectionView")) return YES;
+    UIResponder *owner = view.nextResponder;
+    return [owner isKindOfClass:UIViewController.class] && SGDrawerContentController(owner.class);
+}
+
+// Mixes, ordinary playlists and Liked Songs share the playlist controller.
+// The per-artist list of liked songs uses the same header and page field.
+static inline BOOL SGBackgroundPlaylistOwner(UIResponder *owner) {
+    return [owner isKindOfClass:SGClassOnce(objc_lookUpClass("_TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController"))] ||
+        [owner isKindOfClass:SGClassOnce(objc_lookUpClass("_TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController"))];
 }
 
 static inline NSString *SGBrowsingPage(UIView *view) {
@@ -27,17 +48,17 @@ static inline NSString *SGBrowsingPage(UIView *view) {
         [identifier isEqual:@"AutocompleteSERPViewController"] ||
         [identifier isEqual:@"FilterSERPViewController"] ||
         [identifier isEqual:@"search.results"]) return @"";
-    if ([view isKindOfClass:objc_lookUpClass("_TtC28YourLibrary_YourLibraryXImpl15YourLibraryView")] ||
-        [view isKindOfClass:objc_lookUpClass("_TtC22YourLibrary_FolderImpl10FolderView")]) return @"library";
-    if ([view isKindOfClass:objc_lookUpClass("_TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView")] ||
-        [view isKindOfClass:objc_lookUpClass("_TtC32CreativeWorkPlatform_TemplateKit12TemplateView")]) return @"detail";
+    if ([view isKindOfClass:SGClassOnce(objc_lookUpClass("_TtC28YourLibrary_YourLibraryXImpl15YourLibraryView"))] ||
+        [view isKindOfClass:SGClassOnce(objc_lookUpClass("_TtC22YourLibrary_FolderImpl10FolderView"))]) return @"library";
+    if ([view isKindOfClass:SGClassOnce(objc_lookUpClass("_TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView"))] ||
+        [view isKindOfClass:SGClassOnce(objc_lookUpClass("_TtC32CreativeWorkPlatform_TemplateKit12TemplateView"))]) return @"detail";
+    if (SGCurrentVisualMode() && SGDrawerPage(view)) return @"drawer";
     UIResponder *owner = view.nextResponder;
     if (![owner isKindOfClass:UIViewController.class]) return nil;
     if (SGAlbumPageHost(owner)) return @"detail";
     if (SGHomeFeedController(owner) ||
-        [owner isKindOfClass:objc_lookUpClass("_TtC19Home_FunkisPageImpl20FunkisViewController")]) return @"home";
-    if ([owner isKindOfClass:objc_lookUpClass("_TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController")] ||
-        [owner isKindOfClass:objc_lookUpClass("_TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController")]) return @"detail";
-    if ([owner isKindOfClass:objc_lookUpClass("_TtC21Browse_BrowsePageImpl24BrowsePageViewController")]) return @"";
+        [owner isKindOfClass:SGClassOnce(objc_lookUpClass("_TtC19Home_FunkisPageImpl20FunkisViewController"))]) return @"home";
+    if (SGBackgroundPlaylistOwner(owner)) return @"detail";
+    if ([owner isKindOfClass:SGClassOnce(objc_lookUpClass("_TtC21Browse_BrowsePageImpl24BrowsePageViewController"))]) return @"";
     return nil;
 }

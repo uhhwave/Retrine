@@ -11,24 +11,28 @@ static BOOL statsArtist(Class cls) {
          SGClassNamed(cls, @"StatsDetailsTopArtistElement") || SGClassNamed(cls, @"StatsDetailsSocialTopArtistElement"));
 }
 
+static void updateStatsArtist(UICollectionViewCell *cell, BOOL configurationChanged) {
+    UIView *content = cell.contentView;
+    BOOL stats = statsArtist(content.class);
+    if (stats || configurationChanged)
+        SGBindStatsArtist(cell, stats && cell.window ? [SGStatsArtist uri:content] : nil);
+}
+
 %hook UICollectionViewCell
+- (void)setContentConfiguration:(id<UIContentConfiguration>)configuration {
+    %orig;
+    if (self.window) updateStatsArtist(self, YES);
+}
 - (void)didMoveToWindow {
     %orig;
-    UIView *content = self.contentView;
-    if (!statsArtist(content.class)) return;
-    if (self.window) [self setNeedsLayout];
-    else SGBindStatsArtist(content, nil);
+    updateStatsArtist(self, NO);
 }
 - (void)layoutSubviews {
     %orig;
-    UIView *content = self.contentView;
-    if (statsArtist(content.class))
-        SGBindStatsArtist(content, [SGStatsArtist uri:content]);
+    updateStatsArtist(self, NO);
 }
 - (void)prepareForReuse {
-    UIView *content = self.contentView;
-    if (statsArtist(content.class))
-        SGBindStatsArtist(content, nil);
+    if (statsArtist(self.contentView.class)) SGBindStatsArtist(self, nil);
     %orig;
 }
 %end

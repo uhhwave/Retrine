@@ -66,11 +66,13 @@
 
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRFocus.h"
 #import "Redesigned/Kit/SGRHeaderLayout.h"
 #import "Redesigned/Theme/AppLook.h"
 #import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Library.h"
 #import "Redesigned/Home/SGRPageAmbient.h"
+#import "Core/SGPageWash.h"
 #import "Redesigned/Kit/SGRPass.h"
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Shared/AppBackground/SGAppBackgroundView.h"
@@ -79,13 +81,16 @@
 // its own: as tall as Home's pill, reaching this far past the first and last control (the 48pt buttons hold their
 // glyphs well inside).
 static const CGFloat kGroupHeight = 44, kGroupPad = -2;
+static const CGFloat kSearchBarHeight = 38, kSearchBarTopGap = 6, kSearchBarBottomGap = 8;
+static const CGFloat kSearchBarBand = kSearchBarTopGap + kSearchBarHeight + kSearchBarBottomGap;
 static CGFloat rowInset(void) { return SGRSideMargin + kGroupPad; }
 static char kTitleKey, kRowWatchedKey, kListKey, kInsetKey, kHeightKey, kFoldedKey, kFoldPendingKey, kHoldKey, kChainKey;
 static char kSlotKey, kHeaderTitleKey, kGroupKey;
 static char kBackKey, kFolderTitleKey, kFolderGroupKey;
+static char kSearchBarKey, kSearchTriggerKey, kSearchMinInsetKey, kSearchGlassKey;
 
 UIView *SGRLibraryRootHeaderIn(UIView *page) {
-    Class cls = NSClassFromString(@"_TtC28YourLibrary_YourLibraryXImpl21YourLibraryHeaderView");
+    Class cls = SGClassOnce(NSClassFromString(@"_TtC28YourLibrary_YourLibraryXImpl21YourLibraryHeaderView"));
     UIView *header = SGRChildOfClass(page, cls);
     if (header) return header;
     for (UIView *sub in page.subviews) {
@@ -97,7 +102,7 @@ UIView *SGRLibraryRootHeaderIn(UIView *page) {
 }
 
 void SGRLibraryClearScrim(UIView *header) {
-    SGRVanish(SGRChildOfClass(header, NSClassFromString(@"_TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView")));
+    SGRVanish(SGRChildOfClass(header, SGClassOnce(NSClassFromString(@"_TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView"))));
 }
 
 UIScrollView *SGRLibraryListIn(UIView *page) {
@@ -228,7 +233,7 @@ static void layoutTitle(UIView *header, CGRect safe, UIView *spotifyTitle, CGFlo
         title.text = text;
         title.accessibilityLabel = text;
     }
-    UIFont *font = SGCategoryCappedFont(UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
+    UIFont *font = SGCategoryCappedFont(SGRFocus() ? UIFontTextStyleTitle2 : UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
     if (![title.font isEqual:font]) title.font = font;
 
     CGFloat height = ceil(font.lineHeight);
@@ -359,17 +364,23 @@ static CGFloat safeTop(UIView *list) {
     return SGRLibraryPageAbove(list).safeAreaInsets.top;
 }
 
-// Once folded, a top Spotify writes can include the chips or already exclude them. Only the movement
-// of the safe area changes our two saved tops; a bottom-only write need not be distinguished.
+// The persistent search bar's band, which the folded top makes room for under the header.
+static CGFloat foldedSearchBand(void) {
+    return SGRLibrarySearchStays() ? kSearchBarBand : 0;
+}
+
+// Once folded, a top Spotify writes can include the chips or already exclude them. Only the movement of the safe
+// area changes our two saved tops, and only the search bar coming or going changes the folded one; a bottom-only
+// write need not be distinguished.
 static NSArray<NSNumber *> *heldInset(UIScrollView *list) {
-    NSArray<NSNumber *> *held = objc_getAssociatedObject(list, &kInsetKey);   // folded, full, safe top
+    NSArray<NSNumber *> *held = objc_getAssociatedObject(list, &kInsetKey);   // folded, full, safe top, search band
     if (!held) return nil;
     UIView *page = SGRLibraryPageAbove(list);
     // A detached tab can report zero even though its list will return to the same safe area.
-    if (!page.window) return held;
-    CGFloat safe = page.safeAreaInsets.top, delta = safe - held[2].doubleValue;
-    if (delta != 0) {
-        held = @[@(held[0].doubleValue + delta), @(held[1].doubleValue + delta), @(safe)];
+    CGFloat safe = page.window ? page.safeAreaInsets.top : held[2].doubleValue, delta = safe - held[2].doubleValue;
+    CGFloat search = foldedSearchBand(), searchDelta = search - held[3].doubleValue;
+    if (delta != 0 || searchDelta != 0) {
+        held = @[@(held[0].doubleValue + delta + searchDelta), @(held[1].doubleValue + delta), @(safe), @(search)];
         objc_setAssociatedObject(list, &kInsetKey, held, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     return held;
@@ -425,8 +436,9 @@ static void foldChips(UIView *header, UIView *row, UIView *filters, UIScrollView
         if (top == folded) return;
     } else {
         if (top < spotify[0].doubleValue - 0.5) return;
-        folded = top - band;
-        objc_setAssociatedObject(list, &kInsetKey, @[@(folded), @(top), @(safeTop(list))], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        CGFloat search = foldedSearchBand();
+        folded = top - band + search;
+        objc_setAssociatedObject(list, &kInsetKey, @[@(folded), @(top), @(safeTop(list)), @(search)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         SGLog(@"redesign library: compact, the chips' %.0fpt taken off the header, the list rests at %.0f", band, folded);
     }
     BOOL atTop = list.contentOffset.y <= -top + 0.5;
@@ -473,11 +485,11 @@ static void unfoldChips(UIView *header, UIView *filters, UIScrollView *list) {
 }
 
 static UIView *filterRow(UIView *header) {
-    return SGRChildOfClass(header, NSClassFromString(@"_TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView"));
+    return SGRChildOfClass(header, SGClassOnce(NSClassFromString(@"_TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView")));
 }
 
 static UIView *folderHeader(UIView *page) {
-    return SGRChildOfClass(page, NSClassFromString(@"_TtC22YourLibrary_FolderImpl16FolderHeaderView"));
+    return SGRChildOfClass(page, SGClassOnce(NSClassFromString(@"_TtC22YourLibrary_FolderImpl16FolderHeaderView")));
 }
 
 static char kRaising, kReserve, kWritten, kFade, kBackingKey;
@@ -539,7 +551,7 @@ void SGRLibraryRefreshHeaderLayers(UIView *header) {
         for (CALayer *layer in header.layer.sublayers) {
             if (layer == fade) continue;
             if ([layer isKindOfClass:CAGradientLayer.class]) paintScrim(header, (id)layer, canvas);
-            else if ([layer.delegate isKindOfClass:objc_lookUpClass("_TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView")])
+            else if ([layer.delegate isKindOfClass:SGClassOnce(objc_lookUpClass("_TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView"))])
                 paintScrimTree(header, layer, canvas);
         }
     } else if (saved) {
@@ -566,7 +578,7 @@ static CAGradientLayer *libraryFade(UIView *header) {
 
 static void reconcileLibraryInset(UIScrollView *list, UIView *page, UIView *header, UIView *filters);
 static void raiseList(UIView *page, UIView *header) {
-    UIView *content = SGRChildOfClass(page, NSClassFromString(@"_TtC21YourLibrary_CommonKit22YourLibraryContentView"));
+    UIView *content = SGRChildOfClass(page, SGClassOnce(NSClassFromString(@"_TtC21YourLibrary_CommonKit22YourLibraryContentView")));
     UIScrollView *list = content ? SGRLibraryListIn(content) : nil;
     if (!page.window || !header || !list || list.superview != content || CGRectIsEmpty(header.bounds) ||
         objc_getAssociatedObject(list, &kRaising)) return;
@@ -608,7 +620,7 @@ static void backRootChips(UIView *header, UIView *filters) {
         static dispatch_once_t once;
         dispatch_once(&once, ^{
             [NSNotificationCenter.defaultCenter addObserverForName:SGBackgroundHostDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
-                if (![note.object isKindOfClass:objc_lookUpClass("_TtC28YourLibrary_YourLibraryXImpl15YourLibraryView")]) return;
+                if (![note.object isKindOfClass:SGClassOnce(objc_lookUpClass("_TtC28YourLibrary_YourLibraryXImpl15YourLibraryView"))]) return;
                 UIView *live = SGRLibraryRootHeaderIn(note.object);
                 if (live) SGRLibraryRefreshHeaderLayers(live);
             }];
@@ -639,14 +651,167 @@ static void backRootChips(UIView *header, UIView *filters) {
     SGRLibraryWatchFilterChanges(filters);
 }
 
+@interface SGRLibrarySearchBar : UIControl
+@property (nonatomic, weak) UIView *page;
+@end
+
+@implementation SGRLibrarySearchBar {
+    UIImageView *_icon;
+    UILabel *_placeholder;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.clipsToBounds = YES;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.accessibilityIdentifier = @"SGR.Library.SearchBar";
+    self.isAccessibilityElement = YES;
+    self.accessibilityTraits = UIAccessibilityTraitSearchField;
+    NSString *prompt = SGL(@"settings.library.search.placeholder", @"Search in Your Library");
+    self.accessibilityLabel = prompt;
+
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightMedium];
+    _icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass" withConfiguration:cfg]];
+    _icon.contentMode = UIViewContentModeScaleAspectFit;
+    _icon.userInteractionEnabled = NO;
+    [self addSubview:_icon];
+
+    _placeholder = [UILabel new];
+    _placeholder.text = prompt;
+    _placeholder.numberOfLines = 1;
+    _placeholder.lineBreakMode = NSLineBreakByTruncatingTail;
+    _placeholder.userInteractionEnabled = NO;
+    [self addSubview:_placeholder];
+
+    [self addTarget:self action:@selector(sgr_activateSearch) forControlEvents:UIControlEventTouchUpInside];
+    return self;
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    if (SGBelowiOS26() || SGRReduceTransparency()) {
+        self.alpha = highlighted ? 0.78 : 1.0;
+    }
+}
+
+- (void)sgr_activateSearch {
+    UIView *header = SGRLibraryRootHeaderIn(self.page);
+    UIView *search = header ? SGRFindByIdentifier(header, @"YourLibraryHeader.search", &kSearchTriggerKey) : nil;
+    if (search) SGRActivate(search);
+}
+
+- (void)sgr_applyLook {
+    CGFloat radius = self.bounds.size.height / 2.0;
+    if (radius > 0 && self.layer.cornerRadius != radius) self.layer.cornerRadius = radius;
+    SGRThemePalette *palette = SGRThemeEnabled() && self.window ? SGRThemeForPage(@"library") : nil;
+    UIUserInterfaceStyle style = palette ? palette.style : UIUserInterfaceStyleDark;
+    UIView *glass = SGGlassAt(self, 0);
+    if (glass) {
+        if ([glass isKindOfClass:UIVisualEffectView.class]) {
+            UIVisualEffectView *effectView = (UIVisualEffectView *)glass;
+            if (palette && (SGBelowiOS26() || SGRReduceTransparency())) {
+                SGRThemeGlass(effectView, palette);
+            } else {
+                if (effectView.effect && !objc_getAssociatedObject(effectView, &kSearchGlassKey) && !SGBelowiOS26()) {
+                    effectView.effect = SGRGlassEffect();
+                    objc_setAssociatedObject(effectView, &kSearchGlassKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }
+                if (effectView.overrideUserInterfaceStyle != style) effectView.overrideUserInterfaceStyle = style;
+            }
+        } else if (glass.overrideUserInterfaceStyle != style) {
+            glass.overrideUserInterfaceStyle = style;
+        }
+        glass.frame = self.bounds;
+        SGShapeGlass(glass, radius, YES);
+        SGGlassInteractive(self, glass);
+    }
+    UIColor *ink = palette ? palette.secondary : SGRSecondary();
+    _icon.tintColor = ink;
+    _placeholder.textColor = ink;
+    _placeholder.font = SGCategoryCappedFont(UIFontTextStyleSubheadline, UIFontWeightRegular, UIContentSizeCategoryExtraExtraExtraLarge);
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [self sgr_applyLook];
+    CGSize size = self.bounds.size;
+    if (size.width < 1 || size.height < 1) return;
+    static const CGFloat kPad = 14.0, kGap = 8.0, kIconSide = 16.0;
+    BOOL rtl = SGRRightToLeft(self);
+    CGFloat iconY = round((size.height - kIconSide) / 2.0);
+    CGFloat iconX = rtl ? size.width - kPad - kIconSide : kPad;
+    _icon.frame = CGRectMake(iconX, iconY, kIconSide, kIconSide);
+    CGFloat textStart = kPad + kIconSide + kGap;
+    CGFloat textWidth = MAX(0, size.width - textStart - kPad);
+    CGFloat textX = rtl ? kPad : textStart;
+    _placeholder.frame = CGRectMake(textX, 0, textWidth, size.height);
+    _placeholder.textAlignment = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
+}
+@end
+
+static CGFloat layoutPersistentSearch(UIView *page, UIView *header, UIView *filters) {
+    SGRLibrarySearchBar *bar = objc_getAssociatedObject(page, &kSearchBarKey);
+    BOOL active = SGRLibrarySearchStays() && page && header && !header.hidden && !CGRectIsEmpty(header.bounds);
+    if (!active) {
+        if (bar) {
+            [bar removeFromSuperview];
+            objc_setAssociatedObject(page, &kSearchBarKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        UIScrollView *list = page ? SGRLibraryListIn(page) : nil;
+        if (list) objc_setAssociatedObject(list, &kSearchMinInsetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return 0;
+    }
+    if (!bar) {
+        bar = [[SGRLibrarySearchBar alloc] initWithFrame:CGRectZero];
+        bar.page = page;
+        objc_setAssociatedObject(page, &kSearchBarKey, bar, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIView *anchor = header.superview == page ? header : header.superview;
+    if (bar.superview != page) {
+        if (anchor && anchor.superview == page) [page insertSubview:bar aboveSubview:anchor];
+        else [page addSubview:bar];
+    }
+    bar.semanticContentAttribute = header.semanticContentAttribute;
+
+    CGRect headerInPage = [header convertRect:header.bounds toView:page];
+    CGFloat baseBottom = CGRectGetMaxY(headerInPage);
+    BOOL chipsVisible = filters && !filters.hidden && filters.alpha > 0.01 && !objc_getAssociatedObject(filters, &kFoldedKey);
+    if (chipsVisible) {
+        baseBottom = MAX(baseBottom, CGRectGetMaxY([filters convertRect:filters.bounds toView:page]));
+    }
+    CGRect safeInHeader = SGRHeaderBounds(header);
+    CGRect safeInPage = [header convertRect:safeInHeader toView:page];
+    CGFloat width = MAX(0, safeInPage.size.width - 2.0 * SGRSideMargin);
+    CGRect frame = CGRectMake(CGRectGetMinX(safeInPage) + SGRSideMargin,
+                              round(baseBottom + kSearchBarTopGap),
+                              width,
+                              kSearchBarHeight);
+    if (!CGRectEqualToRect(bar.frame, frame)) bar.frame = frame;
+    bar.hidden = width < 1;
+    [bar sgr_applyLook];
+    return kSearchBarBand;
+}
+
 static void reconcileLibraryInset(UIScrollView *list, UIView *page, UIView *header, UIView *filters) {
     CGFloat reserve = CGRectGetMaxY([header convertRect:header.bounds toView:page]);
     CALayer *backing = objc_getAssociatedObject(header, &kBackingKey);
     if (filters && !filters.hidden && (filters.alpha > 0.01 || (backing && !backing.hidden)))
         reserve = MAX(reserve, CGRectGetMaxY([filters convertRect:filters.bounds toView:page]));
+    BOOL hasSearchBar = objc_getAssociatedObject(page, &kSearchBarKey) != nil;
+    if (hasSearchBar) reserve += kSearchBarBand;
     CGFloat adjusted = list.adjustedContentInset.top;
     UIEdgeInsets inset = list.contentInset;
     CGFloat minimum = MAX(0, reserve - (adjusted - inset.top));
+    if (hasSearchBar) {
+        objc_setAssociatedObject(list, &kSearchMinInsetKey, @(minimum), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else {
+        objc_setAssociatedObject(list, &kSearchMinInsetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     if (!SGBelowiOS26()) {
         // Compact owns the inset only while the chips are folded or their constraints are changing.
         if (objc_getAssociatedObject(filters, &kFoldedKey) || objc_getAssociatedObject(header, &kHoldKey) ||
@@ -702,6 +867,7 @@ static void reconcileChildPass(UIScrollView *list, UIView *page, UIView *header)
 static void layoutRoot(UIView *page) {
     if (SGRThemeStyle) SGRLibraryThemeList(SGRLibraryListIn(page));
     UIView *header = SGRLibraryRootHeaderIn(page);
+    SGApplyPageWash(SGRLibraryListIn(page), header);
     if (!header) return;
     // 9.2.0's stack sizes the header on a pass of its own, after the page's, so it is laid out first here: the
     // controls are placed against the header's width.
@@ -723,7 +889,13 @@ static void layoutRoot(UIView *page) {
         if (SGRLibraryMenuStandsIn(page, filters)) foldChips(header, controlRow(header, trailing), filters, list);
         else unfoldChips(header, filters, list);
     }
+    if (filters) {
+        SGRLibraryWatchFilterChanges(filters);
+        SGRLibraryRestoreSavedFilter(page, filters);
+    }
+    SGRLibrarySyncLayoutToggleIfNeeded(page);
     backRootChips(header, filters);
+    layoutPersistentSearch(page, header, filters);
     if (SGBelowiOS26()) raiseList(page, header);
     else reconcileChildPass(SGRLibraryListIn(page), page, header);
 
@@ -741,6 +913,7 @@ static void layoutRoot(UIView *page) {
 
 static void layoutFolder(UIView *page) {
     UIView *header = folderHeader(page);
+    SGApplyPageWash(SGRLibraryListIn(page), header);
     if (!header) return;
     if (SGRThemeStyle) SGRLibraryThemeFilters(filterRow(header));
     [header layoutIfNeeded];
@@ -762,6 +935,11 @@ static void layoutFolder(UIView *page) {
 }
 
 %hook _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView
+- (void)didMoveToWindow {
+    %orig;
+    UIView *page = (UIView *)self;
+    if (!page.window) SGRLibraryResetSavedFilterRestore(page);
+}
 - (void)layoutSubviews {
     %orig;
     layoutRoot((UIView *)self);
@@ -789,12 +967,13 @@ static void layoutFolder(UIView *page) {
     }
     if (SGRThemeStyle) SGRLibraryThemeList(SGRLibraryListIn(page));
     NSArray<UIView *> *trailing = placeRoot(header);
-    backRootChips(header, filterRow(header));
+    UIView *filters = filterRow(header);
+    backRootChips(header, filters);
+    layoutPersistentSearch(page, header, filters);
     reconcileChildPass(SGRLibraryListIn(page), page, header);
     if (!SGRLibraryCompact()) return;
     NSArray<NSNumber *> *pending = objc_getAssociatedObject(header, &kFoldPendingKey);
     if (pending) {
-        UIView *filters = filterRow(header);
         CGRect chips = filters ? SGFrameIn(filters, header) : CGRectZero;
         CGFloat wanted = CGRectGetMaxY(controlRow(header, trailing).frame);
         if (fabs(header.bounds.size.height - pending[0].doubleValue) > 0.5 ||
@@ -810,12 +989,6 @@ static void layoutFolder(UIView *page) {
 
 %group CompactLibrary
 %hook _TtC21YourLibrary_CommonKit25YourLibraryCollectionView
-- (void)setContentInset:(UIEdgeInsets)inset {
-    NSArray<NSNumber *> *held = heldInset((UIScrollView *)self);
-    if (held) inset.top = held[0].doubleValue;
-    %orig(inset);
-}
-
 // The list's rows, and its sort row with them, come in after the page first laid out, on passes of the list's own,
 // and a filter changes them the same way. A list whose content changed has the page look again.
 - (void)setContentSize:(CGSize)size {
@@ -836,6 +1009,16 @@ static void layoutFolder(UIView *page) {
 
 %group LibraryViewport
 %hook _TtC21YourLibrary_CommonKit25YourLibraryCollectionView
+- (void)setContentInset:(UIEdgeInsets)inset {
+    NSArray<NSNumber *> *held = heldInset((UIScrollView *)self);
+    if (held) {
+        inset.top = held[0].doubleValue;
+    } else {
+        NSNumber *searchMin = objc_getAssociatedObject(self, &kSearchMinInsetKey);
+        if (searchMin && inset.top < searchMin.doubleValue) inset.top = searchMin.doubleValue;
+    }
+    %orig(inset);
+}
 - (void)layoutSubviews {
     %orig;
     UIScrollView *list = (id)self;
@@ -850,7 +1033,7 @@ static void layoutFolder(UIView *page) {
 %end
 
 UIView *SGRLibraryPageAbove(UIView *view) {
-    Class pageClass = objc_getClass("_TtC28YourLibrary_YourLibraryXImpl15YourLibraryView");
+    Class pageClass = SGClassOnce(objc_getClass("_TtC28YourLibrary_YourLibraryXImpl15YourLibraryView"));
     for (UIView *up = view.superview; up; up = up.superview) {
         if ([up isKindOfClass:pageClass]) return up;
     }

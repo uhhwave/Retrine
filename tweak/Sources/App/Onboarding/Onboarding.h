@@ -13,6 +13,13 @@
 
 // Presents the tour over the top of the app; does nothing while it is already up.
 void SGShowOnboarding(void);
+void SGShowFirstOnboarding(void);
+NSArray<NSString *> *SGLayoutChoiceNames(void);
+@interface SGLayoutChoiceController : UIViewController
+@property (nonatomic) BOOL firstLaunch, restartRequired;
+@property (nonatomic, copy) void (^finishTour)(BOOL restart);
+@end
+SGLayoutChoiceController *SGLayoutChoicePage(BOOL firstLaunch);
 // The tour or What's new holds the screen; other sheets wait for it (App/About).
 BOOL SGOnboardingShowing(void);
 
@@ -28,8 +35,8 @@ BOOL SGWhatsNewShowing(void);
 // warning rows at the top of Mod Settings while it lasts.
 // MadeFor is the release base. The IPA build reads flags from its actual input.
 // Supported and likely-working versions skip the install warning; About distinguishes the latter.
-#define SGSpotifyMadeFor @"9.2.6"
-#define SGSpotifySupportedVersions @[@"9.1.90", @"9.2.0", @"9.2.2", @"9.2.4", SGSpotifyMadeFor, @"9.2.10"]
+#define SGSpotifyMadeFor @"9.2.10"
+#define SGSpotifySupportedVersions @[@"9.1.90", @"9.2.0", @"9.2.2", @"9.2.4", @"9.2.6", SGSpotifyMadeFor]
 #define SGSpotifyLikelyWorksVersions @[]
 @class SGModRow;
 // SGEeveeSpotifyInjected() is Shared/Lyrics/Lyrics.h's.

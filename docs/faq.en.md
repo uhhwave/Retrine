@@ -20,7 +20,7 @@ Answers to common questions and symptom-based troubleshooting for Retrine. For t
 
 ### Which Spotify and iOS versions are supported?
 
-Retrine officially supports decrypted IPAs of Spotify **9.1.90, 9.2.0, 9.2.2, 9.2.4, 9.2.6 (primary target), and 9.2.10 (experimental compatibility)**. Unlisted versions still launch, but **Mod Settings** displays a warning banner at the top and some features may break.
+Retrine officially supports decrypted IPAs of Spotify **9.1.90, 9.2.0, 9.2.2, 9.2.4, 9.2.6, and 9.2.10 (primary target)**. Unlisted versions still launch, but **Mod Settings** displays a warning banner at the top and some features may break.
 
 - **Spotify’s native look:** iOS 16.1+
 - **Live Activity & WireGuard / proxy routing:** iOS 17+
@@ -255,7 +255,7 @@ Lyrics requests follow **Lyrics requests** (default `Through the tunnel`, immedi
 
 ### What are the current limitations of Pixie downloads?
 
-Pixie is experimental and targets Spotify **9.2.6** primarily. On **9.2.10**, downloading and Airplane Mode playback have been checked, while cold-start offline playback, exporting, and long-term offline license renewal remain unverified.
+Pixie is experimental and primarily targets Spotify **9.2.10**. On this version, downloading and Airplane Mode playback have been checked, while cold-start offline playback, exporting, and long-term offline license renewal remain unverified.
 
 - **Download current track’s album** saves the album to Your Library first, and it stays in your library even after you remove the download.
 - With **Add single-track downloads to Liked Songs** (default Off) enabled, canceling or removing a download does not undo the like.

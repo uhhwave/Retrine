@@ -1,6 +1,7 @@
 // What photo-hero-check does not compile: the rest of the artist header's pass (the Kit's header info and lookups,
 // Follow, Info, Share, the logo), which the harness never runs, and the hooks the field leans on elsewhere.
 #import <UIKit/UIKit.h>
+#import "../harness-fail.h"
 #import "motion-view-stubs.h"
 #import "../shared/no-artist-profile.h"
 #import "../shared/no-music-spectrum.h"
@@ -27,6 +28,13 @@ void SGPresentDark(UIViewController *controller) {}
 
 const CGFloat SGRHeaderInfoBottom = 14;
 const CGFloat SGRHeaderColumn = 672;
+CGFloat SGRHeaderTextWidth(CGFloat width) { HARNESS_FAIL(@"Unexpected liked songs pill measurement in photo fixture"); }
+UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategory largest) {
+    HARNESS_FAIL(@"Unexpected liked songs pill font in photo fixture");
+}
+UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOOL prominent) {
+    HARNESS_FAIL(@"Unexpected liked songs pill glass in photo fixture");
+}
 Class SGRPrivateSwiftClass(NSString *module, NSString *suffix) { return Nil; }
 const CGFloat SGRHeaderInfoTitleRise = 56;
 @implementation SGRHeaderInfo {

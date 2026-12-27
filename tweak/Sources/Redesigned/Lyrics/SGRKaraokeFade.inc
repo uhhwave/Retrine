@@ -19,7 +19,8 @@ static BOOL cornerControlShown(UIView *view) {
     if (height <= 0) return;
     CGFloat floor = height;
     BOOL mic = cornerControlShown(_sing), extras = cornerControlShown(_extrasBox);
-    BOOL behindMic = _sizePlace == SGRLyricsPlacePlayer && _extrasHidden && mic && !extras &&
+    BOOL player = _sizePlace == SGRLyricsPlacePlayer || _landscapePlayerColumn;
+    BOOL behindMic = player && _extrasHidden && mic && !extras &&
         !cornerControlShown(_statusBox) && !_style.study && SGHidden(SGRKeyLyricsBehindMic);
     CGFloat clearance = behindMic ? height - CGRectGetMinY(_sing.frame) + kControlClearance : 0;
     BOOL clearanceChanged = clearance != _micScrollClearance;
@@ -28,8 +29,8 @@ static BOOL cornerControlShown(UIView *view) {
     if (extras) floor = MIN(floor, CGRectGetMinY(_extrasBox.frame));
     if (cornerControlShown(_rotateBox)) floor = MIN(floor, CGRectGetMinY(_rotateBox.frame));
     // Study fits the sung word and paged gloss right up to the controls; don't fade the gloss.
-    BOOL study = _sizePlace == SGRLyricsPlacePlayer && _style.study && floor < height;
-    if (floor < height && !study) floor -= kControlClearance;
+    BOOL study = player && _style.study && floor < height;
+    if (floor < height && (!study || _landscapePlayerColumn)) floor -= kControlClearance;
     CGFloat bottom = MAX(0, floor / height);
     CGFloat edge = MIN(kEdgeFade, bottom / 2);
     // Only the one-column player anchors below a header. Keep that space inside the mask, not the sung offset.

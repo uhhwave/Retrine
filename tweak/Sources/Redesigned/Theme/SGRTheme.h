@@ -16,6 +16,8 @@ static inline BOOL SGRThemeEnabled(void) {
 
 SGRThemePalette *SGRThemeResolve(NSDictionary *preset, NSString *page, UIColor *artwork, BOOL increasedContrast);
 SGRThemePalette *SGRThemePreview(NSString *page);
+NSString *SGRThemeSelection(NSDictionary *document);
+void SGRThemeNoteSystemStyleChange(UIUserInterfaceStyle style);
 SGRThemePalette *SGRThemeForPage(NSString *page);
 extern SGRThemePalette *(*SGRThemeForView)(UIView *view);
 // Component-owned ink and fill; pass nil for both to release a reused view.

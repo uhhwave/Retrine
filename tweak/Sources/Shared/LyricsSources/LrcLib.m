@@ -298,7 +298,9 @@ static NSArray<NSDictionary *> *matching(id found, NSString *title, NSString *ar
         NSInteger length = secondsIn(record);
         if (seconds > 0 && length > 0 && labs(length - seconds) > kLengthSlack) continue;
         NSString *artists = [record[@"artistName"] isKindOfClass:NSString.class] ? record[@"artistName"] : @"";
-        if (!SGLyricsSongRank(title, artist, record[@"trackName"], @[artists])) continue;
+        if (![record[@"trackName"] isKindOfClass:NSString.class] || !artists.length ||
+            ![SGLyricsTitleVersion(record[@"trackName"]) isEqualToSet:SGLyricsTitleVersion(title)] ||
+            SGLyricsRecordFit(@[record[@"trackName"]], @[artists], title, artist) < SGLyricsFitRead) continue;
         [records addObject:record];
     }
     return records;

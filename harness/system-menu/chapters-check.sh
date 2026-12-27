@@ -29,7 +29,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     "$SRC/Diagnostics/SGPlayerLayout.m" "$SRC/Core/SGDataRoot.m" \
     "$SRC/Shared/TrackColors/TrackColors.m" \
     "$SRC/Shared/SpotifyMetadata/SGTrackReleases.m" \
-    "$SRC/Shared/Player/SongMenuAlbum.m" "$SRC/Shared/ArtistBlock/ArtistBlock.m" \
+    "$SRC/Shared/Player/SongMenuAlbum.m" "$SRC/Shared/Player/SongMenuSheet.m" "$SRC/Shared/ArtistBlock/ArtistBlock.m" \
     "$SRC/Shared/Haptics/SGHapticTrack.m" "$SRC/Shared/LikedSongs/ArtistList.m" \
     -I"$SRC/Shared/ContextMenu" "$OUT/SheetMenu.m" "$SRC/Shared/ContextMenu/MenuSettings.m" \
     "$SRC/Redesigned/ContextMenu/FireControl.m" "$SRC/Shared/ContextMenu/SGRContextMenuRows.m" \

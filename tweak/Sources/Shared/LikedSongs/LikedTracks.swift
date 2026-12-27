@@ -38,6 +38,11 @@ final class SGLikedTracks: NSObject {
         SGStoredField.child(controller, "playlistViewModel") as? NSObject
     }
 
+    @MainActor @objc(searchFieldIn:)
+    static func searchField(in controller: NSObject) -> UITextField? {
+        SGStoredField.child(controller, "searchTextField") as? UITextField
+    }
+
     @objc(renderedTrackIn:disabled:)
     static func renderedTrack(in content: NSObject, disabled: UnsafeMutablePointer<ObjCBool>?) -> Any? {
         guard let configuration = SGStoredField.child(content, "elementConfiguration") else { return nil }
@@ -106,10 +111,12 @@ final class SGLikedTracks: NSObject {
         return urls.isEmpty ? nil : urls
     }
 
-    @MainActor @objc(playlistRowsIn:source:)
-    static func playlistRows(in controller: NSObject, source: NSObject?) -> [Any]? {
+    @MainActor @objc(playlistRowsIn:source:filtered:)
+    static func playlistRows(in controller: NSObject, source: NSObject?, filtered: Bool) -> [Any]? {
         let snapshot = (source as? LikedPlaylistSource)?.playlistIdentifiers
         if let snapshot, let urls = playlistIdentifiers(snapshot) { return urls }
+        // Search shares the full playlist model. Only the displayed snapshot is filtered.
+        if filtered { return nil }
         if let coordinator = SGStoredField.child(controller, "cellProviderCoordinator"),
            let optional = SGStoredField.child(coordinator, "currentSections"),
            let sections = Mirror(reflecting: optional).children.first?.value,

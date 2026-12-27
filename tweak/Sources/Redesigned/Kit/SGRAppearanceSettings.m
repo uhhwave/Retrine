@@ -17,9 +17,31 @@
 #import "Redesigned/Theme/AppLook.h"
 #import "Redesigned/Navigation/PageZoom.h"
 #import "Redesigned/Album/SGRCoverBeside.h"
+#import "Shared/ContextMenu/MenuLayout.h"
 #import "Shared/ContextMenu/MenuSettings.h"
 
 #import "SGRAccentSwatches.h"
+
+// The lit box behind a track while its menu is open: ContextMenu.x reads it as each menu opens.
+static SGModRow *menuHighlightRow(void) {
+    NSString *title = SGL(@"menu.highlight", @"Selected track highlight");
+    NSArray *choices = @[SGL(@"menu.default", @"Default"), SGL(@"liked.follow", @"Follow Accent"), SGL(@"menu.custom", @"Custom")];
+    SGModRow *row = SGMenuRow(title, choices, ^NSString *{ return choices[SGRMenuHighlightNow()]; }, ^(NSInteger index) {
+        if (index != SGRMenuHighlightCustom) {
+            SGSetInt(SGRKeyMenuHighlight, index);
+            return;
+        }
+        NSInteger custom = SGRMenuHighlightCustomRGB();
+        NSArray *recent = SGRAccentRecentFrom([NSUserDefaults.standardUserDefaults objectForKey:SGRKeyAccentRecent]);
+        SGRPickAccent(title, custom < 0 ? SGRAccentRGB() : custom, recent, ^(NSInteger rgb) {
+            SGSetInt(SGRKeyMenuHighlightRGB, rgb);
+            SGSetInt(SGRKeyMenuHighlight, SGRMenuHighlightCustom);
+        });
+    });
+    row.subtitle = SGL(@"menu.highlight_hint", @"The outline around a track while its menu is open. Changes apply immediately.");
+    row.searchKeywords = SGL(@"menu.highlight_keywords", @"outline\ncolor\nselection\naccent");
+    return SGWithSymbol(SGSearchIdentified(row, SGRKeyMenuHighlight), @"rectangle.dashed");
+}
 
 NSArray<SGModSection *> *SGRAppearanceSections(void) {
     NSArray *modes = @[SGL(@"settings.appearance.accent.mode.picked", @"Picked"),
@@ -103,7 +125,9 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
     NSString *glassNote = systemGlass ? [@[SGL(@"settings.appearance.glass.bar_note", @"Choose the tab bar’s glass color in Tab bar & mini player."), SGRestartNote]
         componentsJoinedByString:@" "] : SGRestartNote;
     [sections addObject:SGNotedSection(glassTitle, glass, glassNote)];
-    [sections addObject:SGMenuSection(YES)];
+    SGModSection *menus = SGMenuSection(YES);
+    menus.rows = [menus.rows arrayByAddingObject:menuHighlightRow()];
+    [sections addObject:menus];
     NSString *standard = SGL(@"settings.appearance.motion.standard", @"Standard");
     NSArray *motionModes = @[standard, SGL(@"settings.appearance.motion.snappy", @"Snappy"),
                              SGL(@"settings.appearance.motion.reduced", @"Reduced")];
@@ -183,7 +207,7 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
     }
     [pages addObjectsFromArray:@[
         SGWithSymbol(SGNeedsRestart(SGSwitchRow(SGL(@"settings.appearance.play_page_color.title", @"Play in the page's color"),
-            SGL(@"settings.appearance.play_page_color.subtitle", @"The Play button's symbol and word take the page's color. Off, they take the accent color"),
+            SGL(@"settings.appearance.play_page_color.subtitle", @"Play uses the page color when on and the accent when off. Visual modes set their own Play colors on playlists and albums."),
             SGRKeyPlayInPageColour)), @"play.fill"),
         SGWithSymbol(playingTrack, @"music.note"),
         // Round artist Play lives on the Artists page with its cut-out (Artist/ArtistSettings.m).

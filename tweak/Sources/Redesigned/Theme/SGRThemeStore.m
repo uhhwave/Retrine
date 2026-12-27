@@ -23,7 +23,9 @@ static BOOL validRoles(NSDictionary *roles) {
 
 // Keep the selection and the presets in one value: a partial restore can never orphan a selection.
 BOOL SGRThemeValid(id document) {
-    if (![document isKindOfClass:NSDictionary.class] || [document count] != 2) return NO;
+    if (![document isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *pair = document[@"pair"];
+    if ([document count] != (pair ? 3 : 2)) return NO;
     NSArray *custom = document[@"custom"];
     NSString *active = document[@"active"];
     if (![custom isKindOfClass:NSArray.class] || custom.count > SGRThemeLimit ||
@@ -41,7 +43,9 @@ BOOL SGRThemeValid(id document) {
             if (![SGRThemePages containsObject:page] || !validRoles(pages[page])) return NO;
         [ids addObject:identifier];
     }
-    return [ids containsObject:active];
+    if (pair && (![pair isKindOfClass:NSDictionary.class] || pair.count != 2 ||
+                 ![ids containsObject:pair[SGRThemeLight]] || ![ids containsObject:pair[SGRThemeDark]])) return NO;
+    return [ids containsObject:active] || (pair && [active isEqual:SGRThemeAutomatic]);
 }
 
 NSDictionary *SGRThemeDocument(void) {
@@ -49,9 +53,7 @@ NSDictionary *SGRThemeDocument(void) {
     return SGRThemeValid(stored) ? stored : @{@"active":SGRThemeDark, @"custom":@[]};
 }
 
-static BOOL save(NSString *active, NSArray *presets) {
-    if (!active) return NO;
-    NSDictionary *document = @{@"active":active, @"custom":presets};
+static BOOL save(NSDictionary *document) {
     if (!SGRThemeValid(document)) return NO;
     [NSUserDefaults.standardUserDefaults setObject:document forKey:SGRKeyTheme];
     [NSNotificationCenter.defaultCenter postNotificationName:SGRThemeStored object:nil];
@@ -67,7 +69,20 @@ NSDictionary *SGRThemePreset(NSString *identifier) {
 }
 
 BOOL SGRThemeSelect(NSString *identifier) {
-    return save(identifier, SGRThemeDocument()[@"custom"]);
+    NSMutableDictionary *document = SGRThemeDocument().mutableCopy;
+    document[@"active"] = identifier;
+    if ([identifier isEqual:SGRThemeAutomatic] && !document[@"pair"])
+        document[@"pair"] = @{SGRThemeLight:SGRThemeLight, SGRThemeDark:SGRThemeDark};
+    return save(document);
+}
+
+BOOL SGRThemeSetChoice(NSString *appearance, NSString *identifier) {
+    NSMutableDictionary *document = SGRThemeDocument().mutableCopy;
+    NSMutableDictionary *pair = [document[@"pair"] mutableCopy];
+    if (!pair[appearance]) return NO;
+    pair[appearance] = identifier;
+    document[@"pair"] = pair;
+    return save(document);
 }
 
 NSString *SGRThemeDuplicate(NSString *identifier, NSString *name) {
@@ -75,13 +90,14 @@ NSString *SGRThemeDuplicate(NSString *identifier, NSString *name) {
     if (!copy || !SGRThemeValidName(name)) return nil;
     copy[@"name"] = name;
     copy[@"id"] = NSUUID.UUID.UUIDString;
-    NSArray *presets = [SGRThemeDocument()[@"custom"] arrayByAddingObject:copy];
-    return save(copy[@"id"], presets) ? copy[@"id"] : nil;
+    NSMutableDictionary *document = SGRThemeDocument().mutableCopy;
+    document[@"custom"] = [document[@"custom"] arrayByAddingObject:copy];
+    document[@"active"] = copy[@"id"];
+    return save(document) ? copy[@"id"] : nil;
 }
 
 static BOOL update(NSString *identifier, void (^change)(NSMutableDictionary *)) {
-    NSDictionary *document = SGRThemeDocument();
-    NSString *active = document[@"active"];
+    NSMutableDictionary *document = SGRThemeDocument().mutableCopy;
     NSMutableArray *presets = [document[@"custom"] mutableCopy];
     for (NSUInteger i = 0; i < presets.count; i++) {
         if (![presets[i][@"id"] isEqual:identifier]) continue;
@@ -91,9 +107,13 @@ static BOOL update(NSString *identifier, void (^change)(NSMutableDictionary *)) 
             presets[i] = preset;
         } else {
             [presets removeObjectAtIndex:i];
-            if ([identifier isEqual:active]) active = SGRThemeDark;
+            if ([identifier isEqual:document[@"active"]]) document[@"active"] = SGRThemeDark;
+            NSMutableDictionary *pair = [document[@"pair"] mutableCopy];
+            for (NSString *appearance in [pair allKeysForObject:identifier]) pair[appearance] = appearance;
+            document[@"pair"] = pair;
         }
-        return save(active, presets);
+        document[@"custom"] = presets;
+        return save(document);
     }
     return NO;
 }

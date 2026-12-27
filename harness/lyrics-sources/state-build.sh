@@ -15,7 +15,7 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -g -Wall -Wno-unused-function -Wno-unused-variable \
     -I"$SRC" -I"$SRC/Shared/Lyrics" -I"$SRC/Shared/LyricsSources" -I"$OUT" -DSG_VERSION=\"0.0.0\" -DSG_LYRICS_DELIVERY_TEST -DSG_LYRICS_PUBLICATION_TEST \
-    "$SRC/Shared/LyricsSources/LyricsModels.m" "$SRC/Shared/LyricsSources/LyricsCreditRegistry.m" \
+    "$SRC/Shared/LyricsSources/LyricsModels.m" "$SRC/Shared/LyricsSources/LyricsCreditRegistry.m" "$SRC/Shared/LyricsSources/LyricsCredits.m" \
     "$SRC/Shared/LyricsSources/AMLL.m" "$SRC/Shared/LyricsSources/LyricsWordMatch.m" "$SRC/Shared/LyricsSources/LyricsWords.m" \
     "$SRC/Shared/LyricsSources/SGBoundedRequest.m" "$SRC/Shared/LyricsSources/LyricsCatalog.m" "$SRC/Shared/LyricsSources/Musixmatch.m" "$HERE/pixie-boundaries.m" \
     "$SRC/Core/SGFolderLimit.m" -framework CoreGraphics "$SRC/Shared/Player/PlayerVoice.m" \

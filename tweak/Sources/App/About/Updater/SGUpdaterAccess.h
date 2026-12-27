@@ -17,6 +17,15 @@ static inline NSString *SGUpdaterAccessGroup(void) {
     SecTaskRef task = SecTaskCreateFromSelf(NULL);
     if (!task) return nil;
     NSString *app = CFBridgingRelease(SecTaskCopyValueForEntitlement(task, CFSTR("application-identifier"), NULL));
+    if (!app || ([app isKindOfClass:NSString.class] && [app hasSuffix:@".*"])) {
+        NSString *team = CFBridgingRelease(SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.developer.team-identifier"), NULL));
+        NSArray *groups = CFBridgingRelease(SecTaskCopyValueForEntitlement(task, CFSTR("keychain-access-groups"), NULL));
+        NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
+        NSString *group = SGUpdaterValidBundleID(team) && ![team containsString:@"."] && SGUpdaterValidBundleID(bundle) ?
+            [team stringByAppendingFormat:@".%@", bundle] : nil;
+        app = group && (!app || [group hasPrefix:[app substringToIndex:app.length - 1]]) &&
+            [groups isKindOfClass:NSArray.class] && [groups containsObject:group] ? group : nil;
+    }
     CFRelease(task);
     return SGUpdaterValidBundleID(app) && [app containsString:@"."] ? app : nil;
 }

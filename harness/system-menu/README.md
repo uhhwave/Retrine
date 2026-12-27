@@ -62,7 +62,7 @@ selection or dismissal, then deliver or withhold Spotify's sheet.
   left up with no rows coming, Don't play this comes back after the quick row once they are given up on. In a
   fourth, in a playlist whose Hide is grayed out, the X's item stays once the live rows are in.
 - `songs`: two song buttons pressed together, a custom popover supplied by Spotify's transition delegate,
-  the live rows and highlight, then a cached Search pick that waits for that song's own rows.
+  full first menus with track colors and credits, a playlist colors pick and a Search Spotify pick.
   `songcredits` opens a second popover from the hidden table, moves the ⋯, checks the visible
   popover's anchor after the backing sheet goes away, and closes Credits by touch.
   `songreuse` reuses the first row while its menu waits; `songnever` leaves the sheet empty until fallback.

@@ -3,6 +3,7 @@
 #import "Core/SGGlass.h"
 #import "Core/SGLocalize.h"
 #import "SGDJLearning.h"
+#import "SGDJTasteBackup.h"
 #import "SGDJOrder.h"
 #import "SGDJRequest.h"
 #import "Settings/SGModPage.h"
@@ -26,8 +27,33 @@ static NSString *traitName(NSString *trait) {
     return names[trait] ?: [SGL(@"settings.dj.retrine.genre_songs", @"{genre} songs") stringByReplacingOccurrencesOfString:@"{genre}" withString:trait];
 }
 
+// Of one of SGDJSong's `numbers`, nil for another trait.
+static NSString *numberName(NSString *trait) {
+    NSArray<NSString *> *parts = [trait componentsSeparatedByString:@":"];
+    if (parts.count < 2) return nil;
+    NSString *what = parts[0], *point = parts[1];
+    NSString *(^with)(NSString *, NSString *, NSString *) = ^(NSString *text, NSString *mark, NSString *value) { return [text stringByReplacingOccurrencesOfString:mark withString:value]; };
+    if ([what isEqualToString:@"year"]) return with(SGL(@"settings.dj.retrine.songs_from_around_year", @"Songs from around {year}"), @"{year}", point);
+    if ([what isEqualToString:@"language"]) {
+        if ([point isEqualToString:@"zxx"]) return SGL(@"settings.dj.retrine.songs_without_words", @"Songs without words");
+        NSString *language = [[NSLocale localeWithLocaleIdentifier:SGLanguage()] localizedStringForLanguageCode:point];
+        return with(SGL(@"settings.dj.retrine.song_language", @"Song language: {language}"), @"{language}", language ?: point);
+    }
+    if ([what isEqualToString:@"played"]) {
+        NSArray<NSString *> *names = @[
+            SGL(@"settings.dj.retrine.little_known_songs", @"Little-known songs"),
+            SGL(@"settings.dj.retrine.fairly_well_known_songs", @"Fairly well-known songs"),
+            SGL(@"settings.dj.retrine.very_well_known_songs", @"Very well-known songs"),
+        ];
+        return names[(NSUInteger)MIN(2, MAX(0, point.integerValue))];
+    }
+    double slow = SGDJBeatsAt(point.integerValue);
+    NSString *(^beats)(double) = ^(double each) { return [NSString stringWithFormat:@"%.0f", each]; };
+    return with(with(SGL(@"settings.dj.retrine.songs_at_about_bpm", @"Songs at about {slow} or {fast} beats per minute"), @"{slow}", beats(slow)), @"{fast}", beats(2 * slow));
+}
+
 static NSString *nameOf(NSString *subject, NSString *name) {
-    if (SGDJIsTrait(subject)) return traitName([subject substringFromIndex:SGDJTraitPrefix.length]);
+    if (SGDJIsTrait(subject)) return numberName([subject substringFromIndex:SGDJTraitPrefix.length]) ?: traitName([subject substringFromIndex:SGDJTraitPrefix.length]);
     if (![subject hasPrefix:@"kind:"]) return name.length ? name : subject;
     NSInteger kind = [subject substringFromIndex:5].integerValue;
     NSArray<NSString *> *names = @[SGL(@"settings.dj.retrine.your_daylist", @"Your daylist"), SGL(@"settings.dj.reason.known", @"Songs you know"), SGL(@"settings.dj.retrine.new_music", @"New music"),
@@ -100,7 +126,7 @@ static void (^forThisAccount(void (^does)(void)))(void) {
 
     NSMutableArray<SGModSection *> *sections = [NSMutableArray arrayWithArray:@[
         SGNotedSection(nil, @[SGSwitchRow(SGL(@"settings.dj.retrine.learn_from_what_i_play", @"Learn from what I play"), nil, SGKeyVitrineDJLearns)],
-                       SGL(@"settings.dj.retrine.the_dj_learns_from_the_songs_you_finish_skip_like_hide_or_add_to_a_playlist_it_learns_their_artists_genres_moods_and_tempos_this_stays_on_this_iphone_when_this_is_off_the_dj_still_uses_what_it_learned_before", @"The DJ learns from the songs you finish, skip, like, hide or add to a playlist. It learns their artists, genres, moods and tempos. This stays on this iPhone. When this is off, the DJ still uses what it learned before.")),
+                       SGL(@"settings.dj.retrine.learning_detail", @"The DJ learns from songs you finish, skip, like, hide or add to playlists, including their artists, genres, moods, tempos, years, languages and popularity. It also keeps a list of all songs you play, with when and how each one ended. This stays on your iPhone unless you choose a backup folder. Turning learning off keeps existing preferences.")),
     ]];
     if (taste) [sections addObject:SGNotedSection(SGL(@"settings.dj.retrine.what_you_told_the_dj", @"What you told the DJ"), told,
         SGL(@"settings.dj.retrine.your_choices_go_before_what_the_dj_learns_an_artist_you_leave_out_plays_only_when_you_ask_for_that_artist", @"Your choices go before what the DJ learns. An artist you leave out plays only when you ask for that artist."))];
@@ -124,7 +150,7 @@ static void (^forThisAccount(void (^does)(void)))(void) {
     if (taste) {
         SGModRow *forget = SGWithSymbol(SGActionRow(SGL(@"settings.dj.retrine.forget_everything", @"Forget everything"), nil, ^{ [page askAll]; }), @"trash");
         forget.color = SGRed();
-        [sections addObject:SGSection(nil, @[forget])];
+        [sections addObject:SGSection(nil, @[SGDJBackupRow(self, ^{ [page fill]; }), forget])];
     }
     [self updateIntro:nil sections:sections];
 }

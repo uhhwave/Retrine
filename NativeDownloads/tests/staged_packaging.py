@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILDER = ROOT / "NativeDownloads/tools/build_retrine_9190.py"
 SCRIPTS = ROOT / "scripts"
 PREFIX = "Payload/Spotify.app/"
-SOURCE = Path(os.environ.get("RETRINE_TEST_IPA", ROOT / "ipa/Spotify-9.2.6.ipa"))
+SOURCE = Path(os.environ.get("RETRINE_TEST_IPA", ROOT / "ipa/Spotify-9.2.10.ipa"))
 
 
 class StagedPackaging(unittest.TestCase):

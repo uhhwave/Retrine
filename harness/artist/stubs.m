@@ -1,9 +1,11 @@
 #import "../shared/redesigned-page-stubs.m"
 #import "../shared/no-music-spectrum.h"
+#define HARNESS_ARTIST_IDENTITY
 #import "../shared/no-artist-profile.h"
 
 #import "../album/motion-player-double.h"
 #import "Shared/Haptics/Haptics.h"
+#import "Shared/HeadGestures/HeadGestures.h"
 #import "Shared/AlbumQueue/AlbumQueue.h"
 #import "Shared/GlassNotice/SGGlassNotice.h"
 #import "Shared/LocalFiles/LocalMusicPages.h"
@@ -38,6 +40,12 @@ void SGPlayFeedback(SGFeedback feedback) {}
 NSURL *artistHarnessRoute;
 BOOL SGOpenSpotifyURI(NSURL *uri) { artistHarnessRoute = uri; return YES; }
 NSArray *artistHarnessQueue;
+NSArray *artistHarnessLiked;
+BOOL SGAddLikedTracks(NSArray<NSURL *> *tracks, void (^done)(BOOL)) {
+    artistHarnessLiked = tracks;
+    done(YES);
+    return YES;
+}
 void SGQueueTrackURIs(NSArray *uris, void (^done)(BOOL)) {
     artistHarnessQueue = uris;
     done(YES);
@@ -45,6 +53,7 @@ void SGQueueTrackURIs(NSArray *uris, void (^done)(BOOL)) {
 void SGShowQueueConfirmation(UIWindow *window, NSString *detail) {}
 @implementation SGGlassNotice
 + (void)showIn:(UIWindow *)window title:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol {
+    if ([title isEqual:@"Added to Liked Songs"] && artistHarnessLiked.count) return;
     [NSException raise:@"Unexpected artist notice" format:@"%@", title];
 }
 @end

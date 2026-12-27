@@ -22,6 +22,7 @@ static NSString *metadataIdentity(NSDictionary *tags) {
 
 static NSDictionary *readFile(NSURL *url) {
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    if (![asset tracksWithMediaType:AVMediaTypeAudio].count) return nil;
     NSMutableDictionary *tags = [NSMutableDictionary dictionary];
     NSString *artFormat;
     NSNumber *artItem;
@@ -96,7 +97,7 @@ static NSDictionary *readFile(NSURL *url) {
     NSUInteger generation = ++_generation;
     dispatch_async(_queue, ^{
         NSURL *folder = SGLocalAudioFolder();
-        NSArray *names = SGLocalAudioImportedNames(folder, NSUserDefaults.standardUserDefaults);
+        NSArray *names = SGLocalMusicFileNames(folder);
         NSMutableDictionary *identities = [NSMutableDictionary dictionary];
         NSMutableArray *songs = [NSMutableArray array];
         for (NSString *name in names) {

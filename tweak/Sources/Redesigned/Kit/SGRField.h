@@ -42,6 +42,7 @@ extern NSNotificationName const SGRFieldPaletteDidChangeNotification;
 // that does not clip): positive values draw outside. The field never clips.
 @property (nonatomic) UIEdgeInsets bleed;
 @property (nonatomic) BOOL showsBackdrop;
+@property (nonatomic) BOOL fullBleedBackdrop;
 // The player's moving field instead of the still backdrop (SGRFlow.h): the artwork's colors drifting
 // over the whole of the bounds, with no fade to black. It moves only while the field is in a window,
 // the app is in front, the player is not opening or closing, Reduce Motion and Low Power Mode are off

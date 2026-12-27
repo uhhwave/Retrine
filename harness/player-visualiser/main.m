@@ -90,6 +90,7 @@ UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity) {
     return gArtwork;
 }
 SGRPlayerBackgroundKind SGRPlayerBackground(void) { return SGRPlayerBackgroundVisualiser; }
+SGRLyricsBackgroundKind SGRActiveLyricsBackground(void) { return SGRLyricsBackgroundPlayer; }
 @interface HarnessInkField : UIView
 @property (nonatomic, copy) void (^backdropChanged)(NSTimeInterval);
 @end
@@ -102,8 +103,9 @@ BOOL SGRPlayerLyricsOpen(void) { return NO; }
 BOOL SGRPlayerPageOpen(void) { return NO; }
 BOOL SGRPlayerMotionShowing(void) { return NO; }
 BOOL SGRPlayerSkinShowing(void) { return NO; }
-// PlayerMotion.x's no-clip fallback and the shuffle and heat switches (Core/SGPrefs.m): all off, as unset.
-BOOL SGHidden(NSString *key) { return NO; }
+static BOOL ignoreHeat;
+BOOL SGHidden(NSString *key) { return ignoreHeat && [key isEqual:SGRKeyVisualiserIgnoreHeat]; }
+BOOL SGEnabled(NSString *key) { return YES; }
 BOOL SGRPlayerAnimatedVisualiserOn(void) { return NO; }
 void SGRPlayerReconcileFallbackSwitches(void) {}
 BOOL SGRPlayerVisualiserFallbackWanted(void) { return NO; }
@@ -364,6 +366,13 @@ int main(void) {
         HarnessApplication *application = [HarnessApplication new];
         method_setImplementation(class_getClassMethod(UIApplication.class, @selector(sharedApplication)),
             imp_implementationWithBlock(^id(id receiver) { return application; }));
+        __block NSProcessInfoThermalState thermal = NSProcessInfoThermalStateNominal;
+        __block BOOL lowPower = NO;
+        Class process = object_getClass(NSProcessInfo.processInfo);
+        method_setImplementation(class_getInstanceMethod(process, @selector(thermalState)),
+            imp_implementationWithBlock(^NSProcessInfoThermalState(id receiver) { return thermal; }));
+        method_setImplementation(class_getInstanceMethod(process, @selector(isLowPowerModeEnabled)),
+            imp_implementationWithBlock(^BOOL(id receiver) { return lowPower; }));
         guardShowCover();
         gArea = gPlayerLine = CGRectNull;
         [NSUserDefaults.standardUserDefaults setObject:@"builtin:lyrics" forKey:SGRKeyVisualiserStyle];
@@ -392,6 +401,19 @@ int main(void) {
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
         [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
         HARNESS_CHECK([view valueForKey:@"_link"] && outputReader);
+        thermal = NSProcessInfoThermalStateFair;
+        [(id<Probe>)view playerStateDidChange:SGPlayerState()];
+        HARNESS_CHECK(SGRPlayerVisualiserShowing() && ![view valueForKey:@"_link"] && !outputReader);
+        thermal = NSProcessInfoThermalStateSerious;
+        ignoreHeat = YES;
+        [(id<Probe>)view playerStateDidChange:SGPlayerState()];
+        HARNESS_CHECK(SGRPlayerVisualiserShowing() && [view valueForKey:@"_link"] && outputReader);
+        lowPower = YES;
+        [(id<Probe>)view playerStateDidChange:SGPlayerState()];
+        HARNESS_CHECK(![view valueForKey:@"_link"] && !outputReader);
+        lowPower = ignoreHeat = NO;
+        thermal = NSProcessInfoThermalStateNominal;
+        [(id<Probe>)view playerStateDidChange:SGPlayerState()];
         [center postNotificationName:SGPlayerTransitionNotification object:nil];
         HARNESS_CHECK(outputReader);
         [center postNotificationName:SGPlayerTransitionEndedNotification object:nil];
@@ -471,6 +493,9 @@ int main(void) {
         HARNESS_CHECK(drawsOf(view, clock, 1, YES) == 1 && CGPathGetBoundingBox(front.path).size.height > flat);
         // The hills draw 60 times a second normally, 30 behind the player's lyrics and 15 with Reduce Motion.
         HARNESS_CHECK(drawsOf(view, clock, 120, YES) == 60);
+        clock.duration = 1.0 / 80;
+        HARNESS_CHECK(drawsOf(view, clock, 80, YES) == 60);
+        clock.duration = 1.0 / 120;
         [probe setBlurred:YES animated:NO];
         HARNESS_CHECK(drawsOf(view, clock, 120, YES) == 30);
         [probe setBlurred:NO animated:NO];

@@ -7,9 +7,14 @@
 #import "Core/SGCore.h"
 #import "Core/SGLegacyGlass.h"
 #import "Redesigned/Home/Home.h"
+#import "Redesigned/Home/HomeSizing.h"
+#import "Redesigned/Home/HomeArtwork.h"
+#import "Redesigned/Home/HomeCinema.h"
+#import "Redesigned/Home/HomeCinemaLight.h"
 @class SGRLook;
 SGRLook *SGRLookNow(void) { return nil; }
 #import "Redesigned/Kit/SGRGlass.h"
+#import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRPalette.h"
 #import "Redesigned/Theme/SGRTheme.h"
 #import "../harness-fail.h"
@@ -331,11 +336,150 @@ static void checkThemeAccent(UIView *host) {
     }
 }
 
+static UIImage *storedCover;
+@interface SGStoredField : NSObject
+@end
+@implementation SGStoredField
++ (id)field:(NSString *)name on:(id)object ofClass:(Class)expected {
+    return [name isEqual:@"image"] && expected == UIImage.class ? storedCover : nil;
+}
+@end
+
+static void checkPoster(void) {
+    Tile parts = makeTile([[UIView alloc] initWithFrame:CGRectMake(0, 0, 82, 104)]);
+    UIImage *square = greenCover();
+    parts.cover.image = greenCover();
+    storedCover = square;
+    HARNESS_CHECK(SGRHomeSquareCover(parts.cover) == square);
+    SGRHomeStyleTile(parts.tile);
+    UIImageView *poster = (id)SGFirstView(parts.tile, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image == square;
+    });
+    HARNESS_CHECK(poster && poster.frame.size.width == poster.frame.size.height && parts.title.alpha == 0);
+    parts.cover.accessibilityIdentifier = @"SGR.DJArtwork.custom";
+    HARNESS_CHECK(SGRHomeSquareCover(parts.cover) == parts.cover.image);
+    parts.cover.accessibilityIdentifier = nil;
+    parts.cover.image = nil;
+    HARNESS_CHECK(!SGRHomeSquareCover(parts.cover) && !poster.image);
+    SGRHomeUnstyleTile(parts.tile);
+    HARNESS_CHECK(parts.title.alpha == 1 && !poster.superview && parts.square.alpha == 1);
+}
+
+@interface HomeCinemaDefaults : NSObject
+@end
+@implementation HomeCinemaDefaults
++ (void)load {
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"cinema"])
+        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGKeyVisualMode:@(SGModeArrakis),
+            SGRKeyHomeShortcutGlass:@YES} forName:NSArgumentDomain];
+}
+@end
+
+static void checkCinema(void) {
+    HARNESS_CHECK(SGRHomeCinema() && SGCurrentVisualMode() == SGModeArrakis);
+    NSUInteger films = 0;
+    for (NSInteger mode = 0; mode < SGModeCount; mode++) {
+        if (!SGModeCinema(mode)) continue;
+        films++;
+        float peak = 0;
+        for (int i = 0; i < 160; i++) {
+            float x = i / 159.f;
+            HARNESS_CHECK(homeGlassAlpha(mode, x, .5f) <= .09f);
+            for (int j = 0; j < 80; j++) {
+                float alpha = homeGlassAlpha(mode, x, j / 79.f);
+                HARNESS_CHECK(isfinite(alpha) && alpha >= 0 && alpha <= .36f);
+                peak = fmaxf(peak, alpha);
+            }
+        }
+        HARNESS_CHECK(peak > .12f);
+    }
+    HARNESS_CHECK(films == 20);
+
+    // Each cell has one original image, with no effect over its contents.
+    UIControl *card = [[UIControl alloc] initWithFrame:CGRectMake(0, 0, 149, 195)];
+    UIView *holder = [UIView new];
+    holder.layer.cornerRadius = 3;
+    [card addSubview:holder];
+    UIImageView *bitmap = [[UIImageView alloc] initWithImage:greenCover()];
+    [holder addSubview:bitmap];
+    UILabel *detail = [[UILabel alloc] initWithFrame:CGRectMake(2, 154, 145, 34)];
+    detail.text = @"Artist and more";
+    [card addSubview:detail];
+    NSUInteger count = card.layer.sublayers.count;
+    SGRHomeCinemaShelf(card, holder);
+    holder.frame = CGRectMake(2, 0, 145, 145);
+    bitmap.frame = holder.bounds;
+    SGRHomeCinemaShelf(card, holder);
+    HARNESS_CHECK(holder.layer.sublayers.count == 1 && holder.layer.sublayers.firstObject == bitmap.layer);
+    HARNESS_CHECK(card.layer.sublayers.count == count + 2);
+    NSUInteger index = [card.layer.sublayers indexOfObject:holder.layer];
+    CALayer *edge = card.layer.sublayers[index - 1];
+    HARNESS_CHECK(CGRectContainsRect(edge.frame, holder.frame));
+    if (!SGRHomeSolidGlass()) HARNESS_CHECK(edge.contents && edge.bounds.size.width > 145);
+    float resting = edge.opacity;
+    [card sendActionsForControlEvents:UIControlEventTouchDown];
+    if (!SGRHomeSolidGlass() && !SGRReduceMotion() && SGEnabled(SGRKeyGlassInteractive))
+        HARNESS_CHECK(edge.opacity > resting);
+    [card sendActionsForControlEvents:UIControlEventTouchCancel];
+    HARNESS_CHECK(edge.opacity == resting);
+    SGRHomeCinemaShelf(card, holder);
+    HARNESS_CHECK(card.layer.sublayers.count == count + 2 && edge.superlayer == card.layer);
+
+    detail.text = @"Playlist • Spotify";
+    SGRHomeCinemaShelf(card, holder);
+    CALayer *caption = card.layer.sublayers.firstObject;
+    HARNESS_CHECK(!edge.superlayer && CGRectGetMinY(caption.frame) == CGRectGetMaxY(holder.frame));
+    if (!SGRHomeSolidGlass()) {
+        HARNESS_CHECK(caption.backgroundColor);
+        bitmap.image = nil;
+        HARNESS_CHECK(!caption.backgroundColor);
+        bitmap.image = greenCover();
+        HARNESS_CHECK(caption.backgroundColor);
+    }
+    detail.text = @"Album • Artist";
+    SGRHomeCinemaShelf(card, holder);
+    HARNESS_CHECK(!caption.superlayer && card.layer.sublayers.count == count + 2);
+    holder.frame = CGRectMake(2, 0, 91, 91);
+    SGRHomeCinemaShelf(card, holder);
+    index = [card.layer.sublayers indexOfObject:holder.layer];
+    HARNESS_CHECK(!card.layer.sublayers[index - 1].contents && fabs(holder.layer.cornerRadius - 91 * .06) < .01);
+    holder.frame = CGRectMake(2, 0, 91, 60);
+    SGRHomeCinemaShelf(card, holder);
+    HARNESS_CHECK(card.layer.sublayers.count == count && holder.layer.cornerRadius == 3 && !holder.clipsToBounds);
+
+    Tile tile = makeTile([[UIControl alloc] initWithFrame:CGRectMake(0, 0, 181, 48)]);
+    tile.cover.image = greenCover();
+    SGRHomeStyleTile(tile.tile);
+    UIView *panel = tile.tile.subviews[1];
+    HARNESS_CHECK(panel.layer.sublayers.count == 1 && tile.square.layer.sublayers.count == 1);
+    HARNESS_CHECK(fabs(tile.square.layer.cornerRadius - tile.square.bounds.size.height * .06) < .01);
+    if (!SGRHomeSolidGlass()) HARNESS_CHECK(panel.layer.sublayers.firstObject.contents == edge.contents);
+    SGRHomeStyleTile(tile.tile);
+    HARNESS_CHECK(panel.layer.sublayers.count == 1 && tile.title.alpha == 0);
+    SGRHomeUnstyleTile(tile.tile);
+    HARNESS_CHECK(!panel.superview && !panel.layer.sublayers.count && tile.title.alpha == 1);
+}
+
 @interface HomeTilesController : UIViewController
 @end
 @implementation HomeTilesController
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"cinema"]) {
+        checkCinema();
+        puts("PASS Home tiles");
+        exit(0);
+    }
+    if ([NSUserDefaults.standardUserDefaults integerForKey:SGRKeyHomeLayout] == 1) {
+        checkPoster();
+        puts("PASS Home tiles poster");
+        exit(0);
+    }
+    HARNESS_CHECK(SGRStoredLayout() == 0);
+    HARNESS_CHECK(SGRHomeCoverWidth(390, 0) == 140 && SGRHomeCoverHeight(390, 0) == 194);
+    HARNESS_CHECK(SGRHomeCoverWidth(390, 1) == 257 && SGRHomeCoverHeight(390, 1) == 321);
+    HARNESS_CHECK(SGRHomeShelfHeight(320, 305, 194, 202) == 202);
+    HARNESS_CHECK(SGRHomeShelfHeight(240, 275.5, 194, 0) == 276);
     // Launched with the shortcuts' glass set off, the preference's own checks would read that launch argument.
     if (![NSUserDefaults.standardUserDefaults objectForKey:SGRKeyHomeShortcutGlass]) checkShortcutGlassPreference();
     checkTintStrengths();

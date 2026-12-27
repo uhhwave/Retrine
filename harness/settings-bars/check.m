@@ -83,6 +83,92 @@ static CGFloat inset(UITableView *table) {
     if (since != (expected)) HARNESS_FAIL(@"%s: %lu walks, expected %lu", what, (unsigned long)since, (unsigned long)(expected)); \
 } while (0)
 
+@interface PlayerInsetTable : UITableView
+@end
+@implementation PlayerInsetTable
+- (UIEdgeInsets)safeAreaInsets { return UIEdgeInsetsMake(0, 0, 147, 0); }
+@end
+
+static void checkInlinePlayer(void) {
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 400, 800)];
+    window.traitOverrides.displayScale = 2;
+    UITableView *table = [[PlayerInsetTable alloc] initWithFrame:window.bounds];
+    [window addSubview:table];
+    UIView *tabs = addBar(window, kTabBar, CGRectMake(0, 717, 400, 83));
+    UIView *player = addBar(window, kNowPlaying, CGRectMake(0, 653, 400, 64));
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 400, 56)];
+    [player addSubview:card];
+    SGPlayerBarDrop = ^CGFloat { return card.transform.ty; };
+    for (NSNumber *banner in @[@0, @56]) {
+        CGFloat height = banner.doubleValue;
+        table.frame = CGRectMake(0, 0, 400, 800 - height);
+        tabs.frame = CGRectMake(0, 717 - height, 400, 83);
+        player.frame = CGRectMake(0, 653 - height, 400, 64);
+        CGFloat floating;
+        CGFloat expanded = SGBarBottomInsetForView(table, &floating);
+        HARNESS_CHECK(floating == 0);
+        card.transform = CGAffineTransformMakeTranslation(0, 67);
+        HARNESS_CHECK(SGBarBottomInsetForView(table, &floating) == expanded && floating == -64);
+        card.transform = CGAffineTransformIdentity;
+        HARNESS_CHECK(SGBarBottomInsetForView(table, &floating) == expanded && floating == 0);
+    }
+    SGPlayerBarDrop = nil;
+}
+
+@interface LightPageTheme : NSObject <SGPageTheme>
+@end
+@implementation LightPageTheme
+- (UIUserInterfaceStyle)style { return UIUserInterfaceStyleLight; }
+- (UIColor *)canvas { return [UIColor colorWithRed:0.95 green:0.96 blue:0.97 alpha:1]; }
+- (UIColor *)card { return UIColor.whiteColor; }
+- (UIColor *)primary { return [UIColor colorWithRed:0.08 green:0.09 blue:0.10 alpha:1]; }
+- (UIColor *)secondary { return UIColor.darkGrayColor; }
+- (UIColor *)accent { return UIColor.systemBlueColor; }
+- (UIColor *)hairline { return [UIColor colorWithWhite:0 alpha:0.12]; }
+@end
+
+static void checkRestartBar(void) {
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 400, 800)];
+    UITableViewController *page = [[UITableViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+    window.rootViewController = nav;
+    [window makeKeyAndVisible];
+    [nav.view layoutIfNeeded];
+    __block BOOL firstChanged = NO, secondChanged = NO;
+    SGRestartWillChange(@"settings-bars.test.one", ^id { return @(firstChanged); });
+    SGRestartWillChange(@"settings-bars.test.two", ^id { return @(secondChanged); });
+    SGShowRestartBar(page, YES);
+    HARNESS_CHECK(SGRestartBarRoom(page.tableView) == 0);
+    firstChanged = YES;
+    SGRestartMayHaveChanged();
+    UIView *bar = SGFirstView(nav.view, ^BOOL(UIView *v) { return [NSStringFromClass(v.class) isEqual:@"SGRestartBar"]; });
+    UILabel *text = (id)SGFirstView(bar, ^BOOL(UIView *v) { return [v isKindOfClass:UILabel.class]; });
+    HARNESS_CHECK(bar && text && SGRestartBarRoom(page.tableView) > 0);
+    HARNESS_CHECK([text.text isEqual:@"1 change needs a restart"]);
+    HARNESS_CHECK(bar.overrideUserInterfaceStyle == UIUserInterfaceStyleDark && [text.textColor isEqual:UIColor.whiteColor]);
+    HARNESS_CHECK(bar.subviews.firstObject.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
+    secondChanged = YES;
+    SGRestartMayHaveChanged();
+    HARNESS_CHECK([text.text isEqual:@"2 changes need a restart"] && SGRestartBarRoom(page.tableView) > 0);
+    LightPageTheme *light = [LightPageTheme new];
+    SGPageColors = light;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:light];
+    HARNESS_CHECK(bar.overrideUserInterfaceStyle == UIUserInterfaceStyleLight && [text.textColor isEqual:light.primary]);
+    HARNESS_CHECK(bar.subviews.firstObject.overrideUserInterfaceStyle == UIUserInterfaceStyleLight);
+    SGPageColors = nil;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:nil];
+    HARNESS_CHECK(bar.overrideUserInterfaceStyle == UIUserInterfaceStyleDark && [text.textColor isEqual:UIColor.whiteColor]);
+    HARNESS_CHECK(bar.subviews.firstObject.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
+    secondChanged = NO;
+    SGRestartMayHaveChanged();
+    HARNESS_CHECK([text.text isEqual:@"1 change needs a restart"] && SGRestartBarRoom(page.tableView) > 0);
+    firstChanged = NO;
+    SGRestartMayHaveChanged();
+    HARNESS_CHECK(SGRestartBarRoom(page.tableView) == 0 && bar.accessibilityElementsHidden);
+    SGShowRestartBar(page, NO);
+    window.rootViewController = nil;
+}
+
 static void runChecks(void) {
     @autoreleasepool {
         CountingWindow *window = [[CountingWindow alloc] initWithFrame:CGRectMake(0, 0, 400, 800)];
@@ -224,6 +310,8 @@ static void runChecks(void) {
             HARNESS_FAIL(@"objc_copyClassList: %lu, class_getName: %lu, objc_getClassList: %lu (expected zero)",
                          (unsigned long)classScans, (unsigned long)nameLookups, (unsigned long)countQueries);
     }
+    checkInlinePlayer();
+    checkRestartBar();
     TransitionPresenter *top = (id)SGTopController();
     SGPresentInformation(top, @"Information", @"Details");
     HARNESS_CHECK(top.presented.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);

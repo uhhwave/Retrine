@@ -279,12 +279,13 @@ static SGLyricsResult *amllAnswer(NSString *track, NSInteger seconds) {
 }
 
 static void checkAMLL(void) {
-    NSString *ttml = @"<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\">"
+    NSString *lang = NSLocale.preferredLanguages.firstObject ?: @"en-US";
+    NSString *ttml = [NSString stringWithFormat:@"<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\">"
         "<body><div><p begin=\"00:01.000\" end=\"00:03.000\" ttm:agent=\"v1\">"
         "<span begin=\"00:01.000\" end=\"00:02.000\">made</span> <span begin=\"00:02.000\" end=\"00:03.000\">up</span>"
-        "<span ttm:role=\"x-translation\" xml:lang=\"zh-CN\">编的</span><span ttm:role=\"x-roman\">meido appu</span>"
+        "<span ttm:role=\"x-translation\" xml:lang=\"%@\">编的</span><span ttm:role=\"x-roman\">meido appu</span>"
         "<span ttm:role=\"x-bg\"><span begin=\"00:02.500\" end=\"00:03.000\">(oh)</span></span></p>"
-        "<p begin=\"00:04.000\" end=\"00:06.000\" ttm:agent=\"v2\"><span begin=\"00:04.000\" end=\"00:06.000\">words</span></p></div></body></tt>";
+        "<p begin=\"00:04.000\" end=\"00:06.000\" ttm:agent=\"v2\"><span begin=\"00:04.000\" end=\"00:06.000\">words</span></p></div></body></tt>", lang];
     __block NSInteger requests = 0;
     __block NSString *xml = ttml;
     reply = ^NSData *(NSURLRequest *request) {
@@ -1690,7 +1691,7 @@ static void checkRound1TransportRegressions(void) {
 
     // An HTTP cooldown is not a credential refusal.
     SGLyricsResetHostRateLimits();
-    sg_tokenRefused = nil;
+    sg_quietUntil = nil; sg_quiets = 0;
     [probeDefaults removeObjectForKey:@"spotifyglass.musixmatch.token"];
     transportApp.applicationState = UIApplicationStateActive;
     [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
@@ -1701,17 +1702,17 @@ static void checkRound1TransportRegressions(void) {
         return nil;
     };
     SGLyricsRequestContext *fgTok1 = [SGLyricsRequestContext new];
-    CHECK(!probeAnswer(SGMusixmatchAsk, fgTok1) && fgTok1.failed && tokenHits == 1 && sg_tokenRefused == nil);
+    CHECK(!probeAnswer(SGMusixmatchAsk, fgTok1) && fgTok1.failed && tokenHits == 1 && sg_quietUntil == nil);
     SGLyricsRequestContext *fgTok2 = [SGLyricsRequestContext new];
     CHECK(!probeAnswer(SGMusixmatchAsk, fgTok2) && fgTok2.failed && tokenHits == 1);
 
     // Background token.get 429 relies on host cooldown without poisoning foreground token-refusal backoff.
     SGLyricsResetHostRateLimits();
-    sg_tokenRefused = nil;
+    sg_quietUntil = nil; sg_quiets = 0;
     transportApp.applicationState = UIApplicationStateBackground;
     [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
     SGLyricsRequestContext *bgTok1 = [SGLyricsRequestContext new];
-    CHECK(!probeAnswer(SGMusixmatchAsk, bgTok1) && bgTok1.failed && tokenHits == 2 && sg_tokenRefused == nil);
+    CHECK(!probeAnswer(SGMusixmatchAsk, bgTok1) && bgTok1.failed && tokenHits == 2 && sg_quietUntil == nil);
     SGLyricsRequestContext *bgTok2 = [SGLyricsRequestContext new];
     CHECK(!probeAnswer(SGMusixmatchAsk, bgTok2) && bgTok2.failed && bgTok2.rateLimitUntil > 0 && tokenHits == 2);
     transportApp.applicationState = UIApplicationStateActive;
@@ -1725,7 +1726,7 @@ static void checkRound1TransportRegressions(void) {
     SGLyricsRequestContext *retry503 = [SGLyricsRequestContext new];
     retry503.userInitiated = YES;
     CHECK(!probeAnswer(SGMusixmatchAsk, retry503) && tokenHits == 5);
-    sg_tokenRefused = nil;
+    sg_quietUntil = nil; sg_quiets = 0;
 
     // Cross N4: Off-main calls to host cooldown and path gate never touch UIApplication.applicationState.
     SGLyricsResetHostRateLimits();

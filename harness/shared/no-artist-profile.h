@@ -2,7 +2,9 @@
 #import "Shared/ArtistProfile/SGArtistProfileClip.h"
 #import "Shared/ArtistProfile/SGArtistProfileMenu.h"
 
+#ifndef HARNESS_ARTIST_IDENTITY
 NSString *SGArtistIdentity(UIView *header) { return nil; }
+#endif
 @implementation SGArtistProfile
 + (NSArray *)artistsForAccount:(SGAccountScope *)scope { return nil; }
 + (UIImage *)avatarForArtist:(NSString *)uri account:(SGAccountScope *)scope { return nil; }

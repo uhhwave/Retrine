@@ -69,6 +69,7 @@ UIImage *SGRAccentTintedImage(UIImage *image, UIColor *override) { return image;
 void SGRAccentSetLayerOverride(CALayer *layer, UIColor *override) {}
 // NowPlayingBar.x: no now playing bar follows the tab bar here.
 void SGRNowPlayingBarFollowTabBar(void) {}
+void SGRPresentLyricsStyleSheet(UIViewController *owner) {}
 BOOL SGRPageFullCover(NSString *key) { return NO; }
 __weak UIView *sgr_hiddenBarProgress;
 UIView *SGRInlineGlassSource(CGFloat *shift) { return nil; }
@@ -420,6 +421,7 @@ void SGLyricsPickRecord(NSString *trackID, NSDictionary *record, BOOL (^current)
 }
 UIViewController *SGLyricsSourcesPage(void) { return nil; }
 void SGLyricsFillWordsChanged(void) {}
+void SGLyricsWordTimingChanged(void) {}
 SGModRow *SGDeezerARLRow(void) { return SGModRow.new; }
 SGModRow *SGSpicyLyricsKeyRow(void) { return SGModRow.new; }
 void SGLrcLibSearch(NSString *title, NSString *artist, NSInteger seconds, void (^done)(NSArray<NSDictionary *> *records)) {

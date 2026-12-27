@@ -67,7 +67,8 @@ artwork upgrades to a late blue metadata thumbnail, but an image installed by Sp
 With palette rendering doubled, it verifies that provisional red and exact blue have different
 identities and the field accepts the upgrade, then rejects late provisional resolver/screen replies.
 
-`audio.m` builds `LocalAudioImport.m` alone against a Documents folder and a defaults suite of its own. It checks the
+`audio.m` builds `LocalAudioImport.m` and `LocalAudioOpen.m` against a Documents folder and a defaults suite of its own.
+It checks external audio selection and successful Inbox-only cleanup, including symlink and copy failure cases, the
 name numbering ("song 2.mp3", before the extension), that a user's file of the same name is never overwritten and the
 picked original stays, two picks of one name, a missing file named in `failed` with the rest still copied, that only
 imported files are listed, by the identity (device, inode, size) the copy made: a name whose file is gone, or was

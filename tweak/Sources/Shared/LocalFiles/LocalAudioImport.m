@@ -95,7 +95,8 @@ NSArray<NSString *> *SGLocalAudioImport(NSArray<NSURL *> *urls, NSURL *folder, N
     for (NSURL *url in urls) {
         BOOL scoped = [url startAccessingSecurityScopedResource];
         NSError *error = nil;
-        NSString *name = copyIn(url, folder, &error);
+        struct stat source;
+        NSString *name = lstat(url.fileSystemRepresentation, &source) == 0 && S_ISREG(source.st_mode) ? copyIn(url, folder, &error) : nil;
         if (scoped) [url stopAccessingSecurityScopedResource];
         if (!name) {
             [refused addObject:url.lastPathComponent];

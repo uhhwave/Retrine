@@ -377,7 +377,7 @@ static BOOL transaction(NSError **error, BOOL (^action)(NSError **)) {
 @implementation SGArtistLogoEdit {
     uint64_t _epoch, _artistRevision;
 }
-- (instancetype)initWithArtist:(NSString *)uri automaticOnly:(BOOL)automaticOnly {
+- (instancetype)initWithArtist:(NSString *)uri publishedOnly:(BOOL)publishedOnly {
     if ((self = [super init])) {
         _artistURI = [uri copy];
         _replacementRevisionID = NSUUID.UUID.UUIDString;
@@ -386,8 +386,8 @@ static BOOL transaction(NSError **error, BOOL (^action)(NSError **)) {
         NSDictionary *rows = publishedRows;
         struct stat identity = publishedManifest;
         os_unfair_lock_unlock(&stampLock);
-        NSDictionary *row = (automaticOnly ? rows : records)[uri];
-        if (automaticOnly && (!rows || row || !sameChoiceStore(identity))) return nil;
+        if (publishedOnly && (!rows || !sameChoiceStore(identity))) return nil;
+        NSDictionary *row = (publishedOnly ? rows : records)[uri];
         _revisionID = row[@"revision"];
         _adjustments = row ? adjustments(row) : defaults;
         if (row) _originalInk = _trimRect = rectangle(row[@"rect"]);
@@ -397,11 +397,11 @@ static BOOL transaction(NSError **error, BOOL (^action)(NSError **)) {
 + (instancetype)beginForArtist:(NSString *)uri error:(NSError **)error {
     if (!artist(uri)) { fail(error, problem(NSFileReadInvalidFileNameError)); return nil; }
     __block SGArtistLogoEdit *edit;
-    transaction(error, ^BOOL(NSError **reason) { edit = [[self alloc] initWithArtist:uri automaticOnly:NO]; return YES; });
+    transaction(error, ^BOOL(NSError **reason) { edit = [[self alloc] initWithArtist:uri publishedOnly:NO]; return YES; });
     return edit;
 }
-+ (instancetype)knownAutomaticForArtist:(NSString *)uri {
-    return artist(uri) ? [[self alloc] initWithArtist:uri automaticOnly:YES] : nil;
++ (instancetype)knownChoiceForArtist:(NSString *)uri {
+    return artist(uri) ? [[self alloc] initWithArtist:uri publishedOnly:YES] : nil;
 }
 - (BOOL)canPresentReadImage {
     os_unfair_lock_lock(&stampLock);

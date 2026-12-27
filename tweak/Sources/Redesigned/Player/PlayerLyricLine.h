@@ -1,4 +1,4 @@
-// Player redesign: the line of the lyrics being sung, one line under the cover, while the lyrics are not open
+// Player redesign: the current lyric above the progress bar or under the cover, while the lyrics are not open
 // in the player (PlayerLyricLine.x). A tap on it opens them, as the footer's lyrics glyph does.
 //
 // The translation and pronunciation share the secondary row, when the room holds one.
@@ -47,9 +47,19 @@ static inline NSInteger SGRPlayerCompactRows(CGFloat available, CGFloat row, CGF
     return available >= 2 * row ? 2 : available >= row ? 1 : 0;
 }
 
+// Use the existing gap (normally 37 pt). Leave at least 8 pt above the centre of the rail
+// even when an inline video reduces the stack spacing. Never move the controls to fit text.
+static inline CGRect SGRPlayerLineAboveBar(CGRect content, CGFloat artistBottom, CGFloat bar, CGFloat height) {
+    CGFloat available = bar - artistBottom - height;
+    if (available < 10 || content.size.width < 80) return CGRectNull;
+    CGFloat top = artistBottom + MIN(5, MAX(2, floor((available - 8) / 2)));
+    CGRect slot = CGRectMake(content.origin.x, top, content.size.width, height);
+    return CGRectContainsRect(content, slot) ? slot : CGRectNull;
+}
+
 // Geometry owned by the portrait cover layout; CGRectNull for unknown cover hierarchies.
 CGRect SGRPlayerNormalCover(UIView *host, UIView *tilt, CGFloat maxSide);
-void SGRPlayerReserveCover(UIView *tilt, CGFloat side);
+void SGRPlayerReserveCover(UIView *tilt, CGFloat side, BOOL animated);
 BOOL SGRPlayerReservingCover(void);
 // A retained, empty floating strip applies to the player's pages, not just
 // whichever page is crossing the middle of the pager during a skip.
@@ -72,13 +82,19 @@ static inline NSArray<UIView *> *SGRPlayerPreviewsToGiveBack(NSHashTable<UIView 
 // Controls section has its row (PlayerSettings.m).
 #define SGRKeyPlayerLyricLine @"spotifyglass.redesign.player.lyricLine"
 #define SGRKeyPlayerLyricLineProgress SGRKeyPlayerLyricLine @".progress"
+#define SGRKeyPlayerLyricLineFullScreen @"spotifyglass.redesign.player.lyricLine.fullScreen"
 #define SGRPlayerLyricLineDidChangeNotification @"SGRPlayerLyricLineDidChange"
 BOOL SGRPlayerLyricLineOn(void);
+BOOL SGRPlayerLyricLineFullScreenOn(void);
+void SGRSetPlayerLyricLineFullScreen(BOOL on);
 BOOL SGRPlayerLyricsSwitchedOff(void);
 BOOL SGRPlayerLyricLineWanted(void);
+// The two explicitly saved point sizes keep the under-cover layout. Compact is the default size.
+BOOL SGRPlayerLineCompact(void);
+void SGRSetPlayerLineCompact(void);
 BOOL SGRPlayerLineSmall(void);
 void SGRSetPlayerLineSmall(BOOL small);
-// The line's place over the title in `view`'s coordinates while it has room there (it then shows whatever synced
+// The line's place in `view`'s coordinates while it has room there (it then shows whatever synced
 // line is sung, unless the lyrics are open); CGRectNull while it has none, is off or the player is not up.
 CGRect SGRPlayerLyricLineIn(UIView *view);
 // Main-thread hand-over with the field clip, including a late arrival between player layouts.

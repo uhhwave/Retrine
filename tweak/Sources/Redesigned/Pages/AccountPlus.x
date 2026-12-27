@@ -20,7 +20,7 @@
         });
     SGRPassView(NSClassFromString(@"AccountSwitching_AccountSwitchingUIImpl.FacepileEntryView"), ^(UIView *entry) {
         SGForEachView(entry, ^(UIView *v) {
-            if ([v isKindOfClass:NSClassFromString(@"_TtCE14Encore_FaceKitO16EncoreFoundation6Encore16FacepileIconView")])
+            if ([v isKindOfClass:SGClassOnce(NSClassFromString(@"_TtCE14Encore_FaceKitO16EncoreFoundation6Encore16FacepileIconView"))])
                 SGRGlassFlatBox(v, YES);
         });
     });

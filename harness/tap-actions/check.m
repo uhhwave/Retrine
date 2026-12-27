@@ -458,6 +458,67 @@ static void attached(void) {
     store(nil);
 }
 
+static void swipes(void) {
+    opened = nil;
+    performed = 0;
+    haptics = 0;
+    lastAction = SGGestureNothing;
+    HARNESS_CHECK(SGTapTakesSwipeSide(@"tab:search") && SGTapTakesSwipeSide(@"retrine.radio") && !SGTapTakesSwipeSide(SGTapNowPlayingBar));
+
+    SGSetTapAction(@"tab:search", SGTapSwipeUp, SGTapQueue);
+    SGSetTapAction(@"tab:search", SGTapSwipeSide, SGGestureNextTrack);
+    SGSetTapAction(@"retrine.radio", SGTapSwipeUp, SGTapSearch);
+    SGSetTapAction(SGTapNowPlayingBar, SGTapSwipeUp, SGGesturePlayPause);
+    SGSetTapAction(SGTapNowPlayingBar, SGTapSwipeSide, SGGestureNextTrack);
+    HARNESS_CHECK(SGTapActionOf(@"tab:search", SGTapSwipeUp) == SGTapQueue);
+    HARNESS_CHECK(SGTapActionOf(@"tab:search", SGTapSwipeSide) == SGGestureNextTrack);
+    HARNESS_CHECK(SGTapActionOf(@"retrine.radio", SGTapSwipeUp) == SGTapSearch);
+    HARNESS_CHECK(SGTapActionOf(SGTapNowPlayingBar, SGTapSwipeUp) == SGGesturePlayPause);
+    HARNESS_CHECK(SGTapActionOf(SGTapNowPlayingBar, SGTapSwipeSide) == SGGestureNothing);
+
+    SGTapSwiped(@"tab:search", SGTapSwipeUp);
+    HARNESS_CHECK(haptics == 1 && [opened isEqual:@"spotify:now-playing:queue"]);
+    SGTapSwiped(@"tab:search", SGTapSwipeSide);
+    HARNESS_CHECK(haptics == 2 && performed == 1 && lastAction == SGGestureNextTrack);
+    SGTapSwiped(SGTapNowPlayingBar, SGTapSwipeSide);
+    HARNESS_CHECK(haptics == 2 && performed == 1);
+
+    ItemElement *el = [ItemElement new];
+    UIView *tab = item(@"Search", el, 1);
+    SGTapAttach(tab, @"tab:search");
+    int swipeCount = 0;
+    for (UIGestureRecognizer *r in tab.gestureRecognizers) {
+        if ([r isKindOfClass:UISwipeGestureRecognizer.class]) {
+            swipeCount++;
+            HARNESS_CHECK([r.delegate gestureRecognizer:r shouldReceiveTouch:[UITouch new]]);
+        }
+    }
+    HARNESS_CHECK(swipeCount == 3);
+
+    NowPlayingBar *bar = [NowPlayingBar new];
+    bar.view.frame = CGRectMake(0, 0, 300, 60);
+    [bar viewDidLayoutSubviews];
+    int barSwipes = 0;
+    for (UIGestureRecognizer *r in bar.view.gestureRecognizers) {
+        if ([r isKindOfClass:UISwipeGestureRecognizer.class]) {
+            barSwipes++;
+            HARNESS_CHECK(((UISwipeGestureRecognizer *)r).direction == UISwipeGestureRecognizerDirectionUp);
+            HARNESS_CHECK([r.delegate gestureRecognizer:r shouldReceiveTouch:[UITouch new]]);
+        }
+    }
+    HARNESS_CHECK(barSwipes == 1);
+    NSArray *spoken = [bar.view.accessibilityCustomActions valueForKey:@"name"];
+    HARNESS_CHECK([spoken isEqual:(@[@"Play or pause"])]);
+
+    store(nil);
+    for (UIGestureRecognizer *r in tab.gestureRecognizers) {
+        if ([r isKindOfClass:UISwipeGestureRecognizer.class])
+            HARNESS_CHECK(![r.delegate gestureRecognizer:r shouldReceiveTouch:[UITouch new]]);
+    }
+    [bar viewDidLayoutSubviews];
+    HARNESS_CHECK(!bar.view.accessibilityCustomActions.count);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *way = argc > 1 ? @(argv[1]) : @"taps";
@@ -470,6 +531,7 @@ int main(int argc, char **argv) {
             quiet();
             attached();
             lastTapWins();
+            swipes();
         } else startPage(way);
         printf("tap actions, %s: ok\n", way.UTF8String);
     }

@@ -5,6 +5,7 @@ static const CGFloat SGRReleaseCoverSide = 156, SGRReleaseCaptionHeight = 56, SG
 
 @interface SGRReleaseCard : UICollectionViewCell
 @property (nonatomic, readonly) UIImageView *art;
+@property (nonatomic) BOOL listRow;
 - (void)display:(SGSpotifyRelease *)item detail:(NSString *)detail;
 @end
 

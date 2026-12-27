@@ -31,6 +31,8 @@ static NSArray<SGLyricsQuery *> *nameRetries(NSString *key, SGLyricsQuery *stric
         next.album = album;
         next.seconds = strict.seconds;
         next.video = strict.video;
+        next.clean = strict.clean;
+        next.mark = strict.mark;
         next.omitDuration = omitDuration;
         next.requestContext = strict.requestContext;
         [queries addObject:next];
@@ -81,6 +83,7 @@ SGLyricsResult *SGLyricsWithinRecording(SGLyricsResult *result, NSInteger second
             SGKaraokeWord *beat = SGKaraokeWord.new;
             beat.text = word.text; beat.joined = word.joined;
             beat.start = word.start; beat.end = word.end;
+            beat.pieces = word.pieces;
             [words addObject:beat];
         }
         copy.words = words;
@@ -148,6 +151,8 @@ static SGLyricsRequestContext *invoke(SGLyricsRequestContext *context, SGLyricsP
     invocation.title = query.title; invocation.artist = query.artist; invocation.album = query.album;
     invocation.seconds = query.seconds;
     invocation.video = query.video;
+    invocation.clean = query.clean;
+    invocation.mark = query.mark;
     invocation.requestContext = context;
     // One deadline covers the entire adapter, including token/ISRC/search/lyrics subrequests.
     // A late provider callback cannot re-enter the walk after it has fallen through.

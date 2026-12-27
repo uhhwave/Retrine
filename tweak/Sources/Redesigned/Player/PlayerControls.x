@@ -23,6 +23,8 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "PlayerTheme.h"
+#import "Redesigned/Kit/SGRModeFinish.h"
+#import "Redesigned/Kit/SGRModeRail.h"
 #import "Redesigned/Kit/SGRPress.h"
 #import "Redesigned/Kit/SGRRefinements.h"
 #import "Shared/Haptics/Haptics.h"
@@ -83,7 +85,7 @@ SGRGlyphView *SGRPlayerGlyphFor(UIView *owner, const void *key, NSString *symbol
 // Centered by the autoresizing mask as well as here: the unit lays out before the buttons in its row
 // have a size, so a center set then is the middle of nothing, (0, 0), and no later pass of the unit's
 // comes to move it (trees/continuous/1.txt, 2026-09-17: glyphs at {-23.7, -14.7} in 56pt buttons).
-void SGRPlayerPlaceGlyph(UIView *view, UIView *host, CGFloat dy) {
+static void placeGlyph(UIView *view, UIView *host, CGFloat dy, BOOL play) {
     if (view.superview != host) {
         view.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin
                               | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
@@ -92,7 +94,14 @@ void SGRPlayerPlaceGlyph(UIView *view, UIView *host, CGFloat dy) {
         [host bringSubviewToFront:view];
     }
     view.center = CGPointMake(CGRectGetMidX(host.bounds), CGRectGetMidY(host.bounds) + dy);
-    SGRBindPlayerGlyph(view);
+    if (play && SGCurrentVisualMode()) {
+        objc_setAssociatedObject(view, SGRPlayerGlyphKey(), @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (SGRThemeStyle) SGRThemeStyle(view, SGRModePlayInk(SGCurrentVisualMode()), nil);
+    } else SGRBindPlayerGlyph(view);
+}
+
+void SGRPlayerPlaceGlyph(UIView *view, UIView *host, CGFloat dy) {
+    placeGlyph(view, host, dy, NO);
 }
 
 #pragma mark - previous and next
@@ -112,6 +121,7 @@ static void skipGlyph(UIView *host, NSString *identifier, const void *findKey, N
     });
     SGRPlayerPlaceGlyph(glyph, content, 0);
     // The touches are the button's; the platter goes in with the glyph, under it.
+    SGRModeControl(content, SGRModeSkip, 48);
     SGRPressGlyph(button, glyph, content, kSkipPlatter, SGRPressScale | nudge);
 }
 
@@ -395,9 +405,11 @@ void SGRPlayerPlayGlyphIn(UIView *host) {
     }
 
     // Inside the button, over the disc it replaces, so it follows the button's own press.
-    SGRGlyphView *glyph = SGRPlayerGlyphFor(play, &kGlyphKey, symbolFor(SGRPlayerTransportPaused()), kPlayGlyphSize);
-    SGRPlayerPlaceGlyph(glyph, button, 0);
-    SGRPressGlyph(play, glyph, button, kPlayPlatter, SGRPressScale);
+    CGFloat points = SGCurrentVisualMode() ? round(kPlayGlyphSize * 0.68) : kPlayGlyphSize;
+    SGRGlyphView *glyph = SGRPlayerGlyphFor(play, &kGlyphKey, symbolFor(SGRPlayerTransportPaused()), points);
+    placeGlyph(glyph, button, 0, YES);
+    SGRModeControl(button, SGRModePlay, 64);
+    SGRPressGlyph(play, glyph, button, SGCurrentVisualMode() ? 64 : kPlayPlatter, SGRPressScale);
     sg_playView = play;
     sg_playButton = button;
     sg_playGlyph = glyph;
@@ -906,7 +918,7 @@ static void colorBar(UISlider *slider);
 @property (nonatomic) SGRSliderModel920 sample;
 @property (nonatomic) uint64_t inputGeneration;
 @property (nonatomic, copy) NSString *sampleURI, *samplePlaybackID;
-@property (nonatomic) BOOL visibleForTail, appBackground, sceneBackground, finalSample;
+@property (nonatomic) BOOL visibleForTail, appBackground, enteringForeground, sceneBackground, finalSample;
 @property (nonatomic, strong) CADisplayLink *tailLink;
 - (void)stopTail;
 @property (nonatomic) CGFloat paintedScale;
@@ -963,12 +975,15 @@ static BOOL tailAppActive(SGRBarRail *rail) {
     if (_modelOffset) _sceneBackground = self.window.windowScene.activationState == UISceneActivationStateBackground;
 }
 - (void)tailVisibility:(NSNotification *)note {
-    if ([note.name isEqual:UIApplicationWillResignActiveNotification] || [note.name isEqual:UIApplicationDidEnterBackgroundNotification]) _appBackground = YES;
-    else if ([note.name isEqual:UIApplicationDidBecomeActiveNotification]) {
-        _appBackground = NO;
+    if ([note.name isEqual:UIApplicationWillResignActiveNotification] || [note.name isEqual:UIApplicationDidEnterBackgroundNotification]) {
+        _appBackground = YES;
+        _enteringForeground = NO;
+    } else if ([note.name isEqual:UIApplicationDidBecomeActiveNotification] || [note.name isEqual:UIApplicationWillEnterForegroundNotification]) {
+        _enteringForeground = [note.name isEqual:UIApplicationWillEnterForegroundNotification];
+        _appBackground = _enteringForeground;
         UISlider *slider = (UISlider *)self.superview;
         if (!self.hidden && !objc_getAssociatedObject(slider, &kHeldKey) && mountedRail(slider, self)) {
-            if (_tailScrolls) [self bindTailScrolls];
+            if (!_enteringForeground && _tailScrolls) [self bindTailScrolls];
             placeRestingRail(slider, self);
         }
         return;
@@ -1041,7 +1056,7 @@ static void bindSliderModel(UISlider *slider, SGRBarRail *rail) {
     NSDictionary *verified = @{@"9.1.90": @"919002269", @"9.2.0": @"920002054",
                                @"9.2.2": @"920202587", @"9.2.4": @"920402656", @"9.2.6": @"920602785"};
     if (!version || ![verified[version] isEqual:build]) return;
-    Class cls = NSClassFromString(@"_TtCO17NowPlaying_ECMKit11ProgressBar6Slider");
+    Class cls = SGClassOnce(NSClassFromString(@"_TtCO17NowPlaying_ECMKit11ProgressBar6Slider"));
     if (![slider isKindOfClass:cls]) return;
     Ivar field = class_getInstanceVariable(cls, "model"), next = class_getInstanceVariable(cls, "seekHandler");
     Ivar speed = class_getInstanceVariable(cls, "animationSpeed");
@@ -1056,6 +1071,7 @@ static void bindSliderModel(UISlider *slider, SGRBarRail *rail) {
     rail.inputGeneration = atomic_load(&sg_seekGeneration);
     rail.appBackground = !controlsActive();
     for (NSString *event in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification,
+                              UIApplicationWillEnterForegroundNotification,
                               UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, SGRPlayerVisibilityDidChangeNotification, SGRSeekGenerationChanged])
         [NSNotificationCenter.defaultCenter addObserver:rail selector:@selector(tailVisibility:) name:event object:nil];
     __weak SGRBarRail *weak = rail;
@@ -1168,6 +1184,7 @@ static void tailVisibilityChanged(SGRBarRail *rail) {
 
 static SGRRailSplit restingShare(UISlider *slider, SGRBarRail *rail) {
     SGRRailSplit split = {sliderShare(slider), SGRNativeSplit, rail.mount};
+    if (rail.enteringForeground) return split;
     if (objc_getAssociatedObject(slider, &kHeldKey)) split.source = SGRReleaseSplit;
     else if (slider == sg_scrubSlider || (slider == sg_seekSlider && sg_seekHeldUntil > CACurrentMediaTime()))
         split.source = SGRInputSplit;
@@ -1215,11 +1232,24 @@ static SGRRailSplit restingShare(UISlider *slider, SGRBarRail *rail) {
     return split;
 }
 
+// The same two layers and pixel-coalesced split still drive progress, including
+// RTL. Rebuild the silhouette only after a resize. Dragging uses the usual rail.
+static void shapeRestingRail(SGRBarRail *rail, CGSize size) {
+    if (size.width < 4 || size.height < 1) return;
+    if (rail.layer.mask && CGSizeEqualToSize(rail.layer.mask.bounds.size, size)) return;
+    rail.layer.mask = SGRModeRailMask(SGCurrentVisualMode(), size);
+}
+
 static void placeRestingRail(UISlider *slider, SGRBarRail *rail) {
-    if (rail.modelOffset && !tailAppActive(rail)) return;
+    if (rail.modelOffset && !rail.enteringForeground && !tailAppActive(rail)) return;
     if (rail.modelOffset) retireTailAfterSeek(slider, rail);
     if (rail.modelUpdate == SGRApplyingModel) return;
     CGRect track = [slider trackRectForBounds:slider.bounds];
+    CGFloat height = SGRModeRailHeight(SGCurrentVisualMode());
+    if (height && track.size.width >= 4 && track.size.height > 0) {
+        track.origin.y = CGRectGetMidY(track) - height/2;
+        track.size.height = height;
+    }
     SGRRailSplit split = restingShare(slider, rail);
     CGFloat share = split.share, scale = slider.window.screen.scale;
     BOOL rtl = reversedRail(slider);
@@ -1237,8 +1267,10 @@ static void placeRestingRail(UISlider *slider, SGRBarRail *rail) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     rail.frame = track;
-    rail.layer.cornerRadius = track.size.height / 2;
+    rail.layer.cornerRadius = height ? 0 : track.size.height / 2;
+    if (height) shapeRestingRail(rail, track.size);
     [rail split:share reversed:rtl size:track.size];
+    if (SGCurrentVisualMode() == SGModeTokyoStereo) SGRTokyoStereoPlaceCue(rail.fill, rtl);
     [CATransaction commit];
 }
 
@@ -1277,7 +1309,10 @@ static void scheduleRestingRail(UISlider *slider) {
         if (rail.mount != mount) return;
         rail.pending = NO;
         if (rail.modelUpdate == SGRApplyingModel) rail.modelUpdate = SGRRestingModel;
-        if (!tailAppActive(rail)) { rail.sampleTime = NAN; return; }
+        if (!tailAppActive(rail)) {
+            rail.sampleTime = NAN;
+            if (!rail.enteringForeground) return;
+        }
         if (!rail.hidden && objc_getAssociatedObject(slider, &kBarKey) == rail && mountedRail(slider, rail))
             placeRestingRail(slider, rail);
     });
@@ -1463,7 +1498,8 @@ static void colorBar(UISlider *slider) {
     if (!rail) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    UIColor *ink = SGRPlayerBarFillOver(slider, NO, NO);
+    SGVisualMode mode = SGCurrentVisualMode();
+    UIColor *ink = SGRPlayerBarFillOver(slider, mode != SGModeNormal && mode != SGModeBubbles, NO);
     rail.fill.backgroundColor = ink.CGColor;
     rail.remaining.backgroundColor = SGRPlayerBarTrackOver(slider).CGColor;
     if (sg_mixProgress && !rail.hidden && mountedRail(slider, rail))

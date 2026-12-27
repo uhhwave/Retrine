@@ -558,7 +558,7 @@ static void runMirrors(void) {
 
 static SGModRow *setting(UIViewController *page, NSString *key) {
     for (SGModSection *section in ((SGModPage *)page).sections)
-        for (SGModRow *row in section.rows) if ([row.key isEqual:key]) return row;
+        for (SGModRow *row in section.rows) if ([row.key isEqual:key] || [row.searchIdentifier isEqual:key]) return row;
     HARNESS_FAIL(@"missing %@", key);
     return nil;
 }
@@ -579,7 +579,12 @@ static void runChecks(void) {
     HARNESS_CHECK(!disc.needsRestart && disc.thumbnail);
     HARNESS_CHECK(setting(SGRPlaylistSettingsPage(), SGRKeyPlaylistGlassChips).needsRestart);
     UIViewController *search = SGRPagePreviewPage(@"Search", SGRSearchPreview(), SGRestartNote, SGRSearchSections());
-    HARNESS_CHECK(setting(search, SGRKeySearchCompletion).needsRestart && setting(search, SGRKeySearchTopCard).needsRestart);
+    SGModRow *suggestions = setting(search, SGRKeySearchSuggestions);
+    HARNESS_CHECK(!suggestions.needsRestart && suggestions.chosen && setting(search, SGRKeySearchTopCard).needsRestart);
+    suggestions.chosen(SGRSearchSuggestionsRows);
+    HARNESS_CHECK(!SGEnabled(SGRKeySearchCompletion));
+    suggestions.chosen(SGRSearchSuggestionsChips);
+    HARNESS_CHECK(SGEnabled(SGRKeySearchCompletion));
     reset();
     SGRPagePreview *details = show(^UIViewController *{ return SGRPlaylistSettingsPage(); });
     UIView *controls = identified(details, @"retrine.preview.header.controls");

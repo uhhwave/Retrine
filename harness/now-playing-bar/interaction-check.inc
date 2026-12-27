@@ -183,6 +183,52 @@ void SGShownTrackArtwork(SGShownTrack *shown, void (^done)(UIImage *)) {
 - (void)setContentOffset:(CGPoint)offset { [super setContentOffset:offset]; }
 @end
 
+@interface HarnessInformation : NSObject
++ (id)itemWithID:(NSString *)identifier title:(NSString *)title subtitle:(NSString *)subtitle;
+@end
+
+@interface HarnessPage : UICollectionView <UICollectionViewDataSource>
+@property(nonatomic, strong) id item;
+@property(nonatomic, readonly) UICollectionViewCell *page;
+@end
+
+@implementation HarnessPage
+- (NSInteger)collectionView:(UICollectionView *)view numberOfItemsInSection:(NSInteger)section { return 1; }
+- (UICollectionViewCell *)collectionView:(UICollectionView *)view cellForItemAtIndexPath:(NSIndexPath *)path {
+    return [view dequeueReusableCellWithReuseIdentifier:@"information" forIndexPath:path];
+}
+- (id)itemIdentifierForIndexPath:(NSIndexPath *)path { return self.item; }
+- (UICollectionViewCell *)page { return [self cellForItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]]; }
+- (void)render:(NSString *)line artist:(NSString *)artist {
+    UIView *unit = self.page.contentView.subviews.firstObject;
+    ((UILabel *)unit.subviews[0].subviews.firstObject).text = line;
+    ((UILabel *)unit.subviews[1].subviews.firstObject).text = artist;
+    placeText(self.page);
+}
+@end
+
+static HarnessPage *informationPage(UIScrollView *pager, CGFloat x, NSString *identifier, NSString *title,
+                                    NSString *artist, BOOL device) {
+    UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
+    layout.itemSize = pager.bounds.size;
+    HarnessPage *view = [[HarnessPage alloc] initWithFrame:(CGRect){{x, 0}, pager.bounds.size} collectionViewLayout:layout];
+    view.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [view registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"information"];
+    view.item = [HarnessInformation itemWithID:identifier title:title subtitle:artist];
+    view.dataSource = view;
+    [pager addSubview:view];
+    [view layoutIfNeeded];
+    UICollectionViewCell *page = view.page;
+    HARNESS_CHECK(page);
+    page.accessibilityIdentifier = kPageId;
+    NSString *line = device ? [NSString stringWithFormat:@"%@ • %@", title, artist] : title;
+    UIView *unit = makePage(line, artist, device, artist).subviews.firstObject;
+    unit.frame = CGRectMake(8, 0, 280, 56);
+    [page.contentView addSubview:unit];
+    placeText(page);
+    return view;
+}
+
 static void playTintTrack(NSString *uri) {
     sg_state.track = makeTrack(@"Song", @"Artist");
     sg_state.track.URI = uri;
@@ -294,6 +340,7 @@ static void checkDepth(UIScrollView *pager, UIView *art, UIImageView *native, Ha
     UIView *host = pager.superview;
     NSArray *rest = host.subviews;
     SPTPlayerTrack *start = sg_state.track, *next = sg_state.future.firstObject;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyBarInlineTrackDepth];
     HARNESS_CHECK(SGEnabled(SGRKeyBarTrackDepth));
     UIImage *red = native.image, *green = picture(UIColor.greenColor, @"B");
     SGRBarText *line = (id)SGRBarPreviewText(start, pager, 300);
@@ -310,6 +357,7 @@ static void checkDepth(UIScrollView *pager, UIView *art, UIImageView *native, Ha
     awaitShift(art, 165);
     fixtureTime += .30;
     [pan advanceFrame];
+    HARNESS_CHECK(!CGRectIsNull(SGRNowPlayingCardFrameIn(host.window, NULL)) && old.window);
     HARNESS_CHECK(old.transform.tx < -125 && fabs(old.transform.a - .8) < .001 && blurOf(old) == 6);
     fixtureTime += .85;
     HARNESS_AWAIT(old.alpha == 0 && pager.layer.presentationLayer.opacity > .99);
@@ -380,6 +428,7 @@ static void checkDepth(UIScrollView *pager, UIView *art, UIImageView *native, Ha
         sg_inline = minimized.boolValue ? host : nil;
         UIView *page = makePage(@"Current", nil, NO, @"Artist");
         page.frame = pager.bounds;
+        page.subviews.firstObject.frame = CGRectMake(8, 0, 280, 56);
         [pager addSubview:page];
         placeText(page);
         SGRBarText *live = objc_getAssociatedObject(page, &kTextKey);
@@ -411,6 +460,9 @@ static void checkDepth(UIScrollView *pager, UIView *art, UIImageView *native, Ha
             SGRBarText *out = (id)sg_swipe.metadataPreview;
             HARNESS_CHECK(barPixel(sg_swipe.preview).r == 255 && [out.title.text isEqual:@"Current"] &&
                           [out.artists.text isEqual:@"Artist"]);
+            [out layoutIfNeeded];
+            HARNESS_CHECK([out.title convertPoint:CGPointZero toView:host].x == 56 &&
+                          [out.artists convertPoint:CGPointZero toView:host].x == 56);
             if (!early.boolValue) {
                 fixtureTime += .35;
                 [pan advanceFrame];
@@ -421,6 +473,8 @@ static void checkDepth(UIScrollView *pager, UIView *art, UIImageView *native, Ha
             } else fixtureTime += .40;
             finishArrival();
             HARNESS_CHECK(barPixel(native).g == 255);
+            HARNESS_CHECK([live.title convertPoint:CGPointZero toView:host].x == 56 &&
+                          [live.artists convertPoint:CGPointZero toView:host].x == 56);
             sg_state.track = start;
             [sg_swipe trackChanged:start visible:NO];
             live.title.text = @"Current";
@@ -430,6 +484,28 @@ static void checkDepth(UIScrollView *pager, UIView *art, UIImageView *native, Ha
     }
     sg_inline = nil;
     puts("PASS full and minimized delayed and early arrivals, rapid skips and invisible return");
+
+    HarnessPage *first = informationPage(pager, 0, @"current:spotify:track:current", @"Current", @"Artist", NO);
+    [first render:@"우린 그렇게 사랑해서" artist:@"강민경, CHOI JUNG HOON of JANNABI"];
+    sg_state.track = next;
+    [sg_swipe trackChanged:next visible:YES];
+    pager.contentOffset = CGPointZero;
+    native.image = green;
+    fixtureTime += .35;
+    HARNESS_AWAIT(art.layer.presentationLayer.opacity > 0 && pager.layer.presentationLayer.opacity == 0);
+    first.item = [HarnessInformation itemWithID:@"current:spotify:track:next" title:@"우린 그렇게 사랑해서"
+                                      subtitle:@"강민경"];
+    fixtureTime += .05;
+    finishArrival();
+    SGRBarText *firstText = objc_getAssociatedObject(first.page, &kTextKey);
+    HARNESS_CHECK([firstText.title.text isEqual:@"우린 그렇게 사랑해서"] &&
+                  [firstText.artists.text isEqual:@"강민경, CHOI JUNG HOON of JANNABI"]);
+    [first removeFromSuperview];
+    pager.contentOffset = CGPointMake(300, 0);
+    native.image = red;
+    sg_state.track = start;
+    [sg_swipe trackChanged:start visible:NO];
+    puts("PASS playlist first track appears when the snapshot binds after the last text layout");
 
     line.title.text = @"Current";
     line.artists.text = @"Artist";
@@ -608,10 +684,30 @@ static void checkDepth(UIScrollView *pager, UIView *art, UIImageView *native, Ha
     UIImage *blue = picture(UIColor.blueColor, @"D");
     for (NSInteger direction = -1; direction <= 1; direction += 2) {
         SPTPlayerTrack *candidate = direction > 0 ? next : sg_state.reverse.lastObject;
-        for (NSNumber *early in @[@NO, @YES]) {
+        NSArray *arrivals = direction < 0 ? @[@"late", @"hidden", @"early commit", @"early page"] : @[@"late", @"early commit"];
+        for (NSString *arrival in arrivals) {
+            BOOL earlyCommit = [arrival isEqual:@"early commit"];
+            BOOL earlyPage = [arrival isEqual:@"early page"];
             [pendingArtwork removeAllObjects];
             [feedback removeAllObjects];
             pager.contentOffset = CGPointMake(300, 0);
+            BOOL localized = direction < 0 && !earlyCommit;
+            BOOL hidden = [arrival isEqual:@"hidden"];
+            if (hidden) SGSetInt(SGRKeyBarArtists, SGRBarArtistsNone);
+            replacement.artistName = localized ? @"10CM" : @"New artist";
+            NSString *expected = localized ? @"사랑에 연습이 있었다면 (Prod. 2soo)" : @"Replacement";
+            replacement.trackTitle = expected;
+            candidate.artistName = localized ? @"10CM" : @"Artist";
+            HarnessPage *neighbor = nil;
+            NSString *resolved = @"사랑에 연습이 있었다면";
+            id replacementItem = [HarnessInformation itemWithID:@"current:spotify:track:replacement" title:resolved subtitle:@"10CM"];
+            if (localized) {
+                line.frame = pager.bounds;
+                line.title.text = @"출발";
+                line.artists.text = @"Artist";
+                [pager addSubview:line];
+                neighbor = informationPage(pager, 0, @"previous:spotify:track:previous", @"스토커", @"10CM", NO);
+            }
             pan.finger = CGPointMake(-direction, 0);
             [pan send:UIGestureRecognizerStateBegan];
             pan.finger = CGPointMake(-240*direction, 0);
@@ -626,38 +722,75 @@ static void checkDepth(UIScrollView *pager, UIView *art, UIImageView *native, Ha
             pager.contentOffset = CGPointMake(300 + 300*direction, 0);
             [pan send:UIGestureRecognizerStateEnded];
             HARNESS_AWAIT([feedback.lastObject isEqual:@(SGFeedbackSkip)]);
-            if (early.boolValue) {
+            if (earlyCommit) {
                 sg_state.track = candidate;
                 [sg_swipe trackChanged:candidate visible:YES];
             }
             fixtureTime += .08;
             HARNESS_AWAIT(arriving.transform.a > .88 && arriving.transform.a < 1);
             HARNESS_CHECK(origin.window && barPixel(clip).g > 0);
+            if (localized)
+                HARNESS_CHECK([((SGRBarText *)sg_swipe.metadataPreview.subviews.lastObject).title.text isEqual:@"스토커"]);
+            if (earlyPage) {
+                neighbor.item = replacementItem;
+                [neighbor render:resolved artist:@"10CM"];
+                SGRBarText *live = objc_getAssociatedObject(neighbor.page, &kTextKey);
+                [pan advanceFrame];
+                native.image = blue;
+                sg_state.track = replacement;
+                [sg_swipe trackChanged:replacement visible:YES];
+                HARNESS_CHECK(!pager.layer.mask && !sg_swipe.metadataPreview && [live.title.text isEqual:resolved]);
+                HARNESS_AWAIT(!clip.window && !art.layer.mask);
+                [neighbor removeFromSuperview];
+                [line removeFromSuperview];
+                native.image = red;
+                sg_state.track = start;
+                candidate.artistName = @"Artist";
+                continue;
+            }
             sg_state.track = replacement;
             [sg_swipe trackChanged:replacement visible:YES];
             SGRBarText *shown = (id)sg_swipe.metadataPreview.subviews.firstObject;
-            HARNESS_CHECK([shown.title.text isEqual:@"Replacement"] && [shown.artists.text isEqual:@"New artist"]);
+            HARNESS_CHECK([shown.title.text isEqual:expected] && [shown.artists.text isEqual:(hidden ? @"" : replacement.artistName)]);
             HARNESS_CHECK(!origin.window && !arriving.window && art.layer.mask && barPixel(clip).a == 0);
+            if (localized) [neighbor render:@"스토커" artist:@"10CM, Featured"];
             fixtureTime += .5;
             [pan advanceFrame];
-            HARNESS_CHECK(shown.window && barPixel(clip).a == 0);
-            void (^deliver)(UIImage *) = pendingArtwork[@"Replacement"];
+            HARNESS_CHECK(shown.window && [shown.title.text isEqual:expected] && barPixel(clip).a == 0);
+            void (^deliver)(UIImage *) = pendingArtwork[expected];
             HARNESS_CHECK(deliver);
             deliver(blue);
             HARNESS_CHECK(barPixel(clip).b == 255 && !barPixel(clip).r && shown.window);
-            pager.contentOffset = CGPointMake(300, 0);
-            line.frame = pager.bounds;
-            line.title.text = replacement.trackTitle;
-            line.artists.text = replacement.artistName;
-            [pager addSubview:line];
-            if (early.boolValue) {
+            if (localized) {
+                neighbor.item = replacementItem;
+                placeText(neighbor.page);
+                [pan advanceFrame];
+                HARNESS_CHECK(pager.layer.mask && shown.window && [shown.title.text isEqual:expected]);
+                SGRBarText *recycled = (id)SGRBarPreviewText(candidate, pager, 0);
+                HARNESS_CHECK([recycled.title.text isEqual:@"Previous"]);
+                [neighbor render:resolved artist:@"10CM"];
+            } else {
+                pager.contentOffset = CGPointMake(300, 0);
+                line.frame = pager.bounds;
+                line.title.text = replacement.trackTitle;
+                line.artists.text = replacement.artistName;
+                [pager addSubview:line];
+            }
+            if (earlyCommit) {
                 native.image = nil;
                 fixtureTime += 3.1;
             } else {
                 native.image = blue;
             }
             HARNESS_AWAIT(!clip.window && !shown.window && !art.layer.mask && !pager.layer.mask);
-            HARNESS_CHECK([line.title.text isEqual:@"Replacement"] && !barPixel(native).r);
+            SGRBarText *live = localized ? objc_getAssociatedObject(neighbor.page, &kTextKey) : line;
+            HARNESS_CHECK([live.title.text isEqual:(localized ? resolved : @"Replacement")] && !barPixel(native).r);
+            [neighbor removeFromSuperview];
+            if (hidden) {
+                [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyBarArtists];
+                SGPrefsChanged();
+            }
+            candidate.artistName = @"Artist";
             [line removeFromSuperview];
             native.image = red;
             sg_state.track = start;
@@ -708,6 +841,43 @@ static void checkDepth(UIScrollView *pager, UIView *art, UIImageView *native, Ha
     [feedback removeAllObjects];
     [pendingArtwork removeAllObjects];
     puts("PASS two-way drag depth, velocity spring cancel, RTL commit handoff and live reduction");
+}
+
+static void checkLateBarArtwork(void) {
+    UIViewController *bar = [_TtC18NowPlaying_BarImpl27NowPlayingBarViewController new];
+    bar.view.accessibilityIdentifier = @"SPTNowPlayingBar";
+    UIView *holder = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 40, 40)];
+    holder.traitOverrides.displayScale = 2;
+    holder.accessibilityIdentifier = @"Encore.ImageView";
+    [bar.view addSubview:holder];
+    [bar viewDidLayoutSubviews];
+    sg_state = [SPTPlayerState new];
+    sg_state.track = makeTrack(@"First", @"Artist");
+    sg_state.track.URI = @"spotify:track:first";
+    sg_state.track.metadata = @{@"image_url": @"A"};
+    SGRefreshPlayingArtwork();
+    UIImage *first = picture(UIColor.redColor, @"A");
+    SGOfferPlayingArtwork(first, nil, SGArtworkQualityExact);
+    UIImageView *still = (id)holder.subviews.lastObject;
+    HARNESS_CHECK(still.image == first && !still.hidden && still.alpha == 1 && CGRectEqualToRect(still.frame, holder.bounds));
+    UIImageView *native = [[UIImageView alloc] initWithFrame:holder.bounds];
+    [holder addSubview:native];
+    native.image = first;
+    HARNESS_CHECK(holder.subviews.count == 1 && holder.subviews.firstObject == native);
+    sg_state.track = makeTrack(@"Next", @"Artist");
+    sg_state.track.URI = @"spotify:track:next";
+    sg_state.track.metadata = @{@"image_url": @"B"};
+    SGRefreshPlayingArtwork();
+    native.alpha = 0;
+    native.image = picture(UIColor.greenColor, @"B");
+    still = (id)holder.subviews.lastObject;
+    HARNESS_CHECK(still.image == native.image && !still.hidden && still.alpha == 1);
+    native.alpha = 1;
+    SGRefreshPlayingArtwork();
+    HARNESS_CHECK(holder.subviews.count == 1 && holder.subviews.firstObject == native);
+    sg_state = nil;
+    playingCover = nil;
+    coverOwner = nil;
 }
 
 static void checkSwipes(void) {
@@ -912,6 +1082,68 @@ static void checkSwipes(void) {
         beginCommit(YES);
         held(@"B");
     };
+    harnessMotion = allowMotion;
+    SGSetEnabled(SGRKeyBarTrackDepth, YES);
+    beginCommit(YES);
+    fixtureTime += 1;
+    held(@"B");
+    HARNESS_CHECK(!CGRectIsNull(SGRNowPlayingCardFrameIn(host.window, NULL)));
+    native.image = nil;
+    play(second);
+    held(@"B");
+    HARNESS_CHECK(!sg_swipe.metadataPreview && [text.title.text isEqual:@"Next"]);
+    native.image = picture(UIColor.greenColor, @"B");
+    released();
+    puts("PASS playlist header measurement preserves settled cover through delayed skip without replay");
+
+    beginCommit(YES);
+    play(second);
+    native.image = picture(UIColor.greenColor, @"B");
+    UIView *replacement = [[UIView alloc] initWithFrame:art.frame];
+    [host addSubview:replacement];
+    [replacement addSubview:native];
+    [sg_swipe followPager:pager artwork:replacement];
+    play(second);
+    HARNESS_CHECK(!sg_swipe.metadataPreview && !sg_swipe.preview && !replacement.layer.animationKeys.count &&
+                  !pager.layer.animationKeys.count && !art.layer.mask && !pager.layer.mask);
+    [art addSubview:native];
+    [replacement removeFromSuperview];
+    [sg_swipe followPager:pager artwork:art];
+    puts("PASS acknowledged skip interrupted by artwork replacement does not replay on the next report");
+
+    beginCommit(YES);
+    fixtureTime += 1;
+    held(@"B");
+    HarnessPoster *still = [[HarnessPoster alloc] initWithFrame:art.bounds];
+    [art addSubview:still];
+    coverOwner = start.URI;
+    still.image = playingCover = original;
+    play(second);
+    held(@"B");
+    native.alpha = 0;
+    coverOwner = second.URI;
+    still.image = playingCover = picture(UIColor.greenColor, nil);
+    released();
+    native.alpha = 1;
+    play(third);
+    HARNESS_CHECK(barPixel(sg_swipe.preview).g == 255 &&
+                  [((SGRBarText *)sg_swipe.metadataPreview).title.text isEqual:@"Next"]);
+    text.title.text = @"Previous";
+    fixtureTime += .4;
+    HARNESS_AWAIT(pager.layer.presentationLayer.opacity > 0 && art.layer.presentationLayer.opacity == 0);
+    coverOwner = third.URI;
+    still.image = playingCover = picture(UIColor.blueColor, nil);
+    HARNESS_AWAIT(art.layer.presentationLayer.opacity > 0);
+    fixtureTime += .75;
+    HARNESS_AWAIT(!sg_swipe.preview && !sg_swipe.metadataPreview);
+    HARNESS_CHECK(barPixel(art).b == 255);
+    [still removeFromSuperview];
+    playingCover = nil;
+    coverOwner = nil;
+    text.title.text = @"Next";
+    SGSetEnabled(SGRKeyBarTrackDepth, NO);
+    puts("PASS current sibling still releases swipe and supplies outgoing and incoming button artwork");
+
     for (NSNumber *reduced in @[@NO, @YES]) {
         harnessMotion = reduced.boolValue ? reduceMotion : allowMotion;
         UIView *heldArtwork = beginCommit(NO);
@@ -1383,11 +1615,111 @@ static void checkSwipes(void) {
     HARNESS_CHECK(feedback.count == 1 && !sg_player.skips);
     [page removeFromSuperview];
     pager.contentOffset = CGPointMake(300, 0);
-    pan.finger = CGPointMake(-75, 0);
-    harnessMotion = reduceMotion;
+    SGSetEnabled(SGRKeyBarTrackDepth, YES);
+    harnessMotion = allowMotion;
+    for (NSNumber *minimized in @[@NO, @YES]) {
+        sg_inline = minimized.boolValue ? host : nil;
+        sg_state = [SPTPlayerState new];
+        sg_state.track = start;
+        SPTPlayerTrack *neighbor = makeTrack(@"스토커 Stalker", @"10CM");
+        neighbor.URI = @"spotify:track:stalker";
+        neighbor.metadata = @{@"image_url": @"B"};
+        sg_state.future = @[neighbor];
+        native.image = original;
+        HarnessPage *current = informationPage(pager, 300, @"current:spotify:track:current", @"Current", @"Artist", NO);
+        HarnessPage *destination = informationPage(pager, 600, @"next:spotify:track:stalker", @"스토커", @"10CM", minimized.boolValue);
+        [sg_swipe followPager:pager artwork:art];
+        [feedback removeAllObjects];
+        pan.finger = CGPointMake(-1, 0);
+        [pan send:UIGestureRecognizerStateBegan];
+        pan.finger = CGPointMake(-300, 0);
+        pager.contentOffset = CGPointMake(600, 0);
+        [pan send:UIGestureRecognizerStateChanged];
+        SGRBarText *incoming = (id)sg_swipe.metadataPreview.subviews.lastObject;
+        HARNESS_CHECK([incoming.title.text isEqual:@"스토커"] && [incoming.artists.text isEqual:@"10CM"]);
+        [pan send:UIGestureRecognizerStateEnded];
+        HARNESS_AWAIT([feedback.lastObject isEqual:@(SGFeedbackSkip)]);
+        fixtureTime += 1;
+        [pan advanceFrame];
+        HARNESS_AWAIT(incoming.window && CGAffineTransformIsIdentity(incoming.transform));
+        if ([incoming.title convertPoint:CGPointZero toView:host].x != 56 ||
+            [incoming.artists convertPoint:CGPointZero toView:host].x != 56)
+            HARNESS_FAIL(@"misaligned preview in row %@: %@ %@ %@", minimized, incoming.superview, incoming.title, incoming.artists);
+        native.image = picture(UIColor.greenColor, @"B");
+        play(neighbor);
+        SGRBarText *live = objc_getAssociatedObject(destination.page, &kTextKey);
+        HARNESS_CHECK(!pager.layer.mask && !sg_swipe.metadataPreview && [live.title.text isEqual:@"스토커"] &&
+                      [live.title convertPoint:CGPointZero toView:host].x == 56 &&
+                      [live.artists convertPoint:CGPointZero toView:host].x == 56);
+        fixtureTime += 3.1;
+        [pan advanceFrame];
+        HARNESS_CHECK([live.title convertPoint:CGPointZero toView:host].x == 56 &&
+                      [live.artists convertPoint:CGPointZero toView:host].x == 56);
+        [sg_swipe followPager:nil artwork:nil];
+        [current removeFromSuperview];
+        [destination removeFromSuperview];
+        pager.contentOffset = CGPointMake(300, 0);
+    }
+    sg_inline = nil;
+    puts("PASS expanded and inline swipes preserve the rendered title and both text origins through handoff");
+
+    // Independent inline collapsed animate-song-changes toggle (SGRKeyBarInlineTrackDepth vs SGRKeyBarTrackDepth).
+    for (NSNumber *inlineOn in @[@NO, @YES]) {
+        SGSetEnabled(SGRKeyBarTrackDepth, !inlineOn.boolValue);
+        SGSetEnabled(SGRKeyBarInlineTrackDepth, inlineOn.boolValue);
+        sg_inline = host;
+        sg_state = [SPTPlayerState new];
+        sg_state.track = start;
+        SPTPlayerTrack *neighbor = makeTrack(@"InlineMotion", @"Artist");
+        neighbor.URI = @"spotify:track:inline-motion";
+        neighbor.metadata = @{@"image_url": @"B"};
+        sg_state.future = @[neighbor];
+        native.image = original;
+        HarnessPage *current = informationPage(pager, 300, @"current:spotify:track:current", @"Current", @"Artist", YES);
+        HarnessPage *destination = informationPage(pager, 600, @"next:spotify:track:inline-motion", @"InlineMotion", @"Artist", YES);
+        [sg_swipe followPager:pager artwork:art];
+        pan.finger = CGPointMake(-1, 0);
+        [pan send:UIGestureRecognizerStateBegan];
+        pan.finger = CGPointMake(-150, 0);
+        pager.contentOffset = CGPointMake(450, 0);
+        [pan send:UIGestureRecognizerStateChanged];
+        UIView *outgoing = sg_swipe.metadataPreview.subviews.firstObject;
+        HARNESS_CHECK(outgoing && (outgoing.transform.a < 0.999) == inlineOn.boolValue);
+        [pan send:UIGestureRecognizerStateCancelled];
+        [sg_swipe followPager:nil artwork:nil];
+        [current removeFromSuperview];
+        [destination removeFromSuperview];
+        pager.contentOffset = CGPointMake(300, 0);
+    }
+    sg_inline = nil;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyBarInlineTrackDepth];
+    SGSetEnabled(SGRKeyBarTrackDepth, YES);
+    puts("PASS inline collapsed animate-song-changes toggle acts independently from expanded bar");
+    sg_state = [SPTPlayerState new];
+    sg_state.track = makeTrack(@"Echo", @"First");
+    sg_state.track.URI = @"spotify:track:a";
+    SPTPlayerTrack *successor = makeTrack(@"Echo", @"Second");
+    successor.URI = @"spotify:track:b";
+    sg_state.future = @[successor];
+    native.image = original;
+    HarnessPage *playing = informationPage(pager, 300, @"current:spotify:track:a", @"Echo", @"First", NO);
     [sg_swipe followPager:pager artwork:art];
-    for (NSNumber *formatted in @[@NO, @YES]) {
-        if (formatted.boolValue) {
+    [playing render:@"Echo" artist:@"Second"];
+    sg_state.track = successor;
+    [sg_swipe trackChanged:successor visible:YES];
+    SGRBarText *leavingEcho = (id)sg_swipe.metadataPreview;
+    HARNESS_CHECK([leavingEcho.title.text isEqual:@"Echo"] && [leavingEcho.artists.text isEqual:@"First"]);
+    [sg_swipe followPager:nil artwork:nil];
+    [playing removeFromSuperview];
+    puts("PASS early same-title artist update preserves outgoing credits");
+    pan.finger = CGPointMake(-75, 0);
+    [sg_swipe followPager:pager artwork:art];
+    for (NSString *mode in @[@"fallback", @"artist first", @"identifier first", @"formatted"]) {
+        BOOL formatted = [mode isEqual:@"formatted"];
+        BOOL identifierFirst = [mode isEqual:@"identifier first"];
+        harnessMotion = formatted ? reduceMotion : allowMotion;
+        [feedback removeAllObjects];
+        if (formatted) {
             SGSetEnabled(SGKeyLyricsSimplifyTitles, YES);
             sg_showTitles = showTitlesEnabled();
         }
@@ -1399,22 +1731,50 @@ static void checkSwipes(void) {
         neighbor.metadata = @{@"image_url": @"B"};
         sg_state.future = @[neighbor];
         native.image = original;
-        UIView *settled = makePage(@"Echo", nil, NO, @"Second");
-        UIView *candidate = formatted.boolValue ? settled : makePage(@"Echo", nil, NO, @"First");
-        candidate.frame = CGRectMake(600, 0, 300, 56);
-        [pager addSubview:candidate];
-        placeText(candidate);
+        UIView *settled = makePage(@"Echo", nil, NO, formatted ? @"Second" : @"Second, Featured");
+        HarnessPage *diffable = identifierFirst || [mode isEqual:@"artist first"] ?
+            informationPage(pager, 600, @"current:spotify:track:a", @"Echo", @"First", identifierFirst) : nil;
+        UIView *candidate = diffable ?: (formatted ? settled : makePage(@"Echo", nil, NO, @"First"));
+        if (!diffable) {
+            candidate.frame = CGRectMake(600, 0, 300, 56);
+            [pager addSubview:candidate];
+            placeText(candidate);
+        }
         [pan send:UIGestureRecognizerStateBegan];
         pager.contentOffset = CGPointMake(375, 0);
         [pan send:UIGestureRecognizerStateChanged];
         SGRBarText *preview = (id)sg_swipe.metadataPreview.subviews.lastObject;
-        HARNESS_CHECK([preview.title.text isEqual:(formatted.boolValue ? @"Title b" : @"Echo")] &&
-                      [preview.artists.text isEqual:(formatted.boolValue ? @"Artist b" : @"Second")]);
+        HARNESS_CHECK([preview.title.text isEqual:(formatted ? @"Title b" : @"Echo")] &&
+                      [preview.artists.text isEqual:(formatted ? @"Artist b" : @"Second")]);
         pager.contentOffset = CGPointMake(600, 0);
         [pan send:UIGestureRecognizerStateEnded];
+        HARNESS_AWAIT([feedback.lastObject isEqual:@(SGFeedbackSkip)]);
+        fixtureTime += 1;
         [pan advanceFrame];
         native.image = picture(UIColor.greenColor, @"B");
         play(neighbor);
+        if (!formatted) {
+            HARNESS_CHECK(pager.layer.mask && preview.window && [preview.artists.text isEqual:@"Second"]);
+            if (diffable) {
+                id nextItem = [HarnessInformation itemWithID:@"next:spotify:track:b" title:@"Echo" subtitle:@"Second"];
+                if (identifierFirst) {
+                    diffable.item = nextItem;
+                    placeText(diffable.page);
+                } else [diffable render:@"Echo" artist:@"Second, Featured"];
+                [pan advanceFrame];
+                HARNESS_CHECK(pager.layer.mask && preview.window && [preview.artists.text isEqual:@"Second"]);
+                if (identifierFirst) [diffable render:@"Echo • Second, Featured" artist:@"Second, Featured"];
+                else {
+                    diffable.item = nextItem;
+                    placeText(diffable.page);
+                }
+            } else {
+                SGRBarText *live = objc_getAssociatedObject(candidate, &kTextKey);
+                live.artists.text = @"Second, Featured";
+            }
+            [pan advanceFrame];
+            HARNESS_CHECK([preview.artists.text isEqual:@"Second, Featured"]);
+        }
         HARNESS_CHECK(!sg_swipe.metadataPreview && !pager.layer.mask);
         [candidate removeFromSuperview];
         pager.contentOffset = CGPointMake(300, 0);

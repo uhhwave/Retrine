@@ -7,6 +7,7 @@
 #import "landscape-lifecycle.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Player/Player.h"
+#import "Redesigned/Player/PlayerLandscape.h"
 #import "Shared/Player/PlayerVoice.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
@@ -15,6 +16,7 @@
 - (void)wake;
 - (void)rest;
 - (void)showLyrics;
+- (void)landscapeSettingsChanged;
 @end
 
 static int failed, checked;
@@ -86,6 +88,15 @@ static void finish(void) {
     SGMarqueeLabel *titleLabel = field(@"title");
     [titleLabel layoutIfNeeded];
     CALayer *titleLayer = titleLabel.subviews.firstObject.layer;
+    SGMarqueeLabel *artistLabel = field(@"artist");
+    check(titleLabel.bounces && artistLabel.bounces, @"landscape starts in Bounce");
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:SGKeyPlayerMarqueeLoop];
+    post(SGPlayerMarqueeDidChange, nil);
+    [titleLabel layoutIfNeeded];
+    check(!titleLabel.bounces && !artistLabel.bounces, @"landscape follows Continuous loop immediately");
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyPlayerMarqueeLoop];
+    post(SGPlayerMarqueeDidChange, nil);
+    [titleLabel layoutIfNeeded];
     if (!UIAccessibilityIsReduceMotionEnabled()) {
         check([titleLayer animationForKey:@"sg.marquee"] != nil && titleLayer.speed == 1,
               @"active landscape player installs running sg.marquee on long title");
@@ -258,6 +269,120 @@ static void checkLayout(CGSize size, UIEdgeInsets insets, BOOL cinema, BOOL righ
     }
     screen = nil;
 }
+static void checkArtworkInk(UIView *view, UIView *item, size_t scale) {
+    HARNESS_CHECK(!item.hidden && item.alpha == 1);
+    size_t side = 44 * scale;
+    uint8_t pixels[side * side];
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGContextRef context = CGBitmapContextCreate(pixels, side, side, 8, side, gray, (CGBitmapInfo)kCGImageAlphaNone);
+    CGColorSpaceRelease(gray);
+    CGContextScaleCTM(context, scale, scale);
+    CGContextTranslateCTM(context, -CGRectGetMinX(item.frame), -CGRectGetMinY(item.frame));
+    [view.layer renderInContext:context];
+    CGContextRelease(context);
+    for (size_t half = 0; half < 2; half++) {
+        size_t ink = 0, shade = 0;
+        for (size_t y = 10 * scale; y < 34 * scale; y++)
+            for (size_t x = (10 + half * 12) * scale; x < (22 + half * 12) * scale; x++) {
+                uint8_t grayValue = pixels[y * side + x];
+                if (grayValue <= 148) shade++;
+                if (grayValue >= 245) ink++;
+            }
+        if (!ink || shade < 10 * scale * scale)
+            HARNESS_FAIL(@"%@ half %zu at %zux: %zu white pixels, %zu at 3:1 contrast", item, half, scale, ink, shade);
+    }
+}
+
+static void checkInsetArtwork(void) {
+    SGTitleHarnessMissingLines = YES;
+    NSMutableDictionary *prefs = [@{SGRKeyPlayerCoverCD:@NO, SGRKeyLandscapeClock:@YES} mutableCopy];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setVolatileDomain:prefs forName:NSArgumentDomain];
+    screen = [SGRLandscapeLyricsController new];
+    LandscapeBounds *view = [[LandscapeBounds alloc] initWithFrame:CGRectMake(0, 0, 844, 390)];
+    view.insets = UIEdgeInsetsMake(0, 47, 21, 47);
+    view.traitOverrides.displayScale = 3;
+    screen.view = view;
+    [screen viewDidLoad];
+    [view layoutIfNeeded];
+    SGRLandscapeCover *cover = field(@"cover");
+    UIImageView *still = [cover valueForKey:@"_still"];
+    CGRect full = CGRectMake(0, 0, 389, 390);
+    HARNESS_CHECK(CGRectEqualToRect(cover.frame, full) && !cover.framed && [cover.layer.mask isKindOfClass:CAGradientLayer.class]);
+    void (^apply)(void) = ^{
+        [defaults setVolatileDomain:prefs forName:NSArgumentDomain];
+        [screen landscapeSettingsChanged];
+        [view layoutIfNeeded];
+    };
+    view.backgroundColor = still.backgroundColor = UIColor.whiteColor;
+    SGTitleHarnessMissingLines = NO;
+    UILabel *clock = field(@"clock");
+    clock.text = @"12:34";
+    UIView *close = field(@"close");
+    for (NSNumber *size in @[@73, @100]) for (NSNumber *right in @[@NO, @YES]) {
+        prefs[SGRKeyPlayerCoverSize] = size;
+        prefs[SGRKeyLandscapeRight] = right;
+        for (NSNumber *closed in @[@NO, @YES]) {
+            SGTitleHarnessLyricsClosed = closed.boolValue;
+            apply();
+            HARNESS_CHECK(([field(@"stage") superview] == nil) == closed.boolValue);
+            HARNESS_CHECK(CGRectEqualToRect(cover.frame, right.boolValue ? CGRectOffset(full, 455, 0) : full));
+            HARNESS_CHECK([view hitTest:close.center withEvent:nil] == close);
+            for (size_t scale = 1; scale <= 3; scale += 2) {
+                view.traitOverrides.displayScale = scale;
+                [view layoutIfNeeded];
+                checkArtworkInk(view, close, scale);
+                checkArtworkInk(view, clock, scale);
+            }
+        }
+    }
+    SGTitleHarnessLyricsClosed = NO;
+    SGTitleHarnessMissingLines = YES;
+    prefs[SGRKeyLandscapeInset] = @YES;
+    for (NSNumber *right in @[@NO, @YES]) {
+        prefs[SGRKeyLandscapeRight] = right;
+        apply();
+        CGRect frame = cover.frame;
+        HARNESS_CHECK(cover.framed && !cover.layer.mask && frame.size.width == frame.size.height && frame.size.width > 0);
+        HARNESS_CHECK(CGRectGetMinX(frame) > 47 && CGRectGetMaxX(frame) < 797 &&
+                      CGRectGetMinY(frame) > CGRectGetMaxY(close.frame) && CGRectGetMaxY(frame) < 369);
+        HARNESS_CHECK(right.boolValue ? CGRectGetMinX(frame) > 422 : CGRectGetMaxX(frame) < 422);
+        HARNESS_CHECK(!close.layer.backgroundColor && !clock.layer.backgroundColor);
+        HARNESS_CHECK(still.layer.cornerRadius > 0 && [still.layer.cornerCurve isEqual:kCACornerCurveContinuous] &&
+                      cover.layer.shadowOpacity > 0 && cover.layer.shadowPath);
+    }
+    CGRect card = cover.frame;
+    prefs[SGRKeyPlayerCoverShape] = @1;
+    apply();
+    HARNESS_CHECK(CGRectEqualToRect(cover.frame, card) && still.layer.cornerRadius == 0);
+    prefs[SGRKeyPlayerCoverShape] = @0;
+    prefs[SGRKeyPlayerCoverSize] = @80;
+    apply();
+    HARNESS_CHECK(fabs(cover.bounds.size.width - card.size.width * 0.8) < 0.5 && still.layer.cornerRadius > 0);
+    prefs[SGRKeyPlayerCoverCD] = @YES;
+    apply();
+    UIView *disc = field(@"cd");
+    HARNESS_CHECK(disc && cover.framed && !cover.layer.mask && CGRectContainsRect(card, CGRectUnion(disc.frame, cover.frame)));
+    SGTitleHarnessMissingLines = NO;
+    prefs[SGRKeyLandscapeProgress] = prefs[SGRKeyLandscapeClock] = @YES;
+    prefs[SGRKeyLandscapeButton1] = @1;
+    apply();
+    UIView *bar = field(@"scrubber");
+    HARNESS_CHECK(!field(@"cd") && bar.superview == view && !bar.hidden &&
+                  CGRectGetMinY(cover.frame) > CGRectGetMaxY([field(@"clock") frame]) &&
+                  CGRectGetMaxY(cover.frame) < CGRectGetMinY(bar.frame));
+    SGTitleHarnessMissingLines = YES;
+    prefs[SGRKeyLandscapeCinema] = @YES;
+    apply();
+    HARNESS_CHECK(CGRectEqualToRect(cover.frame, view.bounds) && !field(@"cd") && !cover.framed && !cover.layer.mask);
+    HARNESS_CHECK(!close.layer.backgroundColor && !clock.layer.backgroundColor);
+    [prefs removeAllObjects];
+    prefs[SGRKeyPlayerCoverCD] = @NO;
+    apply();
+    HARNESS_CHECK(CGRectEqualToRect(cover.frame, full) && cover.layer.mask && !cover.framed && !cover.layer.shadowPath);
+    screen = nil;
+}
+
 static void checkVoice(UIImageView *still) {
     UIView *marquee = [[_TtCE14Encore_TextKitO16EncoreFoundation6Encore12MarqueeLabel alloc] initWithFrame:CGRectMake(0, 0, 220, 40)];
     marquee.traitOverrides.displayScale = 3;
@@ -297,6 +422,7 @@ static void runChecks(void) {
     }
     method_setImplementation(category, original);
     imp_removeBlock(large);
+    checkInsetArtwork();
     [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGRKeyPlayerBackground:@(SGRPlayerBackgroundBlack)} forName:NSArgumentDomain];
     puts("PASS 66 landscape safe-area layouts");
     extern UIImage *SGTitleHarnessArtwork;

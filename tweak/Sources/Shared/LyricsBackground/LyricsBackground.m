@@ -7,7 +7,8 @@ static double bounded(double value, double fallback, double maximum) {
     return isfinite(value) ? MIN(MAX(value, 0), maximum) : fallback;
 }
 static SGLyricsBackgroundStyle normalized(SGLyricsBackgroundStyle style) {
-    style.mode = MIN(MAX(style.mode, SGLyricsBackgroundCover), SGLyricsBackgroundSolid);
+    style.mode = MIN(MAX(style.mode, SGLyricsBackgroundCover), SGLyricsBackgroundMaxMode);
+    if (style.mode == SGLyricsBackgroundPureBlack) return (SGLyricsBackgroundStyle){.mode = style.mode};
     style.darkness = bounded(style.darkness, .45, .85);
     style.blur = bounded(style.blur, 20, SGLyricsBackgroundMaxBlur);
     style.color &= 0xFFFFFF;
@@ -25,7 +26,7 @@ SGLyricsBackgroundStyle SGLyricsBackgroundRead(NSString *prefix) {
     NSUserDefaults *values = NSUserDefaults.standardUserDefaults;
     SGLyricsBackgroundStyle fallback = SGLyricsBackgroundDefault(prefix);
     SGLyricsBackgroundStyle style = {
-        .mode = (NSInteger)bounded(number(values, [prefix stringByAppendingString:@".mode"], fallback.mode), fallback.mode, 4),
+        .mode = (NSInteger)bounded(number(values, [prefix stringByAppendingString:@".mode"], fallback.mode), fallback.mode, SGLyricsBackgroundMaxMode),
         .darkness = bounded(number(values, [prefix stringByAppendingString:@".darkness"], fallback.darkness * 100),
                             fallback.darkness * 100, 85) / 100,
         .blur = bounded(number(values, [prefix stringByAppendingString:@".blur"], fallback.blur), fallback.blur, SGLyricsBackgroundMaxBlur),
@@ -95,10 +96,32 @@ static void fill(CGContextRef context, CGRect bounds, uint32_t rgb) {
     CGContextFillRect(context, bounds);
 }
 
+static void radial(CGContextRef context, CGPoint center, CGFloat inner, CGFloat outer, CGFloat *components) {
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(CGBitmapContextGetColorSpace(context), components, NULL, 2);
+    CGContextDrawRadialGradient(context, gradient, center, inner, center, outer,
+                                kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+    CGGradientRelease(gradient);
+}
+
+static void mesh(CGContextRef context, CGFloat *colors) {
+    for (NSUInteger q = 0; q < 4; q++) {
+        CGFloat *rgb = colors + q * 4;
+        CGFloat luminance = .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
+        CGFloat stops[8] = {0, 0, 0, .94, 0, 0, 0, 0};
+        for (NSUInteger c = 0; c < 3; c++) {
+            CGFloat value = .14 + .55 * luminance + 1.35 * (rgb[c] - luminance);
+            stops[c] = stops[c + 4] = MIN(1, MAX(0, value));
+        }
+        CGPoint center = CGPointMake(q % 2 ? .85 : .15, q < 2 ? .85 : .15);
+        radial(context, center, 0, .82, stops);
+    }
+}
+
 CGImageRef SGLyricsBackgroundCreate(CGImageRef cover, CGSize size, SGLyricsBackgroundStyle style) {
     if (!isfinite(size.width) || !isfinite(size.height) || size.width < 1 || size.height < 1) return NULL;
     size = CGSizeMake(round(size.width), round(size.height));
     style = normalized(style);
+    if (!SGLyricsBackgroundUsesCover(style.mode)) cover = NULL;
     static NSCache<NSString *, SGLyricsBackgroundImage *> *cache;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -116,8 +139,9 @@ CGImageRef SGLyricsBackgroundCreate(CGImageRef cover, CGSize size, SGLyricsBackg
         CGContextRef context = contextFor(width, height);
         if (!context) return NULL;
         CGRect bounds = {CGPointZero, size};
-        fill(context, bounds, style.mode == SGLyricsBackgroundSolid ? style.color : 0x18181B);
-        if (cover && style.mode != SGLyricsBackgroundSolid) {
+        fill(context, bounds, style.mode == SGLyricsBackgroundPureBlack ? 0 :
+             style.mode == SGLyricsBackgroundSolid ? style.color : 0x18181B);
+        if (cover) {
             CGFloat w = CGImageGetWidth(cover), h = CGImageGetHeight(cover);
             CGFloat scale = MAX(size.width / w, size.height / h);
             CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
@@ -140,7 +164,7 @@ CGImageRef SGLyricsBackgroundCreate(CGImageRef cover, CGSize size, SGLyricsBackg
                 vImageBoxConvolve_ARGB8888(&b, &a, NULL, 0, 0, kernel, kernel, NULL, kvImageEdgeExtend);
                 vImageBoxConvolve_ARGB8888(&a, &b, NULL, 0, 0, kernel, kernel, NULL, kvImageEdgeExtend);
                 memcpy(pixels, scratch.bytes, scratch.length);
-            } else if (style.mode == SGLyricsBackgroundGradient) {
+            } else if (style.mode == SGLyricsBackgroundGradient || style.mode == SGLyricsBackgroundMesh) {
                 // Average the actual cover's four quadrants; no curated or invented palette.
                 CGFloat colors[16] = {0};
                 for (size_t q = 0; q < 4; q++) {
@@ -156,15 +180,29 @@ CGImageRef SGLyricsBackgroundCreate(CGImageRef cover, CGSize size, SGLyricsBackg
                     for (NSUInteger c = 0; c < 3; c++) colors[q * 4 + c] = count ? sums[c] / count / 255 : 0;
                     colors[q * 4 + 3] = 1;
                 }
-                CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-                CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colors, NULL, 4);
-                CGContextDrawLinearGradient(context, gradient, CGPointZero, CGPointMake(size.width, size.height), 0);
-                CGGradientRelease(gradient);
-                CGColorSpaceRelease(space);
+                if (style.mode == SGLyricsBackgroundMesh) {
+                    fill(context, bounds, 0x18181B);
+                    CGContextSaveGState(context);
+                    CGContextScaleCTM(context, size.width, size.height);
+                    mesh(context, colors);
+                    CGContextRestoreGState(context);
+                } else {
+                    CGGradientRef gradient = CGGradientCreateWithColorComponents(CGBitmapContextGetColorSpace(context), colors, NULL, 4);
+                    CGContextDrawLinearGradient(context, gradient, CGPointZero, CGPointMake(size.width, size.height), 0);
+                    CGGradientRelease(gradient);
+                }
+            } else if (style.mode == SGLyricsBackgroundVignette) {
+                CGFloat stops[] = {0, 0, 0, 0, 0, 0, 0, .84};
+                CGContextSaveGState(context);
+                CGContextScaleCTM(context, size.width, size.height);
+                radial(context, CGPointMake(.5, .5), .15, .71, stops);
+                CGContextRestoreGState(context);
             }
         }
-        CGContextSetRGBFillColor(context, 0, 0, 0, style.darkness);
-        CGContextFillRect(context, bounds);
+        if (style.darkness) {
+            CGContextSetRGBFillColor(context, 0, 0, 0, style.darkness);
+            CGContextFillRect(context, bounds);
+        }
         SGLyricsBackgroundImage *made = [SGLyricsBackgroundImage new];
         made->source = CGImageRetain(cover);
         made->image = CGBitmapContextCreateImage(context);

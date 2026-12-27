@@ -1,6 +1,7 @@
 // The scheduler runs 20 opportunities per simulated second. Its physical switch is independent
 // of what Spotify sees through isPaused. The playback clock keeps advancing during suppression.
 #import "Player.h"
+#import "Core/SGVisualMode.h"
 #import "Shared/Player/PlayerState.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Theme/SGRTheme.h"
@@ -254,11 +255,9 @@ __attribute__((objc_runtime_name("Lyrics_TextElementImpl.UpdateProgressEffectHan
 @implementation UnrelatedDisplayLinkTarget
 - (void)onDisplayLink { ++_fires; }
 @end
-@interface _TtC11RiveRuntime17RiveCADisplayLink : NSObject
-@property NSUInteger fires;
-@end
-@implementation _TtC11RiveRuntime17RiveCADisplayLink
-- (void)_tick { ++_fires; }
+@protocol RiveClock <NSObject>
+@property (readonly) NSInteger fires;
+- (void)_tick;
 @end
 @interface TrackerLink : NSObject
 @property (getter=isPaused) BOOL paused;
@@ -313,7 +312,8 @@ __attribute__((objc_runtime_name("Lyrics_TextElementImpl.UpdateProgressEffectHan
 @end
 static void checkRiveHold(void) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    _TtC11RiveRuntime17RiveCADisplayLink *owner = [_TtC11RiveRuntime17RiveCADisplayLink new];
+    id<RiveClock> owner = [NSClassFromString(@"RiveRuntime.RiveCADisplayLink") new];
+    HARNESS_CHECK(owner && !strcmp(object_getClassName(owner), "RiveRuntime.RiveCADisplayLink"));
     TrackerLink *link = [TrackerScreen.new displayLinkWithTarget:owner selector:@selector(_tick)];
     HARNESS_CHECK([link second] == 60);
     [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];

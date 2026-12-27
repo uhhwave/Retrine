@@ -1,0 +1,79 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct Frame {
+    float4 railRect, miniRect, splitRect, paneRadii, barViewport, railSelection, barHits, railPress;
+    float4 color0, color1, paramSlots;
+    float2 viewSize;
+    float time, playing, level, bass, beat, beatCount, railOrigin, railPlane, railFold;
+};
+vertex float4 cloverVertex(uint id [[vertex_id]]) {
+    return float4(float2((id<<1)&2u,id&2u)*2-1,0,1);
+}
+// plane: 0 behind the glass, 1 inside it, 2 over the tabs.
+struct Pane {
+    float2 screen, local, size, center, lens;
+    float4 span;
+    float edge, clip;
+    bool mini;
+    int index, plane;
+};
+float soft(float x) { return exp2(-x*x); }
+Pane paneAt(float4 pos,constant Frame &f) {
+    int i = int(f.barViewport.z);
+    int plane = int(f.railPlane+.5f);
+    float4 box = i == 1 ? f.miniRect : i == 2 ? f.splitRect : f.railRect;
+    float2 uv = pos.xy / f.barViewport.xy;
+    uv.y = 1-uv.y;
+    // The behind plate covers the fade under the bar, so its own pass spans the whole view around the glass.
+    float2 screen = i == 0 && plane == 0 && f.viewSize.x > 0 ? uv*f.viewSize : box.xy+uv*box.zw;
+    float2 local = screen-box.xy;
+    float radius = min(f.paneRadii[i],min(box.z,box.w)*.5f);
+    float2 q = abs(local-box.zw*.5f)-box.zw*.5f+radius;
+    float edge = radius-length(max(q,0.f))-min(max(q.x,q.y),0.f);
+    float2 start = f.railRect.xy, end = start+f.railRect.zw;
+    if (f.splitRect.z>0) {
+        start=min(start,f.splitRect.xy);
+        end=max(end,f.splitRect.xy+f.splitRect.zw);
+    }
+    if (f.miniRect.z>0) {
+        start=min(start,f.miniRect.xy);
+        end=max(end,f.miniRect.xy+f.miniRect.zw);
+    }
+    bool split = f.railSelection.w>=1;
+    float4 tab = split ? f.splitRect : f.railRect;
+    float destination = f.railSelection.w<0 ? .5f : f.railSelection.w-float(split);
+    float origin = !split && f.railOrigin>=0 ? f.railOrigin : destination;
+    float glide = smoothstep(0.f,1.f,saturate(f.railSelection.z/.42f));
+    float2 center = tab.xy+tab.zw*float2(destination,.5f);
+    float2 lens = tab.xy+tab.zw*float2(mix(origin,destination,glide),.5f);
+    return {screen,local,box.zw,center,lens,float4(start,end-start),edge,smoothstep(-.5f,.5f,edge),i==1,i,plane};
+}
+float beatFront(float radius,float width,float span,constant Frame &f) {
+    float crest=0;
+    for (int i=0;i<3;i++) {
+        float left=f.barHits[i];
+        crest+=soft((radius-13.f-(1.f-left)*span)/width)*smoothstep(0.f,.28f,left);
+    }
+    return saturate(crest);
+}
+// railPress: x, y in the plate's points from its bottom, down, seconds since the last down or release.
+float pressHeld(constant Frame &f) {
+    float age = f.railPress.w;
+    return f.railPress.z>.5f ? .8f+.2f*soft(age/.16f) : .8f*(1.f-smoothstep(0.f,.5f,age));
+}
+float pressSpot(float2 p,constant Frame &f,float reach) {
+    return soft(length(p-f.railPress.xy)/reach)*pressHeld(f);
+}
+float pressRing(float2 p,constant Frame &f,float speed,float width) {
+    float age = f.railPress.w;
+    return soft((length(p-f.railPress.xy)-5.f-age*speed)/width)*(1.f-smoothstep(0.f,.6f,age));
+}
+// railSelection.z: seconds since the last tab switch.
+float switchLevel(constant Frame &f) { return 1.f-smoothstep(0.f,.9f,f.railSelection.z); }
+float aura(Pane pane,float reach) {
+    return pane.edge<0.f ? soft(pane.edge/reach) : mix(1.f,.3f,smoothstep(0.f,12.f,pane.edge));
+}
+float rimLine(Pane pane) { return 1.f-smoothstep(.4f,1.6f,pane.edge); }
+// The behind and front planes stay faint over the now playing glass, which the glass plane already lights.
+float planeCap(Pane pane,float cap) { return pane.mini ? .12f : cap; }

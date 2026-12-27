@@ -56,7 +56,8 @@ static void perform(UIView *button, NSString *name) {
 static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home, UIControl *music, UIControl *following) {
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
     BOOL top = SGRHomeLook() && SGEnabled(SGRKeyHomeTopPicks);
-    BOOL aside = top && !SGHidden(SGRKeyHomeTopPicksHeading);
+    BOOL focus = [prefs integerForKey:SGRKeyHomeLayout] == 2;
+    BOOL aside = top && !focus && !SGHidden(SGRKeyHomeTopPicksHeading);
     NSString *use = @"Use for Top Picks", *reset = @"Reset to First shelf", *hide = @"Hide shelf", *restore = @"Restore hidden shelves";
     NSString *group = @"More like …";
     [prefs removeObjectForKey:SGRKeyHomeTopPicksFrom];
@@ -78,6 +79,7 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
     list.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
     [list registerClass:_TtC12Element_List18CollectionViewCell.class forCellWithReuseIdentifier:@"shelf"];
     __block BOOL opened = NO;
+    __block UIImageView *pendingCover;
     FixtureTopCard *cards = [FixtureTopCard new];
     UICollectionViewDiffableDataSource *source = [[UICollectionViewDiffableDataSource alloc] initWithCollectionView:list
         cellProvider:^UICollectionViewCell *(UICollectionView *collection, NSIndexPath *path, id item) {
@@ -122,6 +124,20 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
                 [button addSubview:line];
             }
             if (path.section == 2) {
+                if (pendingCover) {
+                    UIView *dj = [[UIView alloc] initWithFrame:CGRectOffset(pendingCover.bounds, 48, 0)];
+                    dj.accessibilityIdentifier = @"Encore.ImageView";
+                    [dj addSubview:[[UIImageView alloc] initWithFrame:dj.bounds]];
+                    UIImageView *overlay = [[UIImageView alloc] initWithFrame:dj.bounds];
+                    overlay.accessibilityIdentifier = @"SGR.DJArtwork";
+                    overlay.image = [UIImage systemImageNamed:@"headphones"];
+                    [dj addSubview:overlay];
+                    [shelf addSubview:dj];
+                    UIView *holder = [[UIView alloc] initWithFrame:pendingCover.bounds];
+                    holder.accessibilityIdentifier = @"Encore.ImageView";
+                    [holder addSubview:pendingCover];
+                    [shelf addSubview:holder];
+                }
                 UIButton *info = [[UIButton alloc] initWithFrame:CGRectMake(0, 20, 44, 44)];
                 info.accessibilityIdentifier = @"Encore.Button.Tertiary";
                 [heading addSubview:info];
@@ -165,6 +181,38 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
     [home viewDidLayoutSubviews];
     expectTop(top ? 1 : 0);
     HARNESS_CHECK(([layout layoutAttributesForItemAtIndexPath:slot(0)].size.height == 0) == SGHidden(SGRKeyHomeHideShortcuts));
+    if (focus) {
+        UIButton *(^options)(void) = ^UIButton *{
+            UIView *button = headingButton(list, 1);
+            [button layoutIfNeeded];
+            return (id)SGFirstView(button.superview, ^BOOL(UIView *view) {
+                return [view isKindOfClass:UIButton.class] && ((UIButton *)view).showsMenuAsPrimaryAction && !view.hidden;
+            });
+        };
+        UIButton *menu = options();
+        UIAction *pin = (UIAction *)menu.menu.children.firstObject;
+        HARNESS_CHECK([pin.title isEqual:@"Keep at the top"]);
+        [pin performWithSender:menu target:nil];
+        waitFor(@"the selected shelf offers to unpin", ^BOOL {
+            return [options().menu.children.firstObject.title isEqual:@"Use Spotify’s order"];
+        });
+        HARNESS_CHECK([SGRHomeTopPicksFrom() isEqual:@"First"]);
+        UIAction *hideShelf = (UIAction *)options().menu.children.lastObject;
+        HARNESS_CHECK([hideShelf.title isEqual:@"Hide shelf"]);
+        [hideShelf performWithSender:menu target:nil];
+        waitFor(@"pinned shelf collapsed", ^BOOL{
+            [list layoutIfNeeded];
+            return [layout layoutAttributesForItemAtIndexPath:slot(1)].size.height == 0;
+        });
+        HARNESS_CHECK(!SGRHomeTopPicksFrom());
+        UIMenu *restoreMenu = (UIMenu *)SGRHomeOptionsMenu(list).children.lastObject;
+        HARNESS_CHECK([restoreMenu.title isEqual:@"Restore shelf"]);
+        UIAction *restoreShelf = (UIAction *)restoreMenu.children.firstObject;
+        HARNESS_CHECK([restoreShelf.title isEqual:@"First"]);
+        [restoreShelf performWithSender:list target:nil];
+        expectTop(1);
+        return;
+    }
     UIView *button = headingButton(list, 2);
     CGPoint titlePoint = CGPointMake(180, 32);
     if (!SGRHomeLook()) {
@@ -184,7 +232,14 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
     __weak UIControl *target = following;
     UIAction *choose = [UIAction actionWithHandler:^(UIAction *action) { selectChip(target, YES); }];
     [following addAction:choose forControlEvents:UIControlEventPrimaryActionTriggered];
+    NSArray *before = home.view.subviews;
     [toggle sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    UIView *outgoing = home.view.subviews.lastObject;
+    HARNESS_CHECK(![before containsObject:outgoing] && outgoing.window && outgoing.alpha == 1);
+    list.hidden = YES;
+    [home viewDidLayoutSubviews];
+    HARNESS_CHECK(outgoing.window && outgoing.alpha == 1 && CGRectContainsPoint(outgoing.frame, CGPointMake(160, 160)));
+    list.hidden = NO;
     [toggle sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
     [home viewDidLayoutSubviews];
     BOOL (^mounted)(void) = ^BOOL {
@@ -203,7 +258,7 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
         apply(30);
         waitFor(@"Following replaces shortcuts in the same feed", ^BOOL {
             [list layoutIfNeeded];
-            return toggle.selected && mounted() && !SGRHomeShelfList(headingButton(list, 2).superview.superview);
+            return !outgoing.window && toggle.selected && mounted() && !SGRHomeShelfList(headingButton(list, 2).superview.superview);
         });
         feed = homeFeed;
         apply(40);
@@ -242,6 +297,36 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
         waitFor(@"Following replaces the scrolled partial snapshot", ^BOOL { return toggle.selected && mounted(); });
         list.contentOffset = CGPointMake(0, -list.adjustedContentInset.top);
     }
+    if (feed != followingFeed) {
+        feed = followingFeed;
+        apply(50);
+        waitFor(@"Following before return to All", ^BOOL { return toggle.selected && mounted(); });
+    }
+    UIControl *allChip = chip(@"home-feed-default");
+    selectChip(allChip, NO);
+    [following.superview addSubview:allChip];
+    __weak UIControl *allTarget = allChip;
+    [allChip addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        selectChip(target, NO);
+        selectChip(allTarget, YES);
+    }] forControlEvents:UIControlEventPrimaryActionTriggered];
+    CFTimeInterval returnStarted = CACurrentMediaTime();
+    [toggle sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    UIView *returning = home.view.subviews.lastObject;
+    pendingCover = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 40, 40)];
+    feed = mainFeed;
+    apply(60);
+    [home viewDidLayoutSubviews];
+    HARNESS_CHECK(!mounted() && pendingCover.window && returning.window && returning.alpha == 1);
+    UIImageView *djArt = (id)SGFirstView(list, ^BOOL(UIView *v) {
+        return [v.accessibilityIdentifier isEqual:@"SGR.DJArtwork"];
+    });
+    HARNESS_CHECK(djArt.image && djArt.window && CGRectIntersectsRect([djArt convertRect:djArt.bounds toView:list], list.bounds));
+    pendingCover.image = [UIImage systemImageNamed:@"music.note"];
+    waitFor(@"All revealed on artwork arrival", ^BOOL { return !returning.window; });
+    HARNESS_CHECK(CACurrentMediaTime() - returnStarted < 1.5);
+    pendingCover = nil;
+    [allChip removeFromSuperview];
     [following removeAction:choose forControlEvents:UIControlEventPrimaryActionTriggered];
     [prefs removeObjectForKey:SGRKeyHomeFollowingButton];
     [prefs removeObjectForKey:SGRKeyFeaturedReleases];
@@ -299,6 +384,13 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
         expectTop(2);
         HARNESS_CHECK([settingsRow(nil).value() isEqual:group] && [[prefs stringForKey:SGRKeyHomeTopPicksFrom] isEqual:group]);
         HARNESS_CHECK([settingsRow(nil).menu containsObject:group] && [prefs dictionaryForKey:SGRKeyHomeShelvesSeen][group]);
+        UIMenu *pin = (UIMenu *)SGRHomeOptionsMenu(list).children.firstObject;
+        HARNESS_CHECK([pin.title isEqual:@"Choose first shelf"]);
+        HARNESS_CHECK([pin.children.lastObject.title isEqual:group] && ((UIAction *)pin.children.lastObject).state == UIMenuElementStateOn);
+        SGRHomePinShelf(list, nil);
+        expectTop(1);
+        SGRHomePinShelf(list, group);
+        expectTop(2);
         if (aside) HARNESS_CHECK(!menuAt(headingButton(list, 2), titlePoint));
         else HARNESS_CHECK(!choice(headingButton(list, 2), use) && choice(headingButton(list, 2), reset));
         perform(headingButton(list, 1), reset);

@@ -38,6 +38,8 @@ static NSDictionary *catalog;
 static NSURL *openedAlbum;
 static BOOL cancelledRelease;
 static NSUInteger releaseRequests;
+static NSString *heldAlbumURI;
+static dispatch_block_t deliverAlbum;
 
 BOOL SGOpenSpotifyURI(NSURL *uri) {
     openedAlbum = uri;
@@ -60,9 +62,11 @@ dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotif
     NSMutableArray *response = [NSMutableArray array];
     NSDictionary *types = @{@8:@"Artist", @9:@"Album", @10:@"Track"};
     NSArray *request = SGPBParse(body);
+    BOOL hold = NO;
     for (SGPBField *entity in request) {
         NSArray *ask = SGPBParse(entity.payload);
         NSString *uri = SGPBText(SGPBFirst(ask, 1));
+        if ([uri isEqual:heldAlbumURI]) hold = YES;
         uint64_t kind = SGPBFirst(SGPBParse(SGPBFirst(ask, 2).payload), 1).varint;
         NSString *type = types[@(kind)];
         if (!type || !uri || !catalog[uri]) continue;
@@ -82,7 +86,9 @@ dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotif
     }
     NSData *data = SGPBSerialize(@[msg(2, response)]);
     NSInteger status = request.count > 100 ? 413 : response.count ? 200 : 503;
-    dispatch_async(dispatch_get_main_queue(), ^{ done(data, status, nil); });
+    dispatch_block_t deliver = ^{ done(data, status, nil); };
+    if (hold) deliverAlbum = deliver;
+    else dispatch_async(dispatch_get_main_queue(), deliver);
     return ^{ cancelledRelease = YES; };
 }
 

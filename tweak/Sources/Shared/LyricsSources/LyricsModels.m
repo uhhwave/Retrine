@@ -35,6 +35,11 @@ SGLyricsResult *SGLyricsSnapshot(SGLyricsResult *result) {
     copy.communityAt = result.communityAt;
     copy.legacyAutomatic = result.legacyAutomatic;
     copy.sourceChoice = result.sourceChoice; copy.recordID = result.recordID;
+    copy.wordSets = result.wordSets; copy.comparedWith = result.comparedWith;
+    copy.askAgain = result.askAgain; copy.anotherSong = result.anotherSong;
+    copy.clean = result.clean; copy.explicitVersion = result.explicitVersion;
+    copy.cleanedBy = result.cleanedBy; copy.agreed = result.agreed;
+    copy.unspaced = result.unspaced; copy.spacedBy = result.spacedBy;
     return copy;
 }
 

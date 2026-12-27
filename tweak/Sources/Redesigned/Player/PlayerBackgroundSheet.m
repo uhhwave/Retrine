@@ -3,8 +3,10 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Redesigned/Kit/SGROrientation.h"
+#import "Redesigned/Lyrics/LyricsLook.h"
 
 @interface SGRBackgroundPage : SGModPage
+@property (nonatomic, strong) UISegmentedControl *tabs;
 @end
 
 static UISlider *trackingSlider(UIView *view) {
@@ -16,20 +18,69 @@ static UISlider *trackingSlider(UIView *view) {
     return nil;
 }
 
-@implementation SGRBackgroundPage
+static const CGFloat kTabHeaderHorizontalMarginPt = 16.0;
+static const CGFloat kTabHeaderTopPaddingPt = 8.0;
+static const CGFloat kTabHeaderBottomPaddingPt = 8.0;
+
+@implementation SGRBackgroundPage {
+    UIView *_tabHeader;
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     if (@available(iOS 26.0, *)) self.tableView.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
+    self.tabs = [[UISegmentedControl alloc] initWithItems:@[
+        SGL(@"settings.player.customize.tab.artwork", @"Artwork"),
+        SGL(@"settings.player.customize.tab.lyrics", @"Lyrics"),
+        SGL(@"settings.player.customize.tab.controls", @"Controls"),
+    ]];
+    self.tabs.selectedSegmentIndex = 0;
+    [self.tabs addTarget:self action:@selector(tabChanged) forControlEvents:UIControlEventValueChanged];
+    _tabHeader = [UIView new];
+    [_tabHeader addSubview:self.tabs];
+    [self layoutTabHeader];
+}
+
+- (void)layoutTabHeader {
+    if (!_tabHeader || !self.tabs) return;
+    CGFloat width = CGRectGetWidth(self.tableView.bounds);
+    CGFloat tabWidth = MAX(width - kTabHeaderHorizontalMarginPt * 2, 0);
+    CGFloat tabHeight = ceil([self.tabs sizeThatFits:CGSizeMake(tabWidth, CGFLOAT_MAX)].height);
+    CGSize targetSize = CGSizeMake(width, kTabHeaderTopPaddingPt + tabHeight + kTabHeaderBottomPaddingPt);
+    self.tabs.frame = CGRectMake(kTabHeaderHorizontalMarginPt, kTabHeaderTopPaddingPt, tabWidth, tabHeight);
+    if (self.tableView.tableHeaderView == _tabHeader && CGSizeEqualToSize(_tabHeader.frame.size, targetSize)) return;
+    _tabHeader.frame = (CGRect){CGPointZero, targetSize};
+    self.tableView.tableHeaderView = _tabHeader;
+}
+
+- (void)viewWillLayoutSubviews {
+    [super viewWillLayoutSubviews];
+    [self layoutTabHeader];
+}
+
+- (void)updateIntro:(NSString *)intro sections:(NSArray<SGModSection *> *)sections {
+    [super updateIntro:intro sections:sections];
+    if (self.isViewLoaded && _tabHeader) [self layoutTabHeader];
+}
+
+- (void)tabChanged {
+    __weak SGModPage *weakSelf = self;
+    [self updateIntro:nil sections:SGRPlayerCustomizeSectionsForTab(self.tabs.selectedSegmentIndex, ^SGModPage *{ return weakSelf; })];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    [NSNotificationCenter.defaultCenter removeObserver:self name:SGRVisualiserStyleDidChangeNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(tick) name:SGRVisualiserStyleDidChangeNotification object:nil];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    for (NSNotificationName name in @[SGRVisualiserStyleDidChangeNotification, SGRLyricsLookDidChangeNotification, SGRLyricsStyleDidChangeNotification]) {
+        [center removeObserver:self name:name object:nil];
+        [center addObserver:self selector:@selector(tick) name:name object:nil];
+    }
 }
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
-    [NSNotificationCenter.defaultCenter removeObserver:self name:SGRVisualiserStyleDidChangeNotification object:nil];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    for (NSNotificationName name in @[SGRVisualiserStyleDidChangeNotification, SGRLyricsLookDidChangeNotification, SGRLyricsStyleDidChangeNotification]) {
+        [center removeObserver:self name:name object:nil];
+    }
 }
 - (void)tick {
     if (!trackingSlider(self.tableView)) [super tick];

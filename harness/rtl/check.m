@@ -259,6 +259,28 @@ static void checkTurn(SGMarqueeLabel *title, BOOL readsRTL) {
     HARNESS_CHECK(fade && fade.beginTime == turn.beginTime && fade.duration == turn.duration);
     NSArray<NSNumber *> *moving = fade.values[1];
     HARNESS_CHECK(moving[1].doubleValue > 0 && moving[2].doubleValue < 1);
+    title.bounces = YES;
+    [title layoutIfNeeded];
+    CAKeyframeAnimation *bounce = (id)[first.superview.layer animationForKey:@"sg.marquee"];
+    HARNESS_CHECK(next.hidden && [bounce isKindOfClass:CAKeyframeAnimation.class] && bounce.values.count == 4);
+    CGFloat travel = [bounce.values[1] doubleValue];
+    HARNESS_CHECK([bounce.values.firstObject isEqual:@0] && [bounce.values.lastObject isEqual:@0] &&
+                  [bounce.values[2] doubleValue] == travel && bounce.keyTimes[1].doubleValue < bounce.keyTimes[2].doubleValue);
+    CGRect far = CGRectOffset(first.frame, travel, 0);
+    HARNESS_CHECK(readsRTL ? CGRectGetMinX(far) == 0 : CGRectGetMaxX(far) == 100);
+    fade = (id)[mask animationForKey:@"sg.marquee"];
+    HARNESS_CHECK(fade.values.count == 8 && [fade.values.firstObject isEqual:mask.locations] &&
+                  [fade.values.lastObject isEqual:mask.locations] && [fade.values[1] isEqual:moving]);
+    NSArray<NSNumber *> *end = fade.values[3];
+    HARNESS_CHECK(readsRTL ? end[1].doubleValue == 0 && end[2].doubleValue < 1
+                           : end[1].doubleValue > 0 && end[2].doubleValue == 1);
+    title.scrollingPaused = YES;
+    HARNESS_CHECK(mask.speed == 0 && first.superview.layer.speed == 0);
+    title.scrollingPaused = NO;
+    HARNESS_CHECK(mask.speed == 1 && first.superview.layer.speed == 1);
+    title.bounces = NO;
+    [title layoutIfNeeded];
+    HARNESS_CHECK(!next.hidden && [[first.superview.layer animationForKey:@"sg.marquee"] isKindOfClass:CABasicAnimation.class]);
 }
 
 static void checkMarquee(UIView *host) {
@@ -295,6 +317,7 @@ static void checkMarquee(UIView *host) {
     [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
     checkTurn(title, YES);
     title.text = @"Short";
+    title.bounces = YES;
     [title layoutIfNeeded];
     HARNESS_CHECK([first.text isEqual:@"Short"] && !title.layer.mask && ![strip.layer animationForKey:@"sg.marquee"]);
     [title removeFromSuperview];

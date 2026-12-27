@@ -36,6 +36,7 @@
 #import "Shared/ArtistProfile/SGArtistProfileMenu.h"
 static char kBoundHeroKey;
 #ifndef SG_ARTIST_HEADER_ARTWORK_TEST
+#import "Shared/ArtistProfile/SGArtistAIBadge.h"
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
@@ -105,6 +106,7 @@ static char kPageHeaderKey, kBarFootKey;
 @interface SGRArtistHeaderReference : NSObject
 @property (nonatomic, weak) UIView *header;
 @property (nonatomic, copy) NSString *artist;   // what the last pass found, for SGRArtistPageArtistDidChange
+@property (nonatomic) BOOL disclosed;
 @end
 @implementation SGRArtistHeaderReference @end
 
@@ -410,6 +412,8 @@ static BOOL adaptivePhotoOn(void) {
                                                name:SGRFieldColorDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sgr_lookDidChange)
                                                name:SGRArtistLookDidChange object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sgr_lookDidChange)
+                                               name:SGRArtistLikedRowDidUpdate object:nil];
     // The picture-aware colour waits on the field's palette for the same photo, which can land after the read.
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sgr_showPhotoColor)
                                                name:SGRFieldPaletteDidChangeNotification object:nil];
@@ -823,6 +827,109 @@ static CGFloat barFoot(UIView *container, UIScrollView *list) {
 
 #pragma mark - the header's pass
 
+static char kLikedHeaderPillKey;
+
+@interface SGRArtistLikedHeaderPill : UIControl
+@property (nonatomic, weak) UIView *page;
+- (void)showLabel:(NSString *)text;
+@end
+
+@implementation SGRArtistLikedHeaderPill {
+    UIImageView *_heart;
+    UILabel *_title;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    _heart = [UIImageView new];
+    _heart.contentMode = UIViewContentModeScaleAspectFit;
+    _heart.image = [UIImage systemImageNamed:@"heart.fill"
+                           withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightSemibold]];
+    _heart.tintColor = SGRAccent();
+    _heart.userInteractionEnabled = NO;
+    [self addSubview:_heart];
+    _title = [UILabel new];
+    _title.font = SGCategoryCappedFont(UIFontTextStyleFootnote, UIFontWeightSemibold, UIContentSizeCategoryAccessibilityMedium);
+    _title.textColor = SGRPrimary();
+    _title.lineBreakMode = NSLineBreakByTruncatingTail;
+    _title.userInteractionEnabled = NO;
+    [self addSubview:_title];
+    self.isAccessibilityElement = YES;
+    self.accessibilityTraits = UIAccessibilityTraitButton;
+    [self addTarget:self action:@selector(sgr_tapped) forControlEvents:UIControlEventTouchUpInside];
+    return self;
+}
+- (void)showLabel:(NSString *)text {
+    if (![_title.text isEqualToString:text]) {
+        _title.text = text;
+        self.accessibilityLabel = text;
+        [self setNeedsLayout];
+    }
+    _heart.tintColor = SGRAccent();
+    _title.textColor = SGRPrimary();
+}
+- (CGSize)sizeThatFits:(CGSize)size {
+    CGSize t = [_title sizeThatFits:CGSizeMake(MAX(0, size.width - 36), 28)];
+    return CGSizeMake(MIN(size.width, ceil(t.width) + 34), 28);
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    static char kGlassKey;
+    SGRGlassCapsuleInside(self, &kGlassKey, self.bounds.size, self.highlighted);
+    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    CGFloat h = self.bounds.size.height, w = self.bounds.size.width;
+    CGFloat iconSide = 12, pad = 10, gap = 5;
+    _heart.frame = CGRectMake(rtl ? w - pad - iconSide : pad, round((h - iconSide) / 2), iconSide, iconSide);
+    CGFloat textW = MAX(0, w - pad * 2 - iconSide - gap);
+    CGFloat textH = ceil(_title.font.lineHeight);
+    _title.textAlignment = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
+    _title.frame = CGRectMake(rtl ? pad : pad + iconSide + gap, round((h - textH) / 2), textW, textH);
+}
+- (void)sgr_tapped {
+    UIView *page = self.page;
+    UIView *row = SGRArtistLikedRowForPage(page);
+    if (row && SGRActivate(row)) return;
+    NSString *uri = SGRArtistPageArtist(page, NULL);
+    if ([uri hasPrefix:@"spotify:artist:"]) {
+        NSString *artistID = [uri substringFromIndex:@"spotify:artist:".length];
+        NSURL *likedURL = [NSURL URLWithString:[@"spotify:user:_:collection:artist:" stringByAppendingString:artistID]];
+        if (likedURL) SGOpenSpotifyURI(likedURL);
+    }
+}
+@end
+
+static void updateHeaderLikedPill(UIView *container, UIView *host, UIView *page, SGRHeaderInfo *info, NSString *label, BOOL sideways) {
+    SGRArtistLikedHeaderPill *pill = objc_getAssociatedObject(container, &kLikedHeaderPillKey);
+    if (!label.length) {
+        if (pill) {
+            [pill removeFromSuperview];
+            objc_setAssociatedObject(container, &kLikedHeaderPillKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return;
+    }
+    if (!pill) {
+        pill = [SGRArtistLikedHeaderPill new];
+        objc_setAssociatedObject(container, &kLikedHeaderPillKey, pill, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    pill.page = page;
+    [pill showLabel:label];
+    if (pill.superview != host) [host addSubview:pill];
+    else if (host.subviews.lastObject != pill) [host bringSubviewToFront:pill];
+    CGSize infoSize = info.bounds.size;
+    SGRHeaderPlacement placement = [info stackedPlacementForSize:infoSize pinnedTop:info.pinnedTop];
+    CGFloat maxW = MAX(0, SGRHeaderTextWidth(infoSize.width));
+    CGSize fit = [pill sizeThatFits:CGSizeMake(maxW, 28)];
+    BOOL rtl = host.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    CGFloat x = sideways ? (rtl ? CGRectGetMaxX(info.frame) - fit.width : CGRectGetMinX(info.frame))
+                         : round(CGRectGetMidX(info.frame) - fit.width / 2);
+    CGFloat yInInfo = MAX(0, placement.playTop - fit.height - 10);
+    CGFloat y = CGRectGetMinY(info.frame) + yInInfo;
+    CGRect frame = CGRectMake(x, y, fit.width, fit.height);
+    if (!CGRectEqualToRect(pill.frame, frame)) pill.frame = frame;
+    BOOL cut = [info barCutsAway:CGRectMake(0, yInInfo, infoSize.width, fit.height)];
+    pill.alpha = cut ? 0 : info.alpha;
+    pill.userInteractionEnabled = pill.alpha > 0.25;
+}
+
 static void applyHeader(UIView *header, BOOL full);
 static void applyContent(UIView *header, UIView *container, SGRHeaderInfo *info, NSString *name, UIView *listeners, UIColor *fieldColor);
 
@@ -849,6 +956,32 @@ NSString *SGRArtistPageArtist(UIView *page, NSString **name) {
     UIView *more = SGRFindByIdentifier(header, @"Components.UI.ContextMenuButton*", &kMoreKey);
     if (name) *name = SGRFirstLabelText(SGRFindByIdentifier(header, @"Encore.AdaptiveTitle", &kTitleKey)) ?: SGRFirstLabelText(keepBar(header));
     return SGRArtistURI(page, more.accessibilityIdentifier);
+}
+
+void SGRArtistSupplyBiography(UIView *page, NSString *biography) {
+    SGRArtistHeaderReference *reference = objc_getAssociatedObject(page, &kPageHeaderKey);
+    if (![reference.artist isEqual:SGRArtistPageArtist(page, NULL)]) return;
+    BOOL disclosed = SGArtistAIDisclosed(biography);
+    if (disclosed == reference.disclosed) return;
+    reference.disclosed = disclosed;
+    [reference.header setNeedsLayout];
+}
+
+static UIMenu *artistTitleMenu(UIView *page, SGRHeaderInfo *info) {
+    NSString *uri = SGRArtistPageArtist(page, NULL);
+    if (!uri || !info.chooseLogo) return nil;
+    UIAction *logo = [UIAction actionWithTitle:SGL(@"settings.artist.logo.choose", @"Choose Logo")
+        image:[UIImage systemImageNamed:@"photo"] identifier:nil handler:^(UIAction *action) {
+            if ([uri isEqual:SGRArtistPageArtist(page, NULL)] && info.chooseLogo) info.chooseLogo();
+        }];
+    BOOL marked = info.showsArtistAI;
+    NSString *title = marked ? SGL(@"artist.ai.unmark", @"Unmark as AI artist") : SGL(@"artist.ai.mark", @"Mark as AI artist");
+    UIAction *toggle = [UIAction actionWithTitle:title image:[UIImage systemImageNamed:@"sparkles"] identifier:nil handler:^(UIAction *action) {
+        if (![uri isEqual:SGRArtistPageArtist(page, NULL)]) return;
+        SGArtistSetAIOverride(uri, !marked);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRArtistLookDidChange object:nil];
+    }];
+    return [UIMenu menuWithChildren:@[logo, toggle]];
 }
 
 // `full` NO is the header's own pass: a step of the collapse (its height changed, its width did not) then only
@@ -923,9 +1056,17 @@ static void applyHeader(UIView *header, BOOL full) {
     }
 
     UIView *title = SGRFindByIdentifier(header, @"Encore.AdaptiveTitle", &kTitleKey);
-    UIView *listeners = SGRArtistListenersInAbout() ? nil : SGRFindByIdentifier(header, @"Components.Header.UI.Metadata", &kMetaKey);
+    BOOL showListeners = SGRArtistShouldShowListenersInHeader(SGHidden(SGRKeyArtistHideListeners), SGRArtistListenersInAbout(), SGHidden(SGRKeyArtistHideAbout));
+    UIView *listeners = showListeners ? SGRFindByIdentifier(header, @"Components.Header.UI.Metadata", &kMetaKey) : nil;
     NSString *name = SGRFirstLabelText(title) ?: SGRFirstLabelText(bar);
-    full |= [info showTitle:name creator:nil length:SGRFirstLabelText(listeners) about:nil];
+    NSString *listenersText = SGRFirstLabelText(listeners);
+    BOOL wantHeaderLiked = !SGHidden(SGRKeyArtistHideLikedPill) && SGRArtistLikedStyleNow() == SGRArtistLikedStyleHeader;
+    NSString *likedHeaderLabel = wantHeaderLiked ? SGRArtistLikedLabelForPage(page) : nil;
+    if (likedHeaderLabel.length) {
+        full |= [info showTitle:name creator:listenersText length:@"\u200b" about:nil];
+    } else {
+        full |= [info showTitle:name creator:nil length:listenersText about:nil];
+    }
     SGRArtistLogoBinding *binding = objc_getAssociatedObject(header, &kLogoBindingKey);
     if (![binding ownsInfo:info]) {
         [binding retire];
@@ -962,6 +1103,7 @@ static void applyHeader(UIView *header, BOOL full) {
     SGRArtistLogoEffectApply(info);
     if (pageArtist != reference.artist && ![pageArtist isEqual:reference.artist]) {
         reference.artist = pageArtist;
+        reference.disclosed = NO;
         full = YES;
         [NSNotificationCenter.defaultCenter postNotificationName:SGRArtistPageArtistDidChange object:page];
     }
@@ -971,6 +1113,17 @@ static void applyHeader(UIView *header, BOOL full) {
     // Until the buttons' row is found and watched, every pass looks for it: it can arrive after the last full one.
     full |= !info.rowFound;
     if (full) {
+        BOOL enabled = SGEnabled(SGKeyArtistAIBadge);
+        BOOL nativeBadge = enabled && SGFirstView(header, ^BOOL(UIView *part) {
+            return SGArtistAINativeMarker(part.accessibilityIdentifier) || SGArtistAINativeMarker(part.accessibilityLabel);
+        }) != nil;
+        info.showsArtistAI = enabled && SGArtistIsAI(pageArtist, [NSUserDefaults.standardUserDefaults dictionaryForKey:SGKeyArtistAIOverrides],
+            nativeBadge, reference.disclosed);
+        if (enabled && info.chooseLogo && !info.titleMenu) {
+            __weak UIView *weakHeader = header;
+            __weak SGRHeaderInfo *weakInfo = info;
+            info.titleMenu = ^{ return artistTitleMenu(SGRArtistPageOf(weakHeader), weakInfo); };
+        } else if (info.titleMenu && (!enabled || !info.chooseLogo)) info.titleMenu = nil;
         info.handedPlayColor = fieldColor;
         applyContent(header, container, info, name, listeners, fieldColor);
     }
@@ -1027,6 +1180,7 @@ static void applyHeader(UIView *header, BOOL full) {
     CGFloat collapseOffset = shift - extra;
     setTabsShift(shiftState, tabs, shift);
     if (!sideways) placeInfo(info, container, host, tabs, room, totalH, collapseOffset, firstPlacement);
+    updateHeaderLikedPill(container, host, page, info, likedHeaderLabel, sideways);
     CGFloat bottom = tabs ? targetArt : MIN(targetArt, nativeH - SGRHeaderInfoBottom - contentH + SGRHeaderInfoTitleRise);
     BOOL shaped = style != SGRArtistPhotoClassic;
     SGRArtistHero *hero = applyHero(container, artwork, style, shaped ? totalH : bottom, totalH, collapseOffset, !shaped && targetArt < fullArt, fieldColor);

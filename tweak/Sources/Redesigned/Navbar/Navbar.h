@@ -98,6 +98,8 @@ void SGRNavbarForgetTab(void);
 // now playing card coming down between them. On unless switched off; read as each scroll goes.
 #define SGRKeyNavbarMinimize @"spotifyglass.redesign.navbar.minimize"
 #define SGRKeyNavbarExpandOnScrollUp @"spotifyglass.redesign.navbar.minimize.expandOnScrollUp"
+#define SGRKeyNavbarCollapsedLink @"spotifyglass.redesign.navbar.collapsedLink"
+#define SGRKeyNavbarCollapsedTrailing @"spotifyglass.redesign.navbar.collapsedTrailing"
 #define SGRKeyNavbarLensAccent @"spotifyglass.redesign.tabbar.accent"
 BOOL SGRLegacyNowPlayingHeld(void);
 BOOL SGRTabBarMinimized(void);

@@ -19,7 +19,8 @@ int main(int argc, const char *argv[]) {
         NSString *language = @(argv[2]);
         NSString *expected = @{@"en": @"Cancel", @"ko": @"취소", @"es": @"Cancelar",
                                @"vi": @"Hủy", @"ru": @"Отмена", @"zh-Hans": @"取消", @"cs": @"Zrušit",
-                               @"uk": @"Скасувати", @"pl": @"Anuluj", @"it": @"Annulla"}[language];
+                               @"uk": @"Скасувати", @"pl": @"Anuluj", @"it": @"Annulla",
+                               @"zh-Hant": @"取消"}[language];
         HARNESS_CHECK([SGLanguage() isEqualToString:language]);
         HARNESS_CHECK([SGL(@"common.cancel", @"Cancel") isEqualToString:expected]);
         // A preference change waits for the next process, rather than mixing languages mid-launch.

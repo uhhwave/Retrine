@@ -17,6 +17,8 @@
 // LocalAudioPage.m: the Local files settings page.
 @class UIViewController;
 UIViewController *SGLocalFilesSettingsPage(void);
+NSString *SGLocalAudioImportTitle(NSUInteger imported);
+NSString *SGLocalAudioImportMessage(NSArray<NSString *> *failed);
 
 // The app's Documents folder.
 NSURL *SGLocalAudioFolder(void);

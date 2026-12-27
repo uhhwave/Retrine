@@ -14,6 +14,7 @@ python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness re
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness redesign menu-editor
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness add-songs -spotifyglass.redesign YES -spotifyglass.redesign.untested YES
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness add-songs -spotifyglass.redesign YES -spotifyglass.redesign.untested YES -spotifyglass.redesign.playlist.glassAddButtons YES
+python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness add-songs expect-stock-tile -spotifyglass.redesign YES -spotifyglass.redesign.untested YES -spotifyglass.redesign.playlist.glassAddButtons NO
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness floating-bar -harness.below26 YES -spotifyglass.redesign YES -spotifyglass.redesign.untested YES
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness floating-bar -harness.below26 YES -spotifyglass.redesign YES -spotifyglass.redesign.untested YES -spotifyglass.redesign.legacyglass YES
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness header-back -harness.below26 YES -spotifyglass.redesign YES -spotifyglass.redesign.untested YES -spotifyglass.redesign.legacyglass YES

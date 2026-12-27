@@ -60,7 +60,7 @@ picked at 3.5 s, which forgets the lit tab, and the selection at 4.5 s should be
     xcrun simctl spawn <udid> log show --last 1m --style compact --predicate 'eventMessage CONTAINS "[harness]" OR eventMessage CONTAINS "tab bar:"'
 
 `mini` minimizes the bar at 1 s through `SGRSetTabBarMinimized`, logs at 2.5 s and expands it again at 3.5 s,
-logging at 5 s. Minimized, the platters should be two 62 pt circles 21 pt in from each side, the card
+logging at 5 s. Minimized, the platters should be two 48 pt circles (62 pt with Compact off) 21 pt in from each side, the card
 between them 8 pt from each, centered on them, and a touch at the card's middle should land in the now
 playing bar (through the hook on the page's `TouchPassthroughView`); expanded again, all as `none` has
 it. Every report also gives the frame of the fade under the bars. The mock card's labels have fixed
@@ -216,7 +216,7 @@ the issue keeps it (`middle` puts Search third), and hands TabBar.x the pages of
 off Spotify's list: Search as `spotify:search` (9.2.0), with `find` as `spotify:find` (9.1.90). Spotify's
 tab change is played too: a tap on a mock tab tells the container (`setSelectedViewController:`), whose hook brings
 the bar back. It minimizes on Home and asserts Home on the leading circle, which says it shows all tabs, Search on a
-trailing circle on a 104 pt bar at the trailing edge (a split tab's), its item named Search with its glyph for the large
+trailing circle with a 44 pt touch target, its item named Search with its glyph for the large
 content viewer, a finger on it landing on its bar, and the card in its slot, 8 pt from each circle; then expands, a
 minimize and an expand each turned back 0.12 s in, minimizes and expands on Search (Home leading, Search selected on
 the trailing circle), and taps the trailing circle for real: Search picked, the bar expanded. Every frame of each move,

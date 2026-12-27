@@ -65,6 +65,12 @@ static SGRLyricWait waitAtWidth(NSArray<SGKaraokeLine *> *lines, NSInteger posit
 }
 
 int main(void) {
+    CGRect content = CGRectMake(32, 0, 329, 852);
+    CGRect slot = SGRPlayerLineAboveBar(content, 520, 557, 17);
+    HARNESS_CHECK(CGRectEqualToRect(slot, CGRectMake(32, 525, 329, 17)));
+    HARNESS_CHECK(CGRectGetMaxY(SGRPlayerLineAboveBar(content, 520, 547, 17)) == 539);
+    HARNESS_CHECK(CGRectIsNull(SGRPlayerLineAboveBar(content, 520, 546, 17)));
+    HARNESS_CHECK(CGRectIsNull(SGRPlayerLineAboveBar(content, 840, 877, 17)));
     for (NSArray<NSNumber *> *metrics in @[@[@23,@18], @[@21,@17]]) {
         CGFloat row = metrics[0].doubleValue, translation = metrics[1].doubleValue;
         for (NSInteger count = 0; count <= 2; count++) {

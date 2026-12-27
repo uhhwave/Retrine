@@ -76,6 +76,39 @@ final class ShelfSwiftSource: NSObject {
 final class ShelfFeedFixture: NSObject {
     @objc static func renderer() -> NSObject { Renderer() }
 
+    @objc static func readsOnlySectionHeads() -> Bool {
+        final class Key: Hashable {
+            var touched = false
+            static func == (lhs: Key, rhs: Key) -> Bool { lhs === rhs }
+            func hash(into hasher: inout Hasher) {
+                touched = true
+                hasher.combine(ObjectIdentifier(self))
+            }
+        }
+        struct Snapshot {
+            let items: [Key: Entry]
+            let sections: [Section] = []
+        }
+        final class Source: NSObject {
+            let contentSnapshot: Snapshot
+            init(_ items: [Key: Entry]) { contentSnapshot = Snapshot(items: items) }
+        }
+        final class PageRenderer: NSObject {
+            let contentDataSource: Source
+            init(_ items: [Key: Entry]) { contentDataSource = Source(items) }
+        }
+        final class Page: NSObject {
+            let collectionViewRenderer: PageRenderer
+            init(_ items: [Key: Entry]) { collectionViewRenderer = PageRenderer(items) }
+        }
+        let first = Key(), other = Key()
+        let entry = Entry(item: Item(configuration: Configuration(props: .shortcuts([]))))
+        let page = Page([first: entry, other: entry])
+        other.touched = false
+        let sections = SGRHomeFeed.sections(of: page, items: [first] as NSArray, generation: nil, awaitingGeneration: nil)
+        return (sections?.firstObject as? NSArray)?.firstObject as? String == "shortcuts" && !other.touched
+    }
+
     @objc static func rejectsScalarRenderer() -> Bool {
         final class ChangedPage: NSObject {
             let collectionViewRenderer: UInt

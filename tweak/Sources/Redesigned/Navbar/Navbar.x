@@ -21,6 +21,7 @@
 #import "Core/SGCore.h"
 #import "Navbar.h"
 #import "Redesigned/Radio/RadioBrowser.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "NavbarRadio.h"
 #import "Shared/Navigation/BarTabs.h"
 #import "Shared/Navigation/Links.h"
@@ -65,6 +66,27 @@ static __weak UIView *sg_tappedTab;
 static __weak UIView *sg_pageTab;
 static CFTimeInterval sg_tappedAt;
 static __weak UIViewController *sg_tabPage;
+static __weak UIView *sg_radioTab;
+static __weak SGRRadioBrowser *sg_radioPage;
+
+static void hideRadio(void) {
+    SGRRadioBrowser *page = sg_radioPage;
+    if (!page) return;
+    sg_radioTab = nil;
+    sg_radioPage = nil;
+    [page willMoveToParentViewController:nil];
+    BOOL visible = page.viewIfLoaded.window != nil;
+    if (visible) [page beginAppearanceTransition:NO animated:NO];
+    [page.view removeFromSuperview];
+    if (visible) [page endAppearanceTransition];
+    [page removeFromParentViewController];
+    SGRRefreshTabBar();
+}
+
+static UIView *branch(UIView *child, UIView *parent) {
+    while (child && child.superview != parent) child = child.superview;
+    return child;
+}
 
 static BOOL tabPageShowing(void) {
     UIViewController *page = sg_tabPage;
@@ -83,6 +105,7 @@ static UIView *iconView(NSDictionary *entry) {
 @interface SGRTabItemView : UIControl
 @property (nonatomic, copy) NSString *uri;
 @property (nonatomic) BOOL radio;
+@property (nonatomic, strong) SGRRadioBrowser *browser;
 - (instancetype)initWithEntry:(NSDictionary *)entry;
 - (void)applyEntry:(NSDictionary *)entry;
 @end
@@ -154,9 +177,34 @@ static UIView *iconView(NSDictionary *entry) {
 // URI goes to the log first, so a tab that ends in Spotify's "Couldn't open link" says why.
 - (void)open {
     if (self.radio) {
-        if (SGRRadioLocation() == SGRRadioTab) SGRShowRadio(self.window);
+        if (SGRRadioLocation() != SGRRadioTab) return;
+        if (sg_radioTab == self) { [self.browser scrollToTop]; return; }
+        UIResponder *owner = sg_navbarRoot.nextResponder;
+        while (owner && ![owner isKindOfClass:UIViewController.class]) owner = owner.nextResponder;
+        UIViewController *host = (UIViewController *)owner;
+        UIView *parent = host.viewIfLoaded, *above = branch(sg_navbarRoot, parent);
+        if (!parent || !above) return;
+        UIView *glass = nil;
+        SGRNowPlayingCardSource(&glass);
+        UIView *mini = branch(glass, parent);
+        if (mini && [parent.subviews indexOfObject:mini] < [parent.subviews indexOfObject:above]) above = mini;
+        SGRNavbarForgetTab();
+        if (!self.browser) self.browser = [SGRRadioBrowser new];
+        SGRRadioBrowser *page = self.browser;
+        [host addChildViewController:page];
+        BOOL visible = parent.window != nil;
+        if (visible) [page beginAppearanceTransition:YES animated:NO];
+        page.view.frame = parent.bounds;
+        page.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [parent insertSubview:page.view belowSubview:above];
+        if (visible) [page endAppearanceTransition];
+        [page didMoveToParentViewController:host];
+        sg_radioTab = self;
+        sg_radioPage = page;
+        SGRRefreshTabBar();
         return;
     }
+    hideRadio();
     UIViewController *page = sg_tabPage;
     if (sg_pageTab == self && tabPageShowing()) {
         UINavigationController *nav = page.navigationController;
@@ -286,6 +334,7 @@ void SGRComposeTabBar(UIView *tabBar, SGRTabItemPass *pass) {
     }
     for (id ident in custom.allKeys) {
         if ([keep containsObject:ident]) continue;
+        if (custom[ident] == sg_radioTab) hideRadio();
         [custom[ident] removeFromSuperview];
         [custom removeObjectForKey:ident];
     }
@@ -400,6 +449,7 @@ static CGFloat slotCentreX(UIView *view) {
 %end
 
 UIView *SGRNavbarConfirmedTab(void) {
+    if (sg_radioPage.viewIfLoaded.window) return sg_radioTab;
     return tabPageShowing() ? sg_pageTab : nil;
 }
 
@@ -410,6 +460,7 @@ UIView *SGRNavbarLitTab(void) {
 }
 
 void SGRNavbarForgetTab(void) {
+    hideRadio();
     sg_tappedTab = sg_pageTab = nil;
     sg_tabPage = nil;
 }
@@ -489,6 +540,7 @@ void SGRRefreshTabBar(void) {
 %ctor {
     if (!SGRedesignedUI()) return;
     [NSNotificationCenter.defaultCenter addObserverForName:SGRRadioPlacementChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (SGRRadioLocation() != SGRRadioTab) hideRadio();
         SGRRefreshTabBar();
     }];
     %init;

@@ -88,7 +88,7 @@ NSArray *SGLockScreenMotionRows(void) {
         };
         artwork.choiceNotes = @[
             SGL(@"settings.lockscreen.artwork.note.off", @"Leaves Spotify's artwork unchanged."),
-            SGL(@"settings.lockscreen.artwork.note.moving", @"The Canvas or Apple Music's animated cover."),
+            SGL(@"settings.lockscreen.artwork.note.moving", @"Plays Spotify Canvas or an animated Apple Music cover. The cover stays still without a clip, in Low Power Mode or with Reduce Motion on."),
             SGL(@"settings.lockscreen.artwork.note.lyrics", @"Lyrics, a line at a time."),
             SGL(@"settings.lockscreen.artwork.note.every_song", @"Uses moving artwork when available; otherwise uses your selected background."),
             SGL(@"settings.lockscreen.artwork.subtitle", @"Puts the lyrics over the Canvas or animated cover."),
@@ -177,12 +177,15 @@ SGModRow *SGArtworkCacheRow(void) {
     return SGStatActionRow(SGL(@"settings.artwork_clear.title", @"Clear Downloaded Covers and Artist Photos"), logos, ^NSString *{ return cacheDetail(); }, ^{ confirmClearCache(); });
 }
 
-// Below iOS 26 the section stays, with one row that says why there is nothing to pick.
+// Show the fallback and the OS requirement without making people open the alert.
 SGModRow *SGLockScreenArtworkNeedsRow(void) {
-    return SGStatActionRow(SGL(@"settings.lockscreen.artwork.row.title", @"Full-screen artwork"), nil, ^NSString *{ return SGL(@"settings.lockscreen.needs_ios26.status", @"Needs iOS 26"); }, ^{
-        NSString *message = [NSString stringWithFormat:SGL(@"settings.lockscreen.needs_ios26.alert.message", @"This iPhone has iOS %@. The lock screen takes moving artwork "
-                                                       @"from apps from iOS 26 on, so the Canvas and Apple Music's animated "
-                                                       @"covers can show there once the iPhone is updated."), UIDevice.currentDevice.systemVersion];
-        SGPresentInformation(SGTopController(), SGL(@"settings.lockscreen.needs_ios26.alert.title", @"Needs iOS 26"), message);
+    NSString *requirement = SGL(@"settings.lockscreen.needs_ios26.alert.title", @"Animated artwork requires iOS 26 or later");
+    return SGStatActionRow(SGL(@"settings.lockscreen.artwork.row.title", @"Full-screen artwork"), requirement, ^NSString *{
+        return SGL(@"settings.lockscreen.needs_ios26.status", @"Still only");
+    }, ^{
+        NSString *message = [NSString stringWithFormat:SGL(@"settings.lockscreen.needs_ios26.alert.message",
+            @"On iOS %@, the Lock Screen shows a still cover even when Canvas plays in Spotify. "
+            @"To show the current line instead of the artist, turn on Lock screen lyrics and restart Spotify."), UIDevice.currentDevice.systemVersion];
+        SGPresentInformation(SGTopController(), requirement, message);
     });
 }

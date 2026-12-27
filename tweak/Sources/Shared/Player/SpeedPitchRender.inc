@@ -101,22 +101,32 @@ static OSStatus pullTrimmed(void *context, UInt32 frames, AudioBufferList *data,
     return got ? noErr : status;
 }
 
-// The music's mixer through the silence trimmer, then Sing, then the time/pitch unit.
+static OSStatus pullMix(void *context, UInt32 frames, AudioBufferList *data, UInt32 *sounding) {
+    SGPlayerMixStage mix = atomic_load_explicit(&sg_mixStage, memory_order_acquire);
+    return mix ? mix(frames, data, sounding, pullMixer, context) : pullMixer(context, frames, data, sounding);
+}
+
+// Trim handles episodes, AutoMix handles songs. Sing hears the result of either.
 static OSStatus pullChain(Output *output, AudioUnit source, const AudioTimeStamp *time, UInt32 frames, AudioBufferList *data, AudioUnitRenderActionFlags *flags, uint32_t pullWork) {
     SGPlayerStage stage = (pullWork & kWorkStage) ? atomic_load_explicit(&sg_stage, memory_order_acquire) : NULL;
-    if (stage) {
+    BOOL mix = (pullWork & kWorkMixStage) != 0;
+    if (stage || mix) {
         uint64_t generation = atomic_load(&output->stageGeneration);
         if (generation != atomic_load(&output->formatVerified) || generation != atomic_load(&output->formatIngress)
-            || !atomic_load(&output->taken)) stage = NULL;
+            || !atomic_load(&output->taken)) {
+            stage = NULL;
+            mix = NO;
+        }
     }
     BOOL trim = (pullWork & kWorkTrim) && sg_trim && atomic_load(&output->taken);
     if (!trim) pullWork &= ~kWorkTrim;
-    if (!stage && !trim) return pullSource(output, source, time, frames, data, NULL, YES, flags, pullWork);
+    if (!stage && !trim && !mix) return pullSource(output, source, time, frames, data, NULL, YES, flags, pullWork);
     MixerPull mixer = {output, source, time, data, frames, flags, pullWork & ~kWorkStage};
-    if (!stage) return pullTrimmed(&mixer, frames, data, NULL);
+    SGPlayerPull pull = trim ? pullTrimmed : mix ? pullMix : pullMixer;
+    if (!stage) return pull(&mixer, frames, data, NULL);
     bool gap = output->stageGap;
     output->stageGap = false;
-    return stage(frames, data, trim ? pullTrimmed : pullMixer, &mixer, gap);
+    return stage(frames, data, pull, &mixer, gap);
 }
 
 // Whether the time and pitch unit pulled the mixer during the render under way. The music's render thread only.
@@ -209,7 +219,7 @@ static OSStatus feed(void *refCon, AudioUnitRenderActionFlags *flags, const Audi
                 *flags |= kAudioUnitRenderAction_OutputIsSilence;
                 status = noErr;
             } else if (status != noErr) {
-                if (work & (kWorkStage | kWorkTrim)) status = pullChain(output, source, timestamp, frames, data, flags, work);
+                if (work & (kWorkStage | kWorkMixStage | kWorkTrim)) status = pullChain(output, source, timestamp, frames, data, flags, work);
                 else status = pullSource(output, source, timestamp, frames, data, NULL, YES, flags, work);
             }
             SGPlayerEndProcessing();
@@ -462,6 +472,8 @@ static float sg_duckNow = 1;
 static atomic_bool sg_ducking;   // Advertise the tail outside the render gate.
 static double sg_duckSlew = kDuckSlew;           // the last voice's
 static uint32_t sg_voiceNumber;                  // main queue
+static NSData *sg_spoken;                        // main queue: the last voice asked for, and its rate
+static double sg_spokenRate;
 static atomic_uint_fast64_t sg_voiceSaid;        // the number of a voice, and the milliseconds said of it
 
 // `sounds` is whether the music has sound in this buffer. Spotify does not flag one that has none (9.2.10).
@@ -523,11 +535,19 @@ static void mixVoice(Format *hardware, AudioUnitRenderActionFlags *flags, UInt32
 void SGPlayerSpeak(NSData *samples, double rate, BOOL alone) {
     free(atomic_exchange(&sg_voiceDone, NULL));
     atomic_store(&sg_voiceEnding, !samples.length);
+    sg_spoken = samples.length ? samples : nil;
+    sg_spokenRate = rate;
     if (!samples.length) return;
     Voice *voice = malloc(sizeof(Voice) + samples.length);
     *voice = (Voice){.rate = rate, .asked = mach_continuous_time(), .number = ++sg_voiceNumber, .alone = alone, .level = 1, .count = samples.length / sizeof(float)};
     memcpy(voice->samples, samples.bytes, samples.length);
     free(atomic_exchange(&sg_voice, voice));
+}
+
+uint32_t SGPlayerSpoken(NSData **samples, double *rate) {
+    *samples = sg_spoken;
+    *rate = sg_spokenRate;
+    return sg_spoken ? sg_voiceNumber : 0;
 }
 
 double SGPlayerSaid(void) {
@@ -568,8 +588,8 @@ static void renderNotification(Output *output, AudioUnitRenderActionFlags *flags
                          || ((work & kWorkTiming) && !atomic_load_explicit(&output->taken, memory_order_acquire));
     BOOL admitted = needAdmission && SGPlayerBeginProcessing(atomic_load(&output->unit));
     musicBuffer = output->musicBuffer || output == music() || admitted;
-    if (admitted && !atomic_load(&output->taken)) {
-        if ((work & kWorkTiming) && !(*flags & kAudioUnitRenderAction_OutputIsSilence))
+    if (admitted) {
+        if ((work & kWorkTiming) && !atomic_load(&output->taken) && !(*flags & kAudioUnitRenderAction_OutputIsSilence))
             atomic_fetch_add(&output->nativeFrames, frames);
         if ((work & kWorkPostPitch) && SGRenderGateEnter(&sg_dspGate)) {
             if (sg_dspUnit && !sg_bound.pull && sg_bound.output == output && verifiedFormat(output))

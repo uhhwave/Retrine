@@ -1,6 +1,7 @@
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
 #import "Onboarding.h"
+#import "Redesigned/Kit/SGRLayout.h"
 #import "App/About/About.h"
 #import "App/Pages.h"
 #import "Shared/AdBlock/AdBlock.h"
@@ -387,6 +388,11 @@ static BOOL adFree(void) {
     UILabel *_footer;
     NSArray<UIView *> *_page;   // what comes in under the logo, in order
     BOOL _landed;
+    BOOL _chooseLayout;
+}
+
+- (void)offerLayout {
+    _chooseLayout = ![NSUserDefaults.standardUserDefaults objectForKey:SGRKeyHomeLayout];
 }
 
 - (instancetype)init {
@@ -491,16 +497,16 @@ static BOOL adFree(void) {
     for (SGLookCard *card in @[_redesigned, _legacy]) [card addTarget:self action:@selector(picked:) forControlEvents:UIControlEventTouchUpInside];
     // The first launch offers the redesign where it is at home; below iOS 26 it waits to be asked for.
     // The tour again from the Mod page shows the stored look.
-    BOOL redesigned = SGFlag(SGKeyOnboardingSeen, NO) ? SGRedesignedUIStored() : glass;
+    BOOL seen = SGFlag(SGKeyOnboardingSeen, NO);
+    BOOL redesigned = seen ? SGRedesignedUIStored() : glass;
     _redesigned.selected = redesigned;
     _legacy.selected = !redesigned;
     _note = [self noteView];
 
-    // Spotify without its ads: one switch for Hide ads, Hide upsells and Spoof Premium. Off leaves each as it
-    // is; the tour again shows on only while all three are. They are read at launch, so on ends in a restart.
+    // No ads starts on the first time. On later visits it reflects all three switches; off leaves them alone.
     _ads = [UISwitch new];
     _ads.onTintColor = SGAccentFill();
-    _ads.on = adFree();
+    _ads.on = !seen || adFree();
     _adsCard = [[SGLookCard alloc] initWithSymbol:@"speaker.slash" title:SGL(@"settings.onboarding.ads.title", @"No ads")
                                          subtitle:SGL(@"settings.onboarding.ads.offers", @"Hide ads, hide upsells, and optionally spoof Premium.") accessory:_ads];
     [_adsCard addTarget:self action:@selector(toggleAds) forControlEvents:UIControlEventTouchUpInside];
@@ -631,6 +637,9 @@ static BOOL adFree(void) {
 }
 
 - (void)picked:(SGLookCard *)card {
+    // A stack counts each `hidden` its rows are given in an animation, the same one again too, so after a few taps on the
+    // picked card the other's did not show its note.
+    if (card.selected) return;
     _redesigned.selected = card == _redesigned;
     _legacy.selected = card == _legacy;
     [UIView animateWithDuration:0.25 animations:^{
@@ -663,6 +672,7 @@ static BOOL adFree(void) {
 - (void)refresh {
     UIButtonConfiguration *config = _primary.configuration;
     NSString *title = self.needsRestart ? SGL(@"settings.onboarding.restart", @"Restart Spotify") : SGL(@"settings.onboarding.start", @"Start listening");
+    if (_chooseLayout && _redesigned.selected) title = SGL(@"settings.home.layout.title", @"App layout");
     config.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{NSFontAttributeName: SGCategoryCappedFont(UIFontTextStyleBody, UIFontWeightSemibold, kBarLargestTextSize)}];
     _primary.configuration = config;
     _footer.font = SGCategoryCappedFont(UIFontTextStyleFootnote, UIFontWeightRegular, kBarLargestTextSize);
@@ -675,8 +685,7 @@ static BOOL adFree(void) {
 
 // Below iOS 26 the note above the button has said what the redesign risks there, so picking it and
 // going on is the warning accepted (SGSetRedesignedUI stores that).
-- (void)finish {
-    BOOL restart = self.needsRestart;
+- (void)completeTour:(BOOL)restart {
     SGSetEnabled(SGKeyOnboardingSeen, YES);
     SGSetRedesignedUI(_redesigned.selected);
     if (_ads.on) for (NSString *key in adKeys()) SGSetEnabled(key, YES);
@@ -686,6 +695,20 @@ static BOOL adFree(void) {
         return;
     }
     [self dismissViewControllerAnimated:YES completion:^{ SGShowSigningFixIfPending(); }];
+}
+
+- (void)finish {
+    if (!_chooseLayout || !_redesigned.selected) {
+        [self completeTour:self.needsRestart];
+        return;
+    }
+    SGLayoutChoiceController *picker = SGLayoutChoicePage(YES);
+    picker.restartRequired = self.needsRestart;
+    __weak typeof(self) weakSelf = self;
+    picker.finishTour = ^(BOOL restart) {
+        [weakSelf dismissViewControllerAnimated:NO completion:^{ [weakSelf completeTour:restart]; }];
+    };
+    [self presentViewController:picker animated:YES completion:nil];
 }
 
 @end
@@ -698,15 +721,19 @@ BOOL SGOnboardingShowing(void) {
     return sg_tour != nil || SGWhatsNewShowing();
 }
 
-void SGShowOnboarding(void) {
+static void showTour(BOOL firstLaunch) {
     if (sg_tour) return;
     UIViewController *top = SGTopController();
     // Presenting from an alert lands nowhere; the tour waits for it to go.
     if (!top || [top isKindOfClass:UIAlertController.class]) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SGShowOnboarding(); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ showTour(firstLaunch); });
         return;
     }
     SGOnboardingController *tour = [SGOnboardingController new];
+    if (firstLaunch) [tour offerLayout];
     sg_tour = tour;
     [top presentViewController:tour animated:YES completion:nil];
 }
+
+void SGShowOnboarding(void) { showTour(NO); }
+void SGShowFirstOnboarding(void) { showTour(YES); }

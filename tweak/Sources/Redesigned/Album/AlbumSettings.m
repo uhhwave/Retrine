@@ -11,6 +11,8 @@
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "Redesigned/Kit/SGRMiniatures.h"
 #import "Redesigned/Kit/SGRRestingCovers.h"
+#import "Redesigned/Artist/ArtistLogoEffect.h"
+#import "Redesigned/Artist/ArtistDiscography.h"
 #import "Album.h"
 #import "AlbumNotes.h"
 #import "SGRCoverBeside.h"
@@ -161,6 +163,11 @@ UIViewController *SGRAlbumSettingsPage(void) {
     SGModRow *artistPicture = SGSwitchRow(SGL(@"settings.album.artist_picture.title", @"Artist picture"),
                                           SGL(@"settings.album.artist_picture.subtitle", @"Shows the artists' pictures beside their names."),
                                           SGRKeyAlbumArtistPicture);
+    // The artist logo effect over an album's own logo; nothing to follow while no effect is picked.
+    SGModRow *logoEffect = SGSwitchRow(SGL(@"settings.album.logo_effect.title", @"Logo effect on album logos"),
+                                       SGL(@"settings.album.logo_effect.subtitle", @"Uses the logo effect picked for artists."),
+                                       SGRKeyAlbumLogoEffect);
+    logoEffect.visible = ^BOOL { return SGRArtistLogoEffect() != SGRLogoEffectOff; };
     SGModRow *motion = SGSwitchRow(SGL(@"settings.album.animated_covers.title", @"Animated covers"), SGL(@"settings.album.animated_covers.subtitle", @"At the top of an album that has one, about 5 MB each"), SGRKeyAlbumMotion);
     SGModRow *notes = SGChoiceRow(SGL(@"settings.album.notes.title", @"Album notes"), nil, SGRKeyAlbumNotesPlace,
         @[SGL(@"settings.album.notes.under_play", @"Under Play"), SGL(@"settings.album.notes.under_tracks", @"Under tracks"),
@@ -189,16 +196,34 @@ UIViewController *SGRAlbumSettingsPage(void) {
     names[SGRKeyAlbumNotesPlace] = notes.title;
     names[SGRKeyAlbumDisc] = disc.title;
     names[SGRKeyAlbumPlayCountsPlace] = plays.title;
+    SGModRow *countdown = SGSwitchRow(SGL(@"settings.album.countdown", @"Countdown to album release"), nil, SGRKeyAlbumCountdown);
+    countdown.changed = ^(BOOL on) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRReleasePresentationDidChange object:nil];
+    };
 
     return SGRPagePreviewPage(SGL(@"settings.album.title", @"Albums"), albumPreview(names), SGRestartNote, @[
         SGSection(SGL(@"settings.album.cover.header", @"Cover"), @[style, cover, drawn(SGAppliesAtOnce(disc), SGRMiniatureDiscCover),
             SGAppliesAtOnce(print), SGAppliesAtOnce(entrance), SGAppliesAtOnce(shine), SGAppliesAtOnce(video)]),
         SGNotedSection(nil, @[adaptive], SGL(@"settings.album.adaptive_cover.footer",
                                              @"Picks the page colour from the cover and keeps it sharp under the title.")),
-        SGSection(nil, @[SGAppliesAtOnce(artistPicture),
+        SGSection(nil, @[SGAppliesAtOnce(artistPicture), SGAppliesAtOnce(logoEffect),
             SGAppliesAtOnce(SGOptionRow(SGL(@"settings.album.download_menu", @"Move Download to the ⋯ menu"), nil, SGKeyAlbumDownloadMenu)),
-            SGAppliesAtOnce(SGSwitchRow(SGL(@"settings.album.countdown", @"Countdown to album release"), nil, SGRKeyAlbumCountdown)),
+            SGAppliesAtOnce(countdown),
             SGAppliesAtOnce(SGOptionRow(SGL(@"settings.album.compact_metadata", @"Compact album metadata"), nil, SGRKeyAlbumCompactMetadata))]),
+        SGSection(SGL(@"settings.album.details.header", @"Page details"), @[
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.album.hide.type.title", @"Album type"),
+                SGL(@"settings.album.hide.type.subtitle", @"Album, Single or EP in the header"), SGRKeyAlbumHideType)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.album.hide.year.title", @"Release year"),
+                SGL(@"settings.album.hide.year.subtitle", @"Release year in the header"), SGRKeyAlbumHideYear)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.album.hide.date.title", @"Release date"),
+                SGL(@"settings.album.hide.date.subtitle", @"Full release date below the tracks"), SGRKeyAlbumHideDate)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.album.hide.count.title", @"Song count"),
+                SGL(@"settings.album.hide.count.subtitle", @"Number of songs below the tracks"), SGRKeyAlbumHideCount)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.album.hide.length.title", @"Album length"),
+                SGL(@"settings.album.hide.length.subtitle", @"Total duration below the tracks"), SGRKeyAlbumHideLength)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.album.hide.label.title", @"Label and copyright"),
+                SGL(@"settings.album.hide.label.subtitle", @"Record label and copyright lines below the tracks"), SGRKeyAlbumHideLabel)),
+        ]),
         SGNotedSection(SGL(@"settings.album.apple_music.header", @"Apple Music"), @[
             SGAppliesAtOnce(motion),
             SGAppliesAtOnce(SGOptionRow(SGL(@"settings.album.resting_covers.title", @"Animated covers on Home and Search"),

@@ -20,11 +20,13 @@
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI); the native look's do not then.
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 #import "Shared/AnimatedArtwork/SGArtworkSources.h"
 #import "Shared/ArtistProfile/SGArtistFollow.h"
 #import "Core/SGViewTree.h"
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Redesigned/Kit/SGRAccent.h"
+#import "ArtistSectionRules.h"
 
 static inline void SGRThemeArtistPopularRow(UIView *row) {
     if (!SGRThemeStyle || !row.window) return;
@@ -63,6 +65,41 @@ static inline void SGRThemeArtistPopularRow(UIView *row) {
 // Off by default. Spotify's About shows the count; keep it under the name if the user hides About.
 #define SGRKeyArtistListenersInAbout @"spotifyglass.redesign.artist.listenersInAbout"
 BOOL SGRArtistListenersInAbout(void);
+// Liked songs presentation on the artist page (0 Card, 1 Under the name, 2 Card with covers, 3 Beside Popular).
+#define SGRKeyArtistLikedStyle @"spotifyglass.redesign.artist.likedStyle"
+static inline SGRArtistLikedStyle SGRArtistLikedStyleNow(void) {
+    return SGRArtistLikedStyleFromInteger(SGInt(SGRKeyArtistLikedStyle, SGRArtistLikedStylePill));
+}
+
+// Granular Artist page show/hide toggles (all default shown / SGShownRow).
+#define SGRKeyArtistHideLikedPill @"spotifyglass.redesign.artist.hide.likedPill"
+#define SGRKeyArtistHideListeners @"spotifyglass.redesign.artist.hide.listeners"
+#define SGRKeyArtistHideLatest @"spotifyglass.redesign.artist.hide.latest"
+#define SGRKeyArtistHidePopular @"spotifyglass.redesign.artist.hide.popular"
+#define SGRKeyArtistHideAlbums @"spotifyglass.redesign.artist.hide.albums"
+#define SGRKeyArtistHideSingles @"spotifyglass.redesign.artist.hide.singles"
+#define SGRKeyArtistHideCompilations @"spotifyglass.redesign.artist.hide.compilations"
+#define SGRKeyArtistHideAppears @"spotifyglass.redesign.artist.hide.appears"
+
+// ArtistSections.x -> ArtistHeader.x coordination for the Liked Songs header pill (zero cross-TU link dependency).
+#define SGRArtistLikedRowDidUpdate @"SGRArtistLikedRowDidUpdate"
+static inline NSString *SGRArtistLikedLabelForPage(UIView *page) {
+    return page ? objc_getAssociatedObject(page, sel_registerName("sgr_artistLikedLabel")) : nil;
+}
+static inline UIView *SGRArtistLikedRowForPage(UIView *page) {
+    if (!page) return nil;
+    NSHashTable<UIView *> *box = objc_getAssociatedObject(page, sel_registerName("sgr_artistLikedRow"));
+    return box.anyObject;
+}
+static inline void SGRArtistSetLikedForPage(UIView *page, NSString *label, UIView *row) {
+    if (!page) return;
+    objc_setAssociatedObject(page, sel_registerName("sgr_artistLikedLabel"), label, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    if (row) {
+        NSHashTable<UIView *> *box = [NSHashTable weakObjectsHashTable];
+        [box addObject:row];
+        objc_setAssociatedObject(page, sel_registerName("sgr_artistLikedRow"), box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
 // The logo's effect, an SGRLogoEffect (ArtistLogoEffect.h), off until picked, and whether the device's tilt moves its
 // light, on until switched off. Read as the header lays out, so both apply to the pages open.
 #define SGRKeyArtistLogoEffect @"spotifyglass.redesign.artist.logoEffect"
@@ -93,5 +130,6 @@ NSString *SGRArtistURI(UIView *page, NSString *moreIdentifier);
 // ArtistHeader.x. The artist of the page `page` (an SGRArtistPageOf), by SGRArtistURI from its header's ⋯, and the
 // name the header shows in `name` when asked; nil until the header has laid out on this page.
 NSString *SGRArtistPageArtist(UIView *page, NSString **name);
+void SGRArtistSupplyBiography(UIView *page, NSString *biography);
 // Posted, with the page as the object, when the header's pass finds SGRArtistPageArtist's answer changed, from nil too.
 #define SGRArtistPageArtistDidChange @"SGRArtistPageArtistDidChange"

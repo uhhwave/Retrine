@@ -9,7 +9,6 @@
 #import "PlanLabel.h"
 
 static NSString *const kCurrentPlanCardTitleID = @"Components.UI.CurrentPlanCard.HeaderTitleLabel";
-static NSString *const kSideDrawerBadgeID = @"Components.UI.SideDrawer.BadgeLabel";
 static NSString *const kYourPlanRowSideDrawerID = @"Components.UI.YourPlanRowSideDrawer";
 static NSString *const kEncoreLabelID = @"Encore.Label";
 static NSString *const kEncoreInternalID = @"Encore.Label-internal";

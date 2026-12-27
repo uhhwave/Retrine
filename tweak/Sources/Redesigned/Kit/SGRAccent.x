@@ -32,11 +32,19 @@ BOOL SGRAccentSwap(CGFloat *r, CGFloat *g, CGFloat *b) {
     *r = ((rgb>>16)&255)/255.0 * shade; *g = ((rgb>>8)&255)/255.0 * shade; *b = (rgb&255)/255.0 * shade;
     return YES;
 }
+static char literalKey;
+UIColor *SGRAccentLiteralColor(NSInteger rgb, CGFloat alpha) {
+    CGColorRef cg = CGColorCreateSRGB(((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0, alpha);
+    objc_setAssociatedObject((__bridge id)cg, &literalKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIColor *color = [UIColor colorWithCGColor:cg];
+    CGColorRelease(cg);
+    return color;
+}
 SGRAccentToken *SGRAccentCGSource(CGColorRef color) {
     if (!color || CFGetTypeID(color) != CGColorGetTypeID()) return nil;
     SGRAccentToken *source = SGRAccentMarkedCGSource(color);
     if (source) return source;
-    if (CGColorGetNumberOfComponents(color) != 4) return nil;
+    if (objc_getAssociatedObject((__bridge id)color, &literalKey) || CGColorGetNumberOfComponents(color) != 4) return nil;
     const CGFloat *c = CGColorGetComponents(color);
     source = componentSource(c[0],c[1],c[2],c[3]);
     return SGRThemeEnabled() && source && objc_getAssociatedObject((__bridge id)color, SGRThemeFillKey()) ? nil : source;

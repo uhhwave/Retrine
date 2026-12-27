@@ -592,6 +592,8 @@ static void inspectNavbar(UITableViewController *page, NSString *mode) {
     }
 }
 
+void SGCheckCredits(UIViewController *root);
+
 @implementation SGHarnessScene
 
 // Launch words: `sheet` the sheet as it opens; `preset` Liked Songs picked from Choose a Link; `glyphs`
@@ -604,6 +606,12 @@ static void inspectNavbar(UITableViewController *page, NSString *mode) {
     self.window.rootViewController = root;
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
     NSString *mode = args.count > 1 ? args[1] : @"sheet";
+    if ([mode isEqual:@"credits"]) {
+        self.window.traitOverrides.displayScale = 3;
+        root.onAppearance = ^(UIViewController *owner) { SGCheckCredits(owner); };
+        [self.window makeKeyAndVisible];
+        return;
+    }
     if ([@[@"navbar", @"edit", @"remove", @"links", @"audit", @"organizer", @"stock-shrink", @"aliases", @"stale-titles"] containsObject:mode]) {
         root.onAppearance = ^(UIViewController *owner) { runNavbar(owner, mode); };
         [self.window makeKeyAndVisible];

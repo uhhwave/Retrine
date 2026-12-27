@@ -83,6 +83,10 @@ SGLyricsQuery *SGLyricsQueryFor(NSString *trackID) {
     id length = metadata[@"duration"];
     if ([album isKindOfClass:NSString.class]) query.album = album;
     if ([length respondsToSelector:@selector(integerValue)]) query.seconds = [length integerValue] / 1000;
+    // Read as Spotify's own -[NSDictionary spt_metadata_isExplicit] does. A track the player has only the id of has no length either.
+    id explicit = metadata[@"is_explicit"];
+    query.clean = length && !([explicit respondsToSelector:@selector(boolValue)] && [explicit boolValue]);
+    if (metadata) query.mark = [NSString stringWithFormat:@"%@, %@ length", explicit ?: @"not there", length ? @"with a" : @"no"];
     return query;
 }
 

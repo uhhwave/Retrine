@@ -446,7 +446,10 @@ NSNotificationName const SGLyricsWordTimingDidChangeNotification = @"spotifyglas
 
 // LyricCardPicker.m and ShareCards.m are not built: a lyric card's picker and image are checked on the phone.
 #import "Redesigned/Lyrics/LyricCardPicker.h"
+@implementation SGRLyricCardWord
+@end
 @implementation SGRLyricCardLine
+- (BOOL)hasTiming { return self.endMs > self.startMs || self.words.count > 0; }
 @end
 void (^SGHarnessLyricCardPresented)(NSArray<SGRLyricCardLine *> *, NSUInteger);
 void SGRPresentLyricCardPicker(NSArray<SGRLyricCardLine *> *lines, NSUInteger picked, BOOL pronunciation, NSString *trackID) {

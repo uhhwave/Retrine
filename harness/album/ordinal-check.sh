@@ -43,7 +43,8 @@ check() {
 sh "$HERE/../launch-catalyst.sh" "$APP" 'PASS intrinsic album wrapping and late counts' \
     --env "ORDINAL_CACHE=$OUT" --args \
     -spotifyglass.redesign.album.playCounts.place 1 -spotifyglass.redesign.album.playCounts.source 1 \
-    -spotifyglass.redesign.album.trackNumbers NO -spotifyglass.redesign.playingBars NO -AppleLanguages '(en)' -AppleLocale en_US
+    -spotifyglass.redesign.album.trackNumbers NO -spotifyglass.redesign.album.hide.trackArtists NO \
+    -spotifyglass.redesign.playingBars NO -AppleLanguages '(en)' -AppleLocale en_US
 check YES NO
 check YES YES
 check NO NO

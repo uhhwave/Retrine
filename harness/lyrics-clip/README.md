@@ -25,6 +25,13 @@ full width.
 
 The clips land in `build/clips/`.
 
+`lockscreen.m` checks the Lock screen page's preview (`Shared/AnimatedArtwork/SGLockScreenLook.m`) in the same run: the
+local presets offered on iOS 26 and below it, the keys and values each stores and which settings each matches; the
+widget's cover, star or like and dislike buttons and its line, original or translation; and the screen behind the
+clock, whose 3:4 artwork a tenth of the way down must be the frame `SGLyricsClipFrameWithFont` draws for the same
+style, layout, size, translation, dimming and background, its top and bottom rows carried on to the screen's edges.
+It saves `build/clips/lockscreen-*.png`.
+
 Fallback clips use the full screen raster and the lock screen's default background: the cover blurred
 (blur 60 of 100, at width 640) and darkened 45%. A photographic cover shows the blur better than the
 stand-in.

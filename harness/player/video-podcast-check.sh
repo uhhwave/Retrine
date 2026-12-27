@@ -133,11 +133,16 @@ HDR
 cat > "$OUT/vp-artwork-preamble.h" <<'HDR'
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import "Core/SGRuntime.h"
+#import "Redesigned/Kit/SGRModeFinish.h"
+BOOL SGRedesignedUI(void) { return YES; }
 #import "vp-margins.inc"
 static const CGFloat kCoverMinWidth = 200;
 static const CGFloat kCoverTopUnderSafeArea = 33;
 static const CGFloat SGRGrid = 8;
 static const CGFloat SGRRadiusArtwork = 12;
+static const CGFloat SGRRadiusCover = 6;
+CGFloat SGRPlayerCoverScale(void);
 static char kPlateKey, kStripFillKey, kCDKey, kPageGeometry;
 static __weak UIView *sg_reservedTilt;
 static CGFloat sg_reservedSide;
@@ -281,6 +286,7 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$OUT" -I"$SRC" \
     "$HERE/video-podcast-check.m" "$OUT/vp-controls.m" "$OUT/vp-artwork.m" "$SRC/Core/SGViewTree.m" \
+    "$SRC/Core/SGVisualMode.m" "$SRC/Redesigned/Kit/SGRModeCover.m" \
     -include Diagnostics/SGPlayerLayout.h "$SRC/Diagnostics/SGPlayerLayout.m" "$SRC/Core/SGDataRoot.m" \
     -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -o "$OUT/check"
 "$OUT/check"

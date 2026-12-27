@@ -23,17 +23,26 @@ typedef NS_ENUM(NSInteger, SGRLogoEffect) {
     SGRLogoEffectRainbow,
     SGRLogoEffectSparkle,
     SGRLogoEffectPearl,
+    SGRLogoEffectLiquidGlass,
+    SGRLogoEffectTitanium,
+    SGRLogoEffectPrism,
     SGRLogoEffectCount,
 };
 // The effect picked in Mod Settings; Off for an index this version does not know.
 SGRLogoEffect SGRArtistLogoEffect(void);
+// An album's title logo: the artist pick while SGRKeyAlbumLogoEffect (Album.h) is on, else Off.
+SGRLogoEffect SGRAlbumLogoEffect(void);
+// Every effect's name, in SGRLogoEffect's order, Off first.
+NSArray<NSString *> *SGRLogoEffectNames(void);
 // Whether the effect goes on by itself with no tilt to follow.
 BOOL SGRLogoEffectDrifts(SGRLogoEffect effect);
 // The room it needs around the picture, in points.
 CGFloat SGRLogoEffectMargin(SGRLogoEffect effect);
 
 @class SGRHeaderInfo;
-// ArtistLogoEffectHost.m: the artist header's pass, over the logo `info` shows, now or later. Off makes nothing.
+// ArtistLogoEffectHost.m: `effect` over the logo `info` shows, now or later, following SGRKeyArtistLogoTilt; Off, or a
+// logo that moves on its own, makes nothing. The artist header's pass is SGRArtistLogoEffectApply, with the artist pick.
+void SGRLogoEffectApply(SGRHeaderInfo *info, SGRLogoEffect effect);
 void SGRArtistLogoEffectApply(SGRHeaderInfo *info);
 
 @interface SGRLogoEffectView : UIView

@@ -97,7 +97,7 @@ void SGTestBackground(void) {
 
     UIImage *cover = SGTestCover();
     NSMutableSet *modes = [NSMutableSet set];
-    for (NSInteger mode = 0; mode < 5; mode++) {
+    for (NSInteger mode = 0; mode <= SGLyricsBackgroundMaxMode; mode++) {
         SGLyricsBackgroundStyle style = {mode, 0, 20, 0x123456};
         CGImageRef image = SGLyricsBackgroundCreate(cover.CGImage, CGSizeMake(640, 360), style);
         SGTestAssert(image && CGImageGetWidth(image) == 640 && CGImageGetHeight(image) == 360, @"each mode renders fixed PiP raster");
@@ -116,7 +116,7 @@ void SGTestBackground(void) {
         }
         CGImageRelease(image);
     }
-    SGTestAssert(modes.count == 5, @"five visually distinct modes for a multicolor cover");
+    SGTestAssert(modes.count == 8, @"eight visually distinct modes for a multicolor cover");
 
     SGLyricsPiPBackground *background = [SGLyricsPiPBackground new];
     SGTestSetTrack(@"spotify:track:A", nil);
@@ -133,10 +133,16 @@ void SGTestBackground(void) {
     late(cover);
     SGTestAssert(SGTestPump(^BOOL { return background.image != nil; }), @"late same-track artwork is prepared");
     SGTestAssert(![pixels(background.image.CGImage) isEqual:fallback], @"late cover replaces fallback");
+    UIImage *original = background.image;
     revision = background.revision;
     SGTestSetting([prefix stringByAppendingString:@".darkness"], @70);
     [background refreshForTrack:SGTestTrackURI()];
     SGTestAssert(SGTestPump(^BOOL { return background.revision > revision; }), @"paused settings change renders without a timer");
+    SGTestSetting([prefix stringByAppendingString:@".darkness"], @0);
+    [background refreshForTrack:SGTestTrackURI()];
+    SGTestAssert(background.image == original, @"returning to an earlier look restores the rendered cover synchronously");
+    SGTestSetting([prefix stringByAppendingString:@".darkness"], @70);
+    [background refreshForTrack:SGTestTrackURI()];
 
     SGTestSetTrack(@"spotify:track:B", @"https://i.scdn.co/image/B");
     [background refreshForTrack:SGTestTrackURI()];
@@ -261,6 +267,18 @@ void SGTestBackground(void) {
     [background refreshForTrack:SGTestTrackURI()];
     SGTestTakeArtwork()(cover);
     SGTestAssert(SGTestPump(^BOOL { return background.image != nil; }), @"rejected artwork source can refresh once current state catches up");
+    SGTestSetting(SGKeyPiPInfo, @NO);
+    for (NSNumber *mode in @[@4, @7]) {
+        SGTestSetting([prefix stringByAppendingString:@".mode"], mode);
+        [background refreshForTrack:SGTestTrackURI()];
+        SGTestAssert(SGTestPump(^BOOL { return background.image != nil; }), @"coverless mode publishes");
+        UIImage *flat = background.image;
+        SGTestSetTrack([@"spotify:track:flat" stringByAppendingString:mode.stringValue], @"https://i.scdn.co/image/flat");
+        [background refreshForTrack:SGTestTrackURI()];
+        SGTestAssert(background.image == flat && !background.cover && !requests.count, @"cover-independent background reuses pixels without an artwork request");
+    }
+    SGTestSetting(SGKeyPiPInfo, nil);
+    SGTestSetting([prefix stringByAppendingString:@".mode"], @0);
     [background invalidate];
     SGTestSetTrack(nil, nil);
 }

@@ -1,4 +1,5 @@
 #import "tests.h"
+#import "../automix/editor-stubs.h"
 #import "../../tweak/Sources/Redesigned/Player/PlayerMenu.m"
 UIAction *SGRPlayerSkinDeviceItem(void) { return nil; }
 BOOL SGRIsLandscapePlayer(UIWindow *window) { return NO; }
@@ -55,6 +56,8 @@ void SGSetSongBlocked(NSString *uri, NSString *title, NSString *artist, BOOL blo
 BOOL SGLyricsEnabled(void) { return YES; }
 void SGLyricsAskOffers(NSString *track) {}
 NSDictionary *SGLyricsOffersSoFar(NSString *track, NSArray **asking) { if (asking) *asking = @[]; return @{}; }
+NSDictionary *SGLyricsOffersUnanswered(NSString *track) { return @{}; }
+BOOL SGLyricsIsAnotherSong(NSString *track, SGLyricsResult *result) { return NO; }
 NSString *SGLyricsChosenSource(NSString *track) { return nil; }
 void SGLyricsChooseSource(NSString *track, NSString *key) {}
 void SGLyricsChooseAutomatic(NSString *track) {}

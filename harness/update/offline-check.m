@@ -35,6 +35,12 @@ static void checkReleaseAssets(void) {
     HARNESS_CHECK([releases.firstObject.kitDigests[@"retrine-prebuilt-kit.tar.gz"] isEqual:kit]);
     HARNESS_CHECK([releases.firstObject.kitDigests[@"retrine-prebuilt-kit.tar.gz.sha256"] isEqual:checksum]);
     HARNESS_CHECK(!releases[1].kitDigests && !releases[2].kitDigests && !releases[3].kitDigests);
+    for (NSDictionary *pins in @[@{}, @{SGUpdateKitArchive:kit},
+         @{SGUpdateKitArchive:@1, SGUpdateKitChecksum:checksum},
+         @{SGUpdateKitArchive:kit, SGUpdateKitChecksum:checksum.uppercaseString}]) {
+        stored(@[@{@"version":@"1.0.4", @"kitDigests":pins}], YES);
+        HARNESS_CHECK(!SGUpdateNewestRelease().kitDigests);
+    }
 }
 
 int main(void) {
@@ -81,6 +87,8 @@ int main(void) {
         HARNESS_CHECK(changes.count == 1 && [changes.firstObject.kind isEqual:@"Fixes"] &&
                       [changes.firstObject.url isEqual:@"https://github.com/owner/repo/commit/abc1234"]);
         HARNESS_CHECK([changes.firstObject.text isEqual:korean ? @"가사 수정" : @"Lyrics fix"]);
+        changes = SGUpdateChangesIn(@"* **album:** new fix ([#450](https://github.com/owner/repo/pull/450))");
+        HARNESS_CHECK([changes.firstObject.highlight isEqual:@"New fix"]);
         changes = SGUpdateChangesIn(@"### Fixes\n* 가사 수정\n");
         HARNESS_CHECK(changes.count == 1 && [changes.firstObject.text isEqual:@"가사 수정"]);
         changes = SGUpdateChangesIn(@"### Fixes\n* 가사 수정\n\n<!-- en -->\n");

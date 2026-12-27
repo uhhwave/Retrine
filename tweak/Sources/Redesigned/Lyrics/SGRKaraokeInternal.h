@@ -1,4 +1,5 @@
 #import "Core/SGCore.h"
+#import "Core/SGPowerMode.h"
 #import "LyricsLook.h"
 #import "LyricsTools.h"
 
@@ -14,6 +15,12 @@ static const CGFloat kGlowRadius = 9;
 // visible tail, so the glow is cut nowhere but at the sweep's feathered edge (issue #68).
 static const CGFloat kGlowReach = kGlowRadius * 4;
 static const double kBreakCollapse = 0.5;
+
+@interface SGRKaraokeRhymeMark : NSObject
+@property (nonatomic, readonly) NSRange range;
+@property (nonatomic, readonly) NSUInteger group;
++ (instancetype)markWithRange:(NSRange)range group:(NSUInteger)group;
+@end
 
 // Which of a line's texts are shown and how big, from the Lyrics page's order of the three and the
 // lyrics menu's switches: the first shown is set at the lyrics' own size. A translation alone
@@ -33,7 +40,7 @@ static const double kBreakCollapse = 0.5;
 @property (nonatomic) BOOL highlightRhymes;
 @property (nonatomic) BOOL study;
 @property (nonatomic) BOOL duet;
-@property (nonatomic, copy) NSDictionary<NSArray *, NSValue *> *rhymeRanges;
+@property (nonatomic, copy) NSDictionary<NSArray *, NSArray<SGRKaraokeRhymeMark *> *> *rhymeMarks;
 @property (nonatomic, copy) NSArray<NSNumber *> *lyricBaselines;
 // How bright the pronunciation's waiting words and a romanized line are, waiting and sung, and the same for the
 // translation and a cultural note: the usual ones times the Text sizes page's brightness, never above white.
@@ -106,6 +113,7 @@ typedef struct {
 @property (nonatomic, copy) NSString *sourceText;
 @property (nonatomic) BOOL corrected;
 @property (nonatomic) CGFloat blur;
+- (void)refreshPowerMode;
 // under: the line a backing row hangs under, nil for a line of its own. sweepsEstimates: the words of a
 // line timed only by the line are swept on their estimated times, rather than lit whole.
 - (instancetype)initWithLine:(SGKaraokeLine *)line width:(CGFloat)width style:(SGRKaraokeStyle *)style under:(SGRKaraokeLineView *)under
@@ -173,11 +181,13 @@ static inline NSString *heldLineText(SGKaraokeLine *line) {
 
 // Keep the active ceiling even when settled so the link cannot cap the player's animations.
 static inline CAFrameRateRange lyricsFrameRate(void) {
+    if (SGOptimizedModeActive()) return CAFrameRateRangeMake(30, 30, 30);
     return SGEnabled(SGRKeyLyricsFullRate) ? CAFrameRateRangeMake(80, 120, 120) : CAFrameRateRangeMake(30, 60, 60);
 }
 
 static inline CAFrameRateRange lyricsSteadyFrameRate(void) {
-    return CAFrameRateRangeMake(30, lyricsFrameRate().maximum, 60);
+    float maximum = lyricsFrameRate().maximum;
+    return CAFrameRateRangeMake(30, maximum, MIN(maximum, 60));
 }
 
 static inline CAFrameRateRange lyricsSingIdleFrameRate(void) {

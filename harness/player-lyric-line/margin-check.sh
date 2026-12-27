@@ -12,7 +12,7 @@ mkdir -p "$APP/Contents/MacOS"
     printf '#import "Diagnostics/SGPlayerLayout.h"\n'
     sed -n '/^static const CGFloat SGRPlayerSideMargin =/p' "$SRC/Redesigned/Player/Player.h"
     sed -n '/^static char kMarginInsetKey/,/^void SGRPlayerHoldMargin/{p;}; /^void SGRPlayerHoldMargin/,/^}/{ /^void SGRPlayerHoldMargin/!p; }' "$SRC/Redesigned/Player/PlayerFooter.x"
-    printf 'static char kPreviewMarginRefreshKey;\n#define watchPreviewTaps(v) ((void)0)\n#define SGRPlayerLyricLineOn() NO\n#define flushChip(v) ((void)0)\n#define placeLine() ((void)0)\n#define refreshEmptyStrip(v) ((void)0)\n#define deferHostPlace(v) ((void)0)\n#define lineActiveFor(v) SGViewForegroundActive(v)\n'
+    printf 'static char kPreviewMarginRefreshKey;\n#define watchPreviewTaps(v) ((void)0)\n#define SGRPlayerLyricLineOn() NO\n#define lyricLineAnyEnabled() NO\n#define flushChip(v) ((void)0)\n#define placeLine() ((void)0)\n#define refreshEmptyStrip(v) ((void)0)\n#define deferHostPlace(v) ((void)0)\n#define lineActiveFor(v) SGViewForegroundActive(v)\n'
     LINE="$SRC/Redesigned/Player/PlayerLyricLine.x"
     sed -n '/^static __weak UIView \*sg_host;/p; /^static __weak UIView \*sg_coveredHost;/,/^static __weak UIView \*sg_detachedHost;/p; /^static void holdPreviewMargin(/,/^}/p' "$LINE"
     sed -n '/^\/\/ These two are there whether/,/^%hook .*NowPlayingViewController/{ /^%hook .*NowPlayingViewController/!p; }' "$LINE"

@@ -25,6 +25,8 @@ launch() {
     fi
 }
 launch 'update footers PASS' footers -spotifyglass.language 1
+launch 'PASS update page refresh stops in background' background-check -spotifyglass.language 1
+launch 'PASS new release sheet opens Updates' notice-cache-check -spotifyglass.language 1
 launch 'PASS installer controls and lifecycle' installer -spotifyglass.language 1
 for language in 1 2; do
     launch 'PASS Updates community section' community -spotifyglass.language "$language"

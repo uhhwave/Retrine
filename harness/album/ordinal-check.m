@@ -284,7 +284,7 @@ static void checkCrowded(UIView *page) {
     UICollectionView *list = openingList(CGRectMake(0, 0, 428, 300), 60);
     __attribute__((objc_precise_lifetime)) AlbumSource *source = [AlbumSource new];
     __block UILabel *artist, *title;
-    __block UIView *heart, *badge, *download, *menu;
+    __block UIView *heart, *badge, *download, *menu, *inner;
     __block BOOL lateCount = NO;
     NSString *known = @"Components.UI.ContextMenuButton-0000000000000000000001";
     __block CGFloat pointSize = 0;
@@ -302,7 +302,10 @@ static void checkCrowded(UIView *page) {
             UIView *line = child(row, _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI12SubtitleView.class, CGRectMake(16, 34, 288, 16), nil);
             artist = intrinsicLabel(line, 34, @"RetrievalRowElementUI.Subtitle.Label", @"Charli xcx, Julian Casablancas", 13);
             badge = child(line, UIView.class, CGRectMake(17, 1, 13, 13), @"Components.UI.ExplicitIcon");
-            download = child(line, UIView.class, CGRectMake(0, 1, 13, 13), @"Components.UI.DownloadIcon");
+            inner = child(line, UIView.class, CGRectMake(0, 1, 13, 13), @"Encore.StackView");
+            download = [[UIView alloc] initWithFrame:inner.bounds];
+            download.accessibilityIdentifier = @"Components.UI.DownloadIcon";
+            if (lateCount) [inner addSubview:download];
             heart = child(row, UIControl.class, CGRectMake(324, 6, 48, 48), @"Components.UI.AddToButton");
             menu = child(row, UIControl.class, CGRectMake(372, 6, 48, 48), nil);
         }
@@ -321,9 +324,17 @@ static void checkCrowded(UIView *page) {
         CGRect plays = [count convertRect:count.bounds toView:cell];
         CGRect saved = [heart convertRect:heart.bounds toView:cell], more = [menu convertRect:menu.bounds toView:cell];
         HARNESS_CHECK(!CGRectIntersectsRect(plays, saved) && !CGRectIntersectsRect(plays, more));
+        if (!download.hidden) {
+            CGRect arrow = [download convertRect:download.bounds toView:cell];
+            HARNESS_CHECK(CGRectGetMaxX(arrow) + 4 == CGRectGetMinX(saved));
+            HARNESS_CHECK(CGRectGetMaxX(heading) <= CGRectGetMinX(arrow) && CGRectGetMaxX(credit) <= CGRectGetMinX(arrow));
+            HARNESS_CHECK(CGRectGetMaxX(plays) <= CGRectGetMinX(arrow) - 4 && fabs(CGRectGetMidY(arrow) - CGRectGetMidY(cell.bounds)) < 1);
+        }
         HARNESS_CHECK(!cell.layer.needsLayout && !collection.layer.needsLayout && title.numberOfLines == 0 && artist.numberOfLines == (pointSize ? 0 : 1));
-        HARNESS_CHECK(CGRectContainsRect(cell.bounds, heading) && CGRectGetMaxY(heading) <= CGRectGetMinY(credit) &&
-                      CGRectGetMaxY(credit) <= CGRectGetMinY(plays) && CGRectContainsRect(cell.bounds, plays));
+        if (!CGRectContainsRect(cell.bounds, heading) || CGRectGetMaxY(heading) > CGRectGetMinY(credit) ||
+            CGRectGetMaxY(credit) > CGRectGetMinY(plays) || !CGRectContainsRect(cell.bounds, plays))
+            HARNESS_FAIL(@"%.0fpt row %@ heading %@ credit %@ plays %@", pointSize, NSStringFromCGRect(cell.bounds),
+                         NSStringFromCGRect(heading), NSStringFromCGRect(credit), NSStringFromCGRect(plays));
         return @[[NSValue valueWithCGRect:cell.bounds], [NSValue valueWithCGRect:heading],
                  [NSValue valueWithCGRect:credit], [NSValue valueWithCGRect:plays],
                  [NSValue valueWithCGRect:saved], [NSValue valueWithCGRect:more]];
@@ -338,7 +349,17 @@ static void checkCrowded(UIView *page) {
         UIView *row = heart.superview;
         UILabel *count = find(row, UILabel.class);
         if (lateCount) HARNESS_CHECK(!count);
-        else first = geometry(list);
+        else {
+            geometry(list);
+            HARNESS_CHECK(!SGFlag(SGRKeyAlbumTrackNumbers, NO) && !SGEnabled(SGRKeyAlbumHideTrackArtists));
+            HARNESS_CHECK(inner.window && !cell.layer.needsLayout);
+            download.hidden = NO;
+            [inner addSubview:download];
+            HARNESS_CHECK(cell.layer.needsLayout);
+            [list layoutIfNeeded];
+            CGRect icon = [download convertRect:download.bounds toView:row];
+            HARNESS_CHECK(CGRectGetMaxX(icon) + 4 == CGRectGetMinX(menu.frame) && CGRectGetMidY(icon) == CGRectGetMidY(row.bounds));
+        }
         menu.accessibilityIdentifier = known;
         heart.hidden = badge.hidden = download.hidden = NO;
         [row setNeedsLayout];
@@ -346,7 +367,8 @@ static void checkCrowded(UIView *page) {
         [list layoutIfNeeded];
         printf("Crowded album lateCount=%d cell=%lu row=%lu title=%lu height=%.1f\n", lateCount, (unsigned long)passes,
                (unsigned long)rowPasses, (unsigned long)titlePasses, cell.bounds.size.height);
-        HARNESS_CHECK([geometry(list) isEqual:first]);
+        if (!lateCount) first = geometry(list);
+        else HARNESS_CHECK([geometry(list) isEqual:first]);
     }
     __block UICollectionView *current = list;
     NSArray *sizes = @[@13, @17, @13];
@@ -484,6 +506,18 @@ static void check(UIView *page) {
     HARNESS_CHECK([title convertRect:title.bounds toView:row].origin.x == (numbers ? 36 : 16));
     HARNESS_CHECK(CGRectGetMaxX([artist convertRect:artist.bounds toView:row]) < count.frame.origin.x);
 
+    CGRect beforeDownload = count.frame;
+    UIView *download = child(line, UIView.class, CGRectMake(0, 4, 14, 14), @"Components.UI.DownloadIcon");
+    [line setNeedsLayout];
+    [line layoutIfNeeded];
+    [cell layoutIfNeeded];
+    CGRect arrow = [download convertRect:download.bounds toView:row];
+    HARNESS_CHECK(CGRectGetMaxX(arrow) + 4 == CGRectGetMinX(menu.frame) && CGRectGetMidY(arrow) == 32);
+    HARNESS_CHECK(count.superview && count.numberOfLines == 1 && CGRectGetMaxX(count.frame) <= CGRectGetMinX(arrow) - 4);
+    [download removeFromSuperview];
+    [cell layoutIfNeeded];
+    HARNESS_CHECK(CGRectEqualToRect(count.frame, beforeDownload) && CGAffineTransformIsIdentity(download.transform));
+
     UICollectionViewLayoutAttributes *natural = [layoutSpec layoutAttributesForItemAtIndexPath:path];
     HARNESS_CHECK([cell preferredLayoutAttributesFittingAttributes:natural].size.height == 64);
     box.clipsToBounds = line.clipsToBounds = YES;
@@ -587,6 +621,27 @@ static void check(UIView *page) {
         artist.text = @"Guest";
         layout(cell);
         HARNESS_CHECK(artist.alpha == 1 && CGAffineTransformIsIdentity(title.transform) && CGRectEqualToRect(title.frame, box.bounds));
+        CGPoint baseline = line.center;
+        CGFloat (^creditGap)(void) = ^CGFloat {
+            return CGRectGetMinY([artist convertRect:artist.bounds toView:row]) - CGRectGetMaxY([title convertRect:title.bounds toView:row]);
+        };
+        CGFloat gap = creditGap();
+        HARNESS_CHECK(gap == 4);
+        for (NSString *song in @[@"One Of The Girls\n(with JENNIE, Lily Rose Depp)", @"Fill The Void\n(with Lily Rose Depp,\nRamsey)"]) {
+            title.text = song;
+            layout(cell);
+            CGFloat growth = title.bounds.size.height - box.bounds.size.height;
+            HARNESS_CHECK(growth > 0 && fabs(creditGap() - gap) <= 1);
+            line.center = CGPointMake(baseline.x, baseline.y + growth);
+            [line setNeedsLayout];
+            [line layoutIfNeeded];
+            [cell layoutIfNeeded];
+            HARNESS_CHECK(fabs(creditGap() - gap) <= 1);
+            line.center = baseline;
+        }
+        title.text = @"Brief";
+        layout(cell);
+        HARNESS_CHECK(title.numberOfLines == 1 && fabs(creditGap() - gap) <= 1 && CGAffineTransformIsIdentity(line.transform));
         artist.text = @"Artist";
         title.text = longSong;
         layout(cell);
@@ -609,6 +664,10 @@ static void check(UIView *page) {
         }];
         signal.hidden = NO;
         SGRFixturePlayingTrack(rtl ? @"spotify:track:0000000000000000000002" : firstURI);
+        artist.text = @"Artist, Guest";
+        artist.frame = CGRectMake(rtl ? 0 : 16, 0, line.bounds.size.width - 16, 20);
+        download.frame = CGRectMake(rtl ? line.bounds.size.width - 14 : 0, 3, 14, 14);
+        [line addSubview:download];
         title.attributedText = playing;
         layout(cell);
         CGRect text = [title convertRect:title.bounds toView:row];
@@ -616,6 +675,26 @@ static void check(UIView *page) {
         HARNESS_CHECK(title.numberOfLines == 0 && title.bounds.size.height >= [title sizeThatFits:CGSizeMake(text.size.width, CGFLOAT_MAX)].height);
         HARNESS_CHECK(rtl ? CGRectGetMaxX(text) - applied.firstLineHeadIndent == 324 : CGRectGetMinX(text) + applied.firstLineHeadIndent == 36);
         HARNESS_CHECK(rtl ? CGRectGetMaxX(text) - applied.headIndent == 324 : CGRectGetMinX(text) + applied.headIndent == 36);
+        CGRect guest = [artist convertRect:artist.bounds toView:row];
+        if (artist.alpha != 1 || (rtl ? CGRectGetMaxX(guest) != 324 : CGRectGetMinX(guest) != 36))
+            HARNESS_FAIL(@"Playing guest RTL=%d alpha=%.1f title %@ guest %@ line %@ shift %@", rtl, artist.alpha,
+                         NSStringFromCGRect(text), NSStringFromCGRect(guest), NSStringFromCGRect(line.frame), NSStringFromCGAffineTransform(artist.transform));
+        HARNESS_CHECK(rtl ? CGRectGetMaxX(guest) < CGRectGetMinX(number.frame) : CGRectGetMinX(guest) > CGRectGetMaxX(number.frame));
+        CGFloat gap = CGRectGetMinY(guest) - CGRectGetMaxY(text);
+        CGFloat middle = CGRectGetMinY(text) + 11;
+        CGPoint top = box.center, bottom = line.center;
+        box.center = CGPointMake(top.x, top.y - 9);
+        line.center = CGPointMake(bottom.x, bottom.y + 12);
+        layout(cell);
+        CGRect settled = [title convertRect:title.bounds toView:row];
+        CGRect moved = [artist convertRect:artist.bounds toView:row];
+        HARNESS_CHECK(gap == 4 && fabs(CGRectGetMinY(moved) - CGRectGetMaxY(settled) - gap) <= 1);
+        HARNESS_CHECK(CGRectGetMinY(settled) == CGRectGetMinY(text) && fabs(CGRectGetMidY(number.frame) - middle) <= .5);
+        UIView *playingMark = bars ? find(row, SGRPlayingBarsView.class) : signal;
+        HARNESS_CHECK(playingMark && fabs(CGRectGetMidY([playingMark convertRect:playingMark.bounds toView:row]) - middle) <= .5);
+        box.center = top;
+        line.center = bottom;
+        [download removeFromSuperview];
         signal.hidden = YES;
         SGRFixturePlayingTrack(nil);
         if (!rtl) {

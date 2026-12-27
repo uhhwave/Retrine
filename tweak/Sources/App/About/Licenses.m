@@ -1,6 +1,7 @@
 // Mod > Licenses: the mod's own license, then each third-party one the build ships code under, in full,
 // since the MIT license asks for its text to travel with every copy.
 #import "Core/SGCore.h"
+#import "Core/SGVisualMode.h"
 #import "Settings/SGPageStyle.h"
 #import "About.h"
 
@@ -29,7 +30,33 @@ static NSString *const kZlib =
     @"original software.\n\n"
     @"3. This notice may not be removed or altered from any source distribution.";
 
+static UIViewController *photoCreditsPage(NSString *title) {
+    NSBundle *bundle = SGResourceBundle();
+    NSMutableArray *photos = [NSMutableArray array], *stills = [NSMutableArray array], *terms = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (NSInteger i = 1; i < SGModeCount; ++i) {
+        NSDictionary *entry = SGModePhotoCredit(bundle, (SGVisualMode)i);
+        if (!entry) continue;
+        if (entry[@"archive"]) {
+            [stills addObject:SGLinkRow(entry[@"title"], entry[@"archive"], entry[@"source"])];
+            continue;
+        }
+        NSString *byline = [NSString stringWithFormat:@"%@ · %@", entry[@"artist"], entry[@"license"]];
+        [photos addObject:SGLinkRow(entry[@"title"], byline, entry[@"source"])];
+        if (![seen containsObject:entry[@"terms"]]) {
+            [seen addObject:entry[@"terms"]];
+            [terms addObject:SGLinkRow(entry[@"license"], nil, entry[@"terms"])];
+        }
+    }
+    return [[SGModPage alloc] initWithTitle:title
+        intro:SGL(@"settings.visual_mode.photo_info", @"Tap an image title to open its source. Film and TV stills are credited separately from the open-source code.")
+        sections:@[SGSection(nil, photos),
+                   SGSection(SGL(@"settings.player.landscape.cinema", @"Cinema"), stills),
+                   SGSection(SGL(@"settings.mod.licenses.title", @"Licenses"), terms)] footer:nil];
+}
+
 UIViewController *SGLicensesPage(void) {
+    NSString *photos = SGL(@"settings.visual_mode.photos", @"Wallpaper credits");
     // Keep the existing localization key for the license shared with upstream.
     NSString *gpl = SGL(@"settings.mod.licenses.vitrine.subtitle", @"GNU General Public License v3.0");
     SGModRow *mod = SGLinkRow(@"Retrine", gpl, @"https://www.gnu.org/licenses/gpl-3.0.html");
@@ -49,6 +76,7 @@ UIViewController *SGLicensesPage(void) {
     SGModRow *stemsVoice = SGLinkRow(SGL(@"settings.mod.licenses.stems.title", @"Karaoke's instruments model"), SGL(@"settings.mod.licenses.stems.subtitle", @"SCNet · MIT License"), @"https://github.com/starrytong/SCNet");
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.mod.licenses.title", @"Licenses") intro:SGL(@"settings.mod.licenses.intro", @"The mod's own license, and the code from others it includes.") sections:@[
         SGSection(nil, @[mod, upstream, original]),
+        SGSection(nil, @[SGWithSymbol(SGPageRow(photos, ^UIViewController *{ return photoCreditsPage(photos); }), @"photo.on.rectangle")]),
         SGNotedSection(nil, @[eevee], SGL(@"settings.mod.licenses.eevee.note", @"By whoeevee (whoeevee/EeveeSpotify), under the GNU General Public License v3.0, as Retrine is.\n\n"
                                       @"Ported from it, on the Premium, ads & privacy page: Hide ads (the ad services kept from starting, "
                                       @"ad components taken out of Home and Search, ad sections out of the feeds, ad requests answered empty), "

@@ -4,6 +4,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SRC=${SRC:-$(cd "$HERE/../../tweak/Sources" && pwd)}
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/home-following.XXXXXX")
 trap 'rm -rf "$OUT"' EXIT
+sh "$HERE/releases.sh"
 APP="$OUT/Following.app"
 mkdir -p "$APP/Contents/MacOS"
 LOGOS="${THEOS:-$HOME/theos}/bin/logos.pl"
@@ -26,13 +27,15 @@ cc() {
 cc -DSGRHomeTopPicksShowAll=unusedShowAll -DSGRHomeArtworkSlots=unusedSlots -DSGRHomeLook=unusedLook -DSGRedesignAvailable=unusedAvailability -DSGGlassPaneKind=unusedPane \
     -c "$HERE/../home-podcasts/stubs.m" -o "$OUT/glass.o"
 cc "$HERE/check.m" "$HERE/../scene.m" "$OUT/glass.o" "$OUT/HomeHeader.m" "$OUT/HomeSections.m" "$SRC/Redesigned/Home/HomeShelves.m" \
-    "$SRC/Redesigned/Home/HomeFollowing.m" "$SRC/Redesigned/Artist/ReleaseCard.m" \
+    "$SRC/Redesigned/Home/HomeFollowing.m" "$SRC/Redesigned/Artist/ReleaseCard.m" "$SRC/Redesigned/Artist/ArtistHiddenReleases.m" \
     "$SRC/Shared/SpotifyMetadata/SGSpotifyReleases.m" "$SRC/Shared/AdBlock/Protobuf.m" \
     -I"$OUT" "$OUT/HomeHeadings.m" "$OUT/HomeTopPicks.m" \
     "$HERE/playing-colour.m" "$HERE/../shared/bars-player.m" "$SRC/Redesigned/Kit/SGRPlayingColour.m" \
     "$SRC/Redesigned/Kit/SGRStretchHero.m" "$SRC/Redesigned/Kit/SGRHeroVeil.m" \
     "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Redesigned/Kit/SGRPalette.m" \
     "$SRC/Core/SGLocalize.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGPrefs.m" \
+    "$SRC/Redesigned/Home/HomeCinema.m" \
+    "$SRC/Core/SGVisualMode.m" "$SRC/Redesigned/Kit/SGRModeCover.m" "$SRC/Core/SGAccentWash.m" "$SRC/Core/SGPageWash.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework CoreText -framework Foundation \
     "$HERE/../catalyst-start.c" -o "$APP/Contents/MacOS/Following"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -61,3 +64,4 @@ following -spotifyglass.redesign.home.playingColor YES
 following -harness.lookOff YES -spotifyglass.redesign.home.look NO
 following -spotifyglass.redesign.home.topPicks NO
 following -spotifyglass.redesign.home.hide.shortcuts YES -spotifyglass.redesign.home.topPicksHeading YES
+sh "$HERE/../launch-catalyst.sh" "$APP" 'PASS Focus shelf menu' --args -spotifyglass.redesign.home.layout 2

@@ -8,6 +8,8 @@
 //
 // Failures are logged and exit nonzero; "all passed" exits 0.
 #import <UIKit/UIKit.h>
+#import "Core/SGDataRoot.h"
+#import "Core/SGViewTree.h"
 #import "Shared/AudioEffects/AudioEffects.h"
 #import "Shared/AudioEffects/AudioEffectsPage.h"
 #import "Shared/AudioEffects/AudioEffectsPresets.h"
@@ -185,8 +187,64 @@ static void checkOutputPicker(void) {
     });
 }
 
+enum { Output, Remembered, Search, NoneRow, Message, Results };
+
+static UISearchBar *checkSearchSpacing(UITableView *table, CGRect above, NSInteger below) {
+    UISearchBar *bar = (id)SGFirstView(table, ^BOOL(UIView *v) { return [v isKindOfClass:UISearchBar.class]; });
+    UIView *form = SGFirstView(table, ^BOOL(UIView *v) { return [v isKindOfClass:UISegmentedControl.class]; });
+    UIView *row = [table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:below]];
+    HARNESS_CHECK(bar.searchTextField.window && form.window && row.window);
+    CGRect field = SGFrameIn(bar.searchTextField, table);
+    HARNESS_CHECK(!CGRectIsEmpty(field) && !CGRectIsEmpty(above) && !CGRectIsEmpty(form.bounds));
+    CGRect search = CGRectUnion(field, SGFrameIn(bar, table));
+    CGRect filter = SGFrameIn(form, table);
+    CGFloat top = CGRectGetMinY(search) - CGRectGetMaxY(above);
+    CGFloat middle = CGRectGetMinY(filter) - CGRectGetMaxY(search);
+    CGFloat bottom = CGRectGetMinY(SGFrameIn(row, table)) - CGRectGetMaxY(filter);
+    NSLog(@"[harness] headphone gaps (pt): above %.1f, between %.1f, below %.1f", top, middle, bottom);
+    HARNESS_CHECK(top >= 12 && middle >= 8 && bottom >= 12);
+    return bar;
+}
+
 - (void)run {
     checkOutputPicker();
+    NSURL *folder = [SGDataRoot(NSCachesDirectory) URLByAppendingPathComponent:@"AutoEq" isDirectory:YES];
+    HARNESS_CHECK([NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil]);
+    NSURL *index = [folder URLByAppendingPathComponent:@"INDEX.md"];
+    HARNESS_CHECK([@"- [Test](./Test) by Harness" writeToURL:index atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    UITableViewController *page = (id)SGDSPHeadphonesPage();
+    [self.nav pushViewController:page animated:NO];
+    UITableView *table = page.tableView;
+    HarnessWhen(@"loaded headphone list", ^BOOL {
+        return table.window && ![table numberOfRowsInSection:Message] && [table numberOfRowsInSection:Results] == 1;
+    }, ^{
+        HARNESS_CHECK([NSFileManager.defaultManager removeItemAtURL:index error:nil]);
+        NSIndexPath *remembered = [NSIndexPath indexPathForRow:0 inSection:Remembered];
+        HARNESS_CHECK([table numberOfRowsInSection:Remembered] == 1);
+        [table scrollToRowAtIndexPath:remembered atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+        [table layoutIfNeeded];
+        UIView *card = [table cellForRowAtIndexPath:remembered];
+        HARNESS_CHECK(card.window);
+        checkSearchSpacing(table, SGFrameIn(card, table), NoneRow);
+
+        SGAutoEqForgetOutput(SGAutoEqOutputUID());
+        [table layoutIfNeeded];
+        HARNESS_CHECK(![table numberOfRowsInSection:Remembered]);
+        UISearchBar *bar = checkSearchSpacing(table, [table rectForFooterInSection:Output], NoneRow);
+        bar.text = @"Test";
+        [bar.delegate searchBar:bar textDidChange:bar.text];
+        HarnessWhen(@"headphone search results", ^BOOL {
+            return ![table numberOfRowsInSection:NoneRow] && ![table numberOfRowsInSection:Output];
+        }, ^{
+            [table layoutIfNeeded];
+            checkSearchSpacing(table, SGFrameIn(table.tableHeaderView, table), Results);
+            [self.nav popViewControllerAnimated:NO];
+            [self checkSave];
+        });
+    });
+}
+
+- (void)checkSave {
     [self round:nil done:^(BOOL pageFreed, BOOL alertFreed) {
         HARNESS_CHECK(alertFreed);
         HARNESS_CHECK(pageFreed);

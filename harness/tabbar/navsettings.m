@@ -26,7 +26,8 @@ void SGShaderPortImport(BOOL forBar, dispatch_block_t refreshed) { HARNESS_FAIL(
 void SGRShaderElements(UIView *host, SGPortFrame *frame, SGPortRenderer *renderer) {}
 BOOL SGRShaderHostVisible(UIView *host, SGShaderPortSpot spot) { return YES; }
 void SGRNeedSpectrumReader(BOOL need) {}
-uint64_t SGRShaderSound(uint64_t previous, float bands[SGPortBands], float spectrum[128], float wave[256]) { return 0; }
+void SGRShaderDetailReader(BOOL need, BOOL power, BOOL waveform) {}
+uint64_t SGRShaderSound(uint64_t previous, float bands[SGPortBands], float spectrum[128], float wave[256], float keys[12]) { return 0; }
 AVPlayerItem *SGRShaderMotionItem(void) { return nil; }
 void SGPortOwnField(UIView *shader, UIView *field) {}
 void SGPortCoverChanged(UIView *field) {}
@@ -238,6 +239,19 @@ static void checkTints(UITableView *table, UIView *preview, UIView *root, UINavi
     puts("PASS independent glass tints, preview and reset with shader");
 }
 
+void SGHarnessInstallRail(void) {
+    NSString *source = @"#include <metal_stdlib>\nusing namespace metal;\n"
+        "struct Frame {float4 railPress;};"
+        "vertex float4 port_vertex(uint i [[vertex_id]]) {return float4(float2((i<<1)&2u,i&2u)*2-1,0,1);}"
+        "fragment float4 port_fragment(constant Frame& f [[buffer(0)]]) {return float4(.1f+.1f*f.railPress.z);}";
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"shader":@{@"id":@"layers",@"name":@"Layer test",@"msl":source,
+        @"manifest":@{@"kind":@"tabbar",@"layers":@[@"behind",@"glass",@"front"]}}} options:0 error:nil];
+    NSString *file = [SGShaderPortImportDir() stringByAppendingPathComponent:@"layers.json"];
+    HARNESS_CHECK([data writeToFile:file atomically:YES]);
+    SGShaderPortReloadLibrary();
+    HARNESS_AWAIT(!SGShaderPortLibraryLoading());
+}
+
 static void adjustBackdrop(UITableView *table, UIView *preview, UIView *root, UINavigationController *nav) {
     UIView *live = backdrop(root), *sample = backdrop(preview);
     CGFloat liveHeight = live.bounds.size.height, sampleHeight = sample.bounds.size.height;
@@ -246,16 +260,16 @@ static void adjustBackdrop(UITableView *table, UIView *preview, UIView *root, UI
     NSIndexPath *shaderPath = [NSIndexPath indexPathForRow:5 inSection:3];
     HARNESS_CHECK([table.dataSource tableView:table cellForRowAtIndexPath:shaderPath].accessoryType == UITableViewCellAccessoryDisclosureIndicator);
     HARNESS_CHECK(!plateIn(root,SGPlateBehind));
+    SGHarnessInstallRail();
     HARNESS_AWAIT(!nav.transitionCoordinator);
     [table.delegate tableView:table didSelectRowAtIndexPath:shaderPath];
     HARNESS_AWAIT(!nav.transitionCoordinator && nav.topViewController.view.window);
     SGModPage *picker = (id)nav.topViewController;
     HARNESS_CHECK([picker isKindOfClass:SGModPage.class] && [picker.title isEqual:@"Tab bar shader"]);
-    HARNESS_AWAIT(picker.sections.lastObject.rows.count >= 6);
-    SGModRow *tide = picker.sections.lastObject.rows[2];
-    HARNESS_CHECK([tide.title isEqual:@"Tidal rings"]);
-    tide.action();
-    HARNESS_CHECK(tide.checked());
+    HARNESS_AWAIT([[picker.sections.lastObject.rows valueForKey:@"title"] containsObject:@"Layer test"]);
+    SGModRow *layers = picker.sections.lastObject.rows[[[picker.sections.lastObject.rows valueForKey:@"title"] indexOfObject:@"Layer test"]];
+    layers.action();
+    HARNESS_CHECK(layers.checked());
     [nav popViewControllerAnimated:NO];
     HARNESS_AWAIT(!nav.transitionCoordinator && table.window);
     [root layoutIfNeeded];

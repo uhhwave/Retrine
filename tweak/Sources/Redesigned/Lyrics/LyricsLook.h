@@ -66,6 +66,7 @@ void SGRResetLyricsColors(void);
 UIColor *SGRLyricsVoiceColor(SGRLyricsVoice voice, SGRLyricsColorMode mode, BOOL contrast);
 UIColor *SGRLyricsLineColor(SGKaraokeLine *line, BOOL backing, BOOL duet, SGRLyricsColorMode mode, BOOL contrast);
 #define SGRKeyLyricsRhymes @"spotifyglass.redesign.lyrics.rhymes"
+extern NSNotificationName const SGRLyricsRhymesDidChangeNotification;
 typedef NS_ENUM(NSUInteger, SGRLyricsDrawingStyle) {
     SGRLyricsDrawingAppleMusic,
     SGRLyricsDrawingAurora,
@@ -84,6 +85,7 @@ UIViewController *SGRLyricsStylesSettingsPage(void);
 
 SGRLyricsLook SGRLyricsLookNow(void);
 void SGRSetLyricsLook(SGRLyricsLook look, id changer);
+void SGRResetLyricsLook(id changer);
 
 // The words' size in the lyrics in the player (PlayerLyrics.x) and the
 // landscape screen and full-screen lyrics (PlayerLandscape.x, KaraokePage.x), the look's size. Each place's choice is
@@ -123,3 +125,4 @@ NSArray<SGKaraokeLine *> *SGRLyricsSampleLinesWithExtras(void);
 // and their sliders in a sheet, then `sections`.
 @class SGModSection;
 UIViewController *SGRLyricsSettingsPage(NSString *title, NSArray<SGModSection *> *sections);
+void SGRPresentLyricsStyleSheet(UIViewController *owner);

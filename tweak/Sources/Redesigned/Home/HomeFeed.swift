@@ -19,6 +19,24 @@
 // On a different layout Top picks goes by the headings on screen. Main thread only.
 import UIKit
 
+// Open Spotify's generic dictionary without bridging or reflecting every item on the main thread.
+private protocol HomeItems {
+    func entry(for identifier: Any) -> Any?
+}
+
+extension Dictionary: HomeItems {
+    fileprivate func entry(for identifier: Any) -> Any? {
+        guard let key = identifier as? Key else { return nil }
+        return self[key]
+    }
+}
+
+extension NSDictionary: HomeItems {
+    fileprivate func entry(for identifier: Any) -> Any? {
+        object(forKey: identifier)
+    }
+}
+
 @objc(SGRHomeFeed)
 final class SGRHomeFeed: NSObject {
     private struct FieldKey: Hashable { let owner: ObjectIdentifier; let name: String }
@@ -65,11 +83,10 @@ final class SGRHomeFeed: NSObject {
         return [small, text[large].trimmingCharacters(in: .whitespaces)]
     }
 
-    private static func parts(props: Any) -> [String]? {
-        let structure = Mirror(reflecting: props)
-        guard structure.displayStyle == .enum, let payload = structure.children.first?.value,
-              let heading = some(child(payload, "heading")),
-              Mirror(reflecting: heading).displayStyle == .enum, let fields = Mirror(reflecting: heading).children.first?.value,
+    private static func parts(payload: Any) -> [String]? {
+        guard let heading = some(child(payload, "heading")) else { return nil }
+        let structure = Mirror(reflecting: heading)
+        guard structure.displayStyle == .enum, let fields = structure.children.first?.value,
               let text = child(fields, "text") as? String else { return nil }
         return parts(text: text, large: some(child(fields, "enrichedTextRange")) as? Range<String.Index>)
     }
@@ -115,14 +132,9 @@ final class SGRHomeFeed: NSObject {
         }
         guard let snapshot,
               let sections = child(snapshot, "sections"),
-              let items = child(snapshot, "items") else { return nil }
-        var byItem: [AnyHashable: Any] = [:]
-        let entries = Mirror(reflecting: items), sectionList = Mirror(reflecting: sections)
-        guard entries.displayStyle == .dictionary, sectionList.displayStyle == .collection else { return nil }
-        for pair in entries.children {
-            let both = Mirror(reflecting: pair.value).children.map(\.value)
-            if both.count == 2, let item = both[0] as? AnyHashable { byItem[item] = both[1] }
-        }
+              let items = child(snapshot, "items") as? HomeItems else { return nil }
+        let sectionList = Mirror(reflecting: sections)
+        guard sectionList.displayStyle == .collection else { return nil }
         let firstItems: [Any?] = identifiers?.map { $0 } ?? sectionList.children.map {
             child($0.value, "items").flatMap {
                 let list = Mirror(reflecting: $0)
@@ -131,12 +143,12 @@ final class SGRHomeFeed: NSObject {
         }
         var fridayIDs = Set<String>()
         let headings = firstItems.map { identifier -> Any in
-            guard let first = identifier as? AnyHashable,
-                  let entry = byItem[first], let item = child(entry, "item"),
-                  let configuration = child(item, "configuration"), let props = child(configuration, "props"),
-                  Mirror(reflecting: props).displayStyle == .enum else { return NSNull() }
-            let element = Mirror(reflecting: props).children.first
-            var result: [Any] = [element?.label ?? "", parts(props: props) ?? []]
+            guard let first = identifier, let entry = items.entry(for: first), let item = child(entry, "item"),
+                  let configuration = child(item, "configuration"), let props = child(configuration, "props") else { return NSNull() }
+            let structure = Mirror(reflecting: props)
+            guard structure.displayStyle == .enum else { return NSNull() }
+            let element = structure.children.first
+            var result: [Any] = [element?.label ?? "", element.flatMap { parts(payload: $0.value) } ?? []]
             if wanted != nil, let element, let id = some(child(element.value, "sectionID")) as? String, !id.isEmpty {
                 if element.label == "fullBleedBanner" {
                     result.append(id)

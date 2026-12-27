@@ -91,6 +91,8 @@ static void pinHeroDisplayScale(Class heroClass) {
 - (void)sgr_installMotion:(NSURL *)file background:(UIColor *)background;
 - (void)sgr_dropMotion;
 - (void)setBesideFrame:(CGRect)frame;
+- (void)setSquare:(CGRect)square;
+- (void)takeShadowFrom:(UIView *)cover;
 - (CGRect)sgr_coverArea;
 @end
 
@@ -1814,17 +1816,70 @@ static void checkDisc(UIWindow *window, dispatch_block_t done) {
         checkMovieCapture(clip, disc, 0.86, @"animated disc", ^{
             setAlbumLaunchFlag(SGRKeyAlbumDiscVideo, NO, NO);
             layoutAlbumFixture(f);
-            checkMovieCapture(clip, hero, 0.5, @"animated full-width cover", ^{
-                HARNESS_CHECK(disc.hidden && hero.dissolves);
-                setAlbumLaunchFlag(SGRKeyAlbumDiscVideo, YES, NO);
-                layoutAlbumFixture(f);
-                checkViewer();
-            });
+            // Start this surface at green on the already attached output. The disc resumes at blue,
+            // and a loop replica can start playing before its video output has attached.
+            AVPlayer *player = [clip valueForKey:@"player"];
+            HARNESS_CHECK(player);
+            [clip updateVisible:YES active:YES mayPlay:NO];
+            [player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    HARNESS_CHECK(finished);
+                    [clip updateVisible:YES active:YES mayPlay:YES];
+                    checkMovieCapture(clip, hero, 0.5, @"animated full-width cover", ^{
+                        HARNESS_CHECK(disc.hidden && hero.dissolves);
+                        setAlbumLaunchFlag(SGRKeyAlbumDiscVideo, YES, NO);
+                        layoutAlbumFixture(f);
+                        checkViewer();
+                    });
+                });
+            }];
         });
     });
 }
 
+static void checkCardShadow(UIWindow *window) {
+    setAlbumLaunchFlag(SGRKeyAlbumFullCover, NO, NO);
+    Page p = makePage(solidRedCover());
+    p.page.traitOverrides.displayScale = kRenderScale;
+    CGRect square = CGRectMake(68, 152, 266, 266);
+    [p.hero setSquare:square];
+    p.source.layer.shadowOpacity = 0.45;
+    p.source.layer.shadowRadius = 10;
+    p.source.layer.shadowOffset = CGSizeMake(0, 6);
+    [p.hero takeShadowFrom:p.source];
+    [p.hero layoutIfNeeded];
+    UIView *artwork = [p.hero valueForKey:@"artwork"];
+    CALayer *shadow = [p.hero valueForKey:@"shadow"];
+    HARNESS_CHECK(CGRectEqualToRect(shadow.frame, square) && !p.hero.clipsToBounds && artwork.clipsToBounds);
+    HARNESS_CHECK(CGRectGetMaxY(square) == CGRectGetMaxY(p.hero.frame) - 12);
+
+    // Layer renderInContext: omits Core Animation's shadow. Sample the composited view.
+    UIView *backing = [[UIView alloc] initWithFrame:p.page.bounds];
+    backing.traitOverrides.displayScale = kRenderScale;
+    backing.backgroundColor = UIColor.whiteColor;
+    [window addSubview:backing];
+    [backing addSubview:p.hero];
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = kRenderScale;
+    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:backing.bounds format:format];
+    UIImage *shot = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        HARNESS_CHECK([backing drawViewHierarchyInRect:backing.bounds afterScreenUpdates:YES]);
+    }];
+    [backing removeFromSuperview];
+    size_t edge = 12 * kRenderScale, rows = 32 * kRenderScale;
+    NSData *strip = pixels(1, rows, kRenderScale, ^(CGContextRef c) {
+        [shot drawAtPoint:CGPointMake(-CGRectGetMidX(square), -CGRectGetMaxY(square))];
+    });
+    const uint8_t *rgba = strip.bytes;
+    int before = rgba[4 * (edge - 1)], after = rgba[4 * edge], far = rgba[4 * (rows - 1)];
+    if (after >= far || before > after || after - before > 5)
+        HARNESS_FAIL(@"Card shadow over white across hero edge: %d → %d, tail %d", before, after, far);
+    setAlbumLaunchFlag(SGRKeyAlbumFullCover, YES, NO);
+}
+
 static void checkTemplatePages(UIWindow *window) {
+    checkCardShadow(window);
     setAlbumLaunchFlag(SGRKeyAlbumDisc, YES, NO);
     pinHeroDisplayScale(NSClassFromString(@"SGRAlbumHero"));
     AlbumPageFixture f = makeAlbumPageFixture(solidRedCover());

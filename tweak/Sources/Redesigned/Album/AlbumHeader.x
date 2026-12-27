@@ -27,6 +27,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreImage/CoreImage.h>
 #import "Core/SGCore.h"
+#import "Redesigned/Kit/SGRModeFinish.h"
 #import "Settings/SGPageStyle.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRPass.h"
@@ -51,6 +52,9 @@
 #import "Album.h"
 #import "AlbumNotes.h"
 #import "AlbumCountdown.h"
+#import "Redesigned/Artist/ArtistReleaseOverrides.h"
+#import "Redesigned/Artist/Artist.h"
+#import "Redesigned/Artist/ArtistLogoEffect.h"
 #import "AlbumSpotifyCounts.h"
 #import "Redesigned/ContextMenu/PageURI.h"
 #import "SGRCoverBeside.h"
@@ -541,7 +545,6 @@ static char kScrollContext;
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     _chrome = CGRectNull;
-    self.clipsToBounds = YES;
     self.accessibilityTraits = UIAccessibilityTraitButton | UIAccessibilityTraitImage;
     self.accessibilityLabel = SGL(@"settings.album.cover_viewer.cover", @"Album cover");
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(sgr_tapped:)];
@@ -978,6 +981,7 @@ static NSString *discMotionHold(void) {
     BOOL roundCover = _pageStyle == SGRPageRound;
     CGFloat radius = roundCover ? card.size.width / 2 : _disc ? kSleeveRadius : SGRRadiusHeaderCover;
     if ((beside && !sidewaysDisc) || _fullCover) {
+        SGRModeRemoveReflection(_extension ?: _picture);
         (_extension ?: _picture).layer.cornerRadius = 0;
         if (beside) {
             self.content.transform = CGAffineTransformIdentity;
@@ -994,6 +998,10 @@ static NSString *discMotionHold(void) {
         holder.layer.cornerRadius = radius;
         holder.layer.cornerCurve = roundCover ? kCACornerCurveCircular : kCACornerCurveContinuous;
         holder.clipsToBounds = YES;
+        if (SGCurrentVisualMode() && !_disc) {
+            SGRModeFinishCover(holder);
+            radius = holder.layer.cornerRadius;
+        }
         if (_extension) _picture.frame = _extension.bounds;
         _shadow.hidden = bleeds;
     }
@@ -1013,6 +1021,10 @@ static NSString *discMotionHold(void) {
     } else {
         _render.hidden = NO;
     }
+    // Clip the media, not the card's shadow (a sibling of the artwork with a disc).
+    BOOL castsShadow = !_shadow.hidden && _shadow.shadowOpacity > 0;
+    self.clipsToBounds = !castsShadow;
+    _artwork.clipsToBounds = castsShadow;
     [self sgr_fitVeil];
     [_veil artDidLayOut];
     [CATransaction commit];
@@ -2192,14 +2204,15 @@ static NSArray *albumCoverPrefs(void) {
     return @[@(SGRPageStyleFor(SGRKeyAlbumHeaderStyle)), @(SGHidden(SGRKeyAlbumDisc)),
              @(SGRAlbumDiscStyle()), @(SGHidden(SGRKeyAlbumDiscVideo)),
              @(SGEnabled(SGRKeyAlbumDiscShine)), @(SGEnabled(SGRKeyAlbumDiscEntrance)),
-             @(SGRMotionPreference()), @(SGEnabled(SGRKeyAlbumMotion))];
+             @(SGRMotionPreference()), @(SGEnabled(SGRKeyAlbumMotion)),
+             @(SGRAlbumLogoEffect()), @(SGEnabled(SGRKeyArtistLogoTilt))];
 }
 
 // Redraw open albums when their header settings change.
 // The defaults post their change on the writing thread: taken to main, where the headers are.
 static void followHeaderPrefs(UIView *header) {
     static NSHashTable<UIView *> *headers;
-    static BOOL shown, fullCover, compact, genre, countdown, downloadMenu;
+    static BOOL shown, fullCover, compact, genre, countdown, downloadMenu, hideType, hideYear;
     static NSArray *coverPrefs;
     static SGRAlbumNotesPlace notes;
     static dispatch_once_t once;
@@ -2213,6 +2226,16 @@ static void followHeaderPrefs(UIView *header) {
         genre = SGFlag(SGRKeyAlbumGenre, NO);
         countdown = SGEnabled(SGRKeyAlbumCountdown);
         downloadMenu = SGFlag(SGKeyAlbumDownloadMenu, NO);
+        hideType = SGHidden(SGRKeyAlbumHideType);
+        hideYear = SGHidden(SGRKeyAlbumHideYear);
+        [NSNotificationCenter.defaultCenter addObserverForName:SGRArtistReleaseOverridesDidChange object:nil queue:nil
+                                                    usingBlock:^(NSNotification *note) {
+            for (UIView *known in headers.allObjects) {
+                UIView *page = SGRAlbumPageOf(known);
+                if (page && ![known.accessibilityIdentifier isEqual:kPrereleaseHeaderID] &&
+                    SGSpotifyValidURI(headerURI(known, page), @"album")) applyHeader(known, page);
+            }
+        }];
         [NSNotificationCenter.defaultCenter addObserverForName:SGRAlbumReleaseDateDidChange object:nil queue:nil
                                                     usingBlock:^(NSNotification *note) {
             if (!countdown) return;
@@ -2231,8 +2254,9 @@ static void followHeaderPrefs(UIView *header) {
                 BOOL concise = SGFlag(SGRKeyAlbumCompactMetadata, NO), prefix = SGFlag(SGRKeyAlbumGenre, NO);
                 BOOL timer = SGEnabled(SGRKeyAlbumCountdown);
                 BOOL move = SGFlag(SGKeyAlbumDownloadMenu, NO);
+                BOOL noType = SGHidden(SGRKeyAlbumHideType), noYear = SGHidden(SGRKeyAlbumHideYear);
                 NSArray *prefs = albumCoverPrefs();
-                if (on == shown && full == fullCover && [prefs isEqual:coverPrefs] && place == notes && compact == concise && genre == prefix && timer == countdown && move == downloadMenu) return;
+                if (on == shown && full == fullCover && [prefs isEqual:coverPrefs] && place == notes && compact == concise && genre == prefix && timer == countdown && move == downloadMenu && hideType == noType && hideYear == noYear) return;
                 coverPrefs = prefs;
                 downloadMenu = move;
                 countdown = timer;
@@ -2241,6 +2265,8 @@ static void followHeaderPrefs(UIView *header) {
                 shown = on;
                 fullCover = full;
                 notes = place;
+                hideType = noType;
+                hideYear = noYear;
                 for (UIView *known in headers.allObjects) {
                     if ([known.accessibilityIdentifier isEqual:kPrereleaseHeaderID]) {
                         applyPrerelease(known);
@@ -2302,11 +2328,13 @@ static SGRHeaderInfo *applyInfo(UIView *header, UIView *page, UIView *headerItem
     NSString *albumURI = SGSpotifyValidURI(uri, @"album") ? uri : nil;
     SGRAlbumNotesUpdate(header, page, *artist, *album, albumURI);
     SGRAlbumCountdownUpdate(page, headerItem, uri, *parts, SGRAlbumKnownReleaseDate(albumURI));
+    if (albumURI) *parts = SGRReleaseMetadata(*parts, SGRAlbumReleaseOverride(albumURI));
     UIFont *font = !measureBeside && SGFlag(SGRKeyAlbumGenre, NO) ?
         SGCategoryCappedFont(UIFontTextStyleFootnote, UIFontWeightSemibold, UIContentSizeCategoryAccessibilityMedium) : nil;
     if (show || local) [info showTitle:*album creator:*artist length:SGRAlbumJoinedMetadata(*parts, page) ?: (local ? @" " : nil) about:nil];
     else displayAlbumInfo(info, page, *album, *artist, *parts, font, info.leading ? info.bounds.size.width : SGRHeaderTextWidth(room.size.width));
     SGRBindAlbumLogo(info, albumURI, *album, *artist);
+    SGRLogoEffectApply(info, albumURI ? SGRAlbumLogoEffect() : SGRLogoEffectOff);
     // The line as it reads, without the accessibility label to fall back on: no line, no row loses its artist.
     SGRAlbumSetArtist(page, show || local ? nil : line);
     // And the title, for the rows to find their plays by.

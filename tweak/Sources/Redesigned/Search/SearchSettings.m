@@ -5,6 +5,7 @@
 // (Kit/SGRPagePreview.h) that follows the first three.
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
+#import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Search.h"
@@ -118,13 +119,17 @@ static SGRPagePreview *searchPreview(NSString *videosName, NSString *otherName, 
     [card addTabBarShowing:SGRPreviewTabSearch];
 
     card.state = ^id<NSObject> {
-        return @[@(SGEnabled(SGRKeySearchHideWatchFeeds)), @(SGEnabled(SGRKeySearchHideOther)), @(SGEnabled(SGRKeySearchGlassCards))];
+        return @[@(SGEnabled(SGRKeySearchHideWatchFeeds)), @(SGEnabled(SGRKeySearchHideOther)),
+                 @(SGEnabled(SGRKeySearchGlassCards)), @(SGEnabled(SGRKeySearchGlow)),
+                 @(SGRSearchHidesKind(SGRSearchContentGenre))];
     };
     card.apply = ^(SGRPagePreview *preview, NSArray<NSNumber *> *state) {
         [preview setPart:videos shown:!state[0].boolValue];
         [preview setPart:promo shown:!state[1].boolValue];
         if (onGlass != state[2].boolValue) [preview revealPart:cards];
         onGlass = state[2].boolValue;
+        preview.topTint = state[3].boolValue ? [SGRAccent() colorWithAlphaComponent:0.22] : nil;
+        [preview setPart:cards shown:!state[4].boolValue];
         cards.accessibilityLabel = onGlass ? glassName : cardsName;
     };
     return card;
@@ -142,18 +147,24 @@ NSArray<SGModSection *> *SGRSearchSections(void) {
     NSString *otherName = SGL(@"settings.search_tab.hide.other.title", @"Everything else");
     NSString *cardsName = SGL(@"settings.search_tab.cards.header", @"Category cards");
     NSString *glassName = SGL(@"settings.search_tab.glass_cards.title", @"Tinted glass");
+    SGModRow *suggestions = SGAppliesAtOnce(SGSearchIdentified(SGChoiceRow(SGL(@"settings.search_tab.suggestions.title", @"Suggestions"),
+        SGL(@"settings.search_tab.suggestions.subtitle", @"How live autocomplete suggestions appear while typing"),
+        SGRKeySearchSuggestions, @[
+            SGL(@"settings.search_tab.suggestions.chips", @"Chips"),
+            SGL(@"settings.search_tab.suggestions.rows", @"Rows"),
+            SGL(@"common.off", @"Off"),
+        ], SGRSearchSuggestionsModeNow()), SGRKeySearchSuggestions));
+    suggestions.chosen = ^(NSInteger index) {
+        SGSetEnabled(SGRKeySearchCompletion, index == SGRSearchSuggestionsChips);
+    };
     return @[
-        SGNotedSection(SGL(@"settings.search_tab.hide.header", @"Hide on Search"), @[
-            SGSwitchRow(videosName, SGL(@"settings.search_tab.hide.watch_feeds.subtitle", @"Playlists you can watch, Explore episodes for you"),
-                        SGRKeySearchHideWatchFeeds),
-            SGSwitchRow(otherName, SGL(@"settings.search_tab.hide.other.subtitle", @"Promos and any other section Spotify sends"),
-                        SGRKeySearchHideOther),
-        ], SGL(@"settings.search_tab.hide.note", @"The category cards always stay.")),
-        SGSection(cardsName, @[
-            SGSwitchRow(glassName, SGL(@"settings.search_tab.glass_cards.subtitle", @"Each card as Liquid Glass in its own color. Off, the cards are Spotify's own."),
-                        SGRKeySearchGlassCards),
-        ]),
         SGSection(SGL(@"settings.search_tab.header.header", @"Header"), @[
+            SGAppliesAtOnce(SGSwitchRow(SGL(@"settings.search_tab.glow.title", @"Search glow"),
+                        SGL(@"settings.search_tab.glow.subtitle", @"Subtle ambient glow behind the search bar"),
+                        SGRKeySearchGlow)),
+            SGAppliesAtOnce(SGOptionRow(SGL(@"settings.search_tab.opens_keyboard.title", @"Open keyboard with Search tab"),
+                        SGL(@"settings.search_tab.opens_keyboard.subtitle", @"Focus the search bar automatically when opening the Search tab"),
+                        SGRKeySearchOpensKeyboard)),
             SGAppliesAtOnce(SGOptionRow(SGL(@"settings.search_tab.spotify_codes.title", @"Spotify Codes"),
                         SGL(@"settings.search_tab.spotify_codes.subtitle", @"Spotify's camera beside the avatar, to scan a Spotify Code"),
                         SGRKeySearchSpotifyCodes)),
@@ -165,9 +176,30 @@ NSArray<SGModSection *> *SGRSearchSections(void) {
             SGSwitchRow(SGL(@"settings.search_tab.top_card.title", @"Top result card"),
                         SGL(@"settings.search_tab.top_card.subtitle", @"The first search result stands out as a card"),
                         SGRKeySearchTopCard),
-            SGSwitchRow(SGL(@"settings.search_tab.completion.title", @"Search completion"),
-                        SGL(@"settings.search_tab.completion.subtitle", @"The likeliest search completes what you type, the others are a row of pills"),
-                        SGRKeySearchCompletion),
+            suggestions,
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.search_tab.hide.recents.title", @"Recent searches"),
+                        nil, SGRKeySearchHideRecents)),
+        ]),
+        SGNotedSection(SGL(@"settings.search_tab.content.header", @"Show in Search"), @[
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.search_tab.hide.songs.title", @"Songs"), nil, SGRKeySearchHideSongs)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.search_tab.hide.artists.title", @"Artists"), nil, SGRKeySearchHideArtists)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.search_tab.hide.albums.title", @"Albums"), nil, SGRKeySearchHideAlbums)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.search_tab.hide.playlists.title", @"Playlists"), nil, SGRKeySearchHidePlaylists)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.search_tab.hide.podcasts.title", @"Podcasts"), nil, SGRKeySearchHidePodcasts)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.search_tab.hide.audiobooks.title", @"Audiobooks"), nil, SGRKeySearchHideAudiobooks)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.search_tab.hide.profiles.title", @"Profiles"), nil, SGRKeySearchHideProfiles)),
+            SGShownRow(SGL(@"settings.search_tab.hide.genres.title", @"Browse categories"), nil, SGRKeySearchHideGenres),
+            SGShownRow(SGL(@"settings.search_tab.hide.cards.title", @"Featured and editorial cards"), nil, SGRKeySearchHideCards),
+        ], SGL(@"settings.search_tab.content.note", @"Podcasts and Audiobooks follow your Home setting until changed here.")),
+        SGNotedSection(SGL(@"settings.search_tab.hide.header", @"Hide on Search"), @[
+            SGSwitchRow(videosName, SGL(@"settings.search_tab.hide.watch_feeds.subtitle", @"Playlists you can watch, Explore episodes for you"),
+                        SGRKeySearchHideWatchFeeds),
+            SGSwitchRow(otherName, SGL(@"settings.search_tab.hide.other.subtitle", @"Promos and any other section Spotify sends"),
+                        SGRKeySearchHideOther),
+        ], SGL(@"settings.search_tab.hide.note", @"The category cards always stay.")),
+        SGSection(cardsName, @[
+            SGSwitchRow(glassName, SGL(@"settings.search_tab.glass_cards.subtitle", @"Each card as Liquid Glass in its own color. Off, the cards are Spotify's own."),
+                        SGRKeySearchGlassCards),
         ]),
     ];
 }

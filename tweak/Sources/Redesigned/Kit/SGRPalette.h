@@ -26,6 +26,7 @@ typedef struct {
     // at 55% of the height, and transparent from 55% down to the bottom, so the field color
     // under it shows through with no edge.
     CGSize backdropSize;
+    BOOL fullBleed;
     // The colors of a moving field (SGRFlow.h): the artwork's main color in each quarter and overall.
     BOOL flow;
     // The field color from the artwork's main color (the one +tintForImage: finds) rather than its bottom

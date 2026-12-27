@@ -18,7 +18,7 @@ if [ -n "$CACHE_KEY" ] && [ -d "$CACHE_KEY" ]; then
 fi
 mkdir -p "$OUT/gen" "$OUT/ArtistHarness.app"
 
-for f in Redesigned/Artist/ArtistField.x Redesigned/Artist/ArtistHeader.x Redesigned/Artist/ArtistSections.x Shared/ArtistProfile/SGArtistFollow.x Redesigned/Home/HomeHeadings.x Redesigned/Kit/SGRHeaderAppearance.x Redesigned/Kit/SGRPageLayout.x Redesigned/Kit/SGRScrolledTitle.x; do
+for f in App/ArtistReleases.x Redesigned/Artist/ArtistField.x Redesigned/Artist/ArtistHeader.x Redesigned/Artist/ArtistSections.x Shared/ArtistProfile/SGArtistFollow.x Redesigned/Home/HomeHeadings.x Redesigned/Kit/SGRHeaderAppearance.x Redesigned/Kit/SGRPageLayout.x Redesigned/Kit/SGRScrolledTitle.x; do
     name=$(basename "$f" .x)
     source="$SRC/$f"
     if [ "$name" = ArtistHeader ] && [ -n "${HARNESS_HEADER_SOURCE:-}" ]; then source="$HARNESS_HEADER_SOURCE"; fi
@@ -31,7 +31,8 @@ done
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 SWIFT_TARGET=$(uname -m)-apple-ios17.0-simulator
 xcrun swiftc -target "$SWIFT_TARGET" -sdk "$SDK" -parse-as-library -emit-object -wmo -module-name RetrineFields \
-    "$SRC/Shared/AlbumQueue/AlbumPage.swift" "$SRC/Redesigned/Artist/ArtistReleaseRow.swift" -o "$OUT/gen/fields.o"
+    "$SRC/Shared/AlbumQueue/AlbumPage.swift" "$SRC/Shared/ArtistProfile/SGArtistIdentity.swift" \
+    "$SRC/Redesigned/Artist/ArtistReleaseRow.swift" -o "$OUT/gen/fields.o"
 # The release rows' models under Spotify's module names, one module each.
 for module in CreatorPages_CreatorPageImpl:creator CreatorPages_ReleasesPageImpl:releases; do
     xcrun swiftc -target "$SWIFT_TARGET" -sdk "$SDK" -parse-as-library -emit-object -module-name "${module%%:*}" \
@@ -47,8 +48,10 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$(dirname "$0")/main.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/stubs.m" "$(dirname "$0")/../tabbar/touch.m" -framework IOKit \
     "$OUT"/gen/*.m "$OUT"/gen/*.o "$SRC/Redesigned/Artist/ArtistHiddenReleases.m" \
     "$SRC/Redesigned/Artist/ArtistDiscography.m" "$SRC/Redesigned/Artist/ArtistReleaseOverrides.m" \
+    "$SRC/Shared/ArtistProfile/SGArtistIdentity.m" "$SRC/Shared/ArtistProfile/SGArtistAIBadge.m" "$SRC/Redesigned/Kit/SGRPass.m" \
     "$SRC/Shared/LocalFiles/LocalMusicIndex.m" "$SRC/Shared/LocalFiles/LocalMusicCache.m" \
     "$SRC/Shared/SpotifyMetadata/SGSpotifyReleases.m" "$SRC/Redesigned/Artist/ReleaseCard.m" \
+    "$SRC/Core/SGVisualMode.m" "$SRC/Redesigned/Kit/SGRModeCover.m" \
     -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/iphonesimulator" -L"$SDK/usr/lib/swift" \
     "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" "$(dirname "$0")/../shared/bars-player.m" \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGGlass.m \
@@ -67,6 +70,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Redesigned/Kit/SGRLogoPicture.m "$SRC"/Redesigned/Kit/SGRLogoMotion.m "$SRC"/Redesigned/Kit/SGRLogoTrim.m \
     "$SRC"/Redesigned/ArtworkStudio/SGRArtworkBinding.m \
     "$SRC"/Shared/AnimatedArtwork/SGArtistLogos.m "$SRC"/Shared/AnimatedArtwork/SGArtistLogoMedia.m \
+    "$SRC"/Shared/AnimatedArtwork/SGFanart.m "$SRC"/Shared/AnimatedArtwork/SGFanartKey.m "$SRC"/Core/SGKeychain.m -framework Security \
     "$SRC"/Shared/ArtworkManager/SGArtworkStudio.m "$SRC"/Shared/ArtworkManager/SGArtworkRender.m \
     "$SRC"/Shared/ArtworkManager/SGArtworkItems.m "$SRC"/Shared/ArtworkManager/SGFolderCovers.m "$SRC"/Shared/AnimatedArtwork/SGCoverMedia.m \
     -framework PhotosUI -framework UniformTypeIdentifiers -framework ImageIO -lz \

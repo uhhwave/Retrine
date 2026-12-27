@@ -2,8 +2,10 @@
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SleepTimer.h"
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
+#import "song-reply.h"
 
 static SGSpotifyMetadataReply chapterReply;
+static dispatch_block_t giveSong;
 static SGSleepTimerMode timerMode;
 
 id SGPlayer(void) { return nil; }
@@ -16,6 +18,11 @@ void SGSleepTimerNoteNativeCleared(void) {}
 
 dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotifyMetadataReply done) {
     NSArray *entity = SGPBParse(SGPBFirst(SGPBParse(body), 2).payload);
+    NSString *uri = SGPBText(SGPBFirst(entity, 1));
+    if ([uri hasPrefix:@"spotify:track:"]) {
+        giveSong = ^{ done(songReply(uri, [uri isEqual:SGPlayerState().track.URI] ? @"Leader" : @"A"), 200, nil); };
+        return ^{ giveSong = nil; };
+    }
     check([path isEqual:SGSpotifyExtendedMetadataPath] && [SGPBText(SGPBFirst(entity, 1)) isEqual:SGPlayerState().track.URI],
           @"sheet requested chapters for the playing episode");
     chapterReply = [done copy];

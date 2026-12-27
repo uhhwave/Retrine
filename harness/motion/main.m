@@ -175,10 +175,13 @@ int main(int argc, const char **argv) {
     @autoreleasepool {
         printf("the cut\n");
         check(CGSizeEqualToSize(SGMotionClipCut(CGSizeMake(720, 1280), 0.75), CGSizeMake(720, 960)), @"a 9:16 Canvas to 3:4 keeps its width");
+        check(CGSizeEqualToSize(SGMotionClipCut(CGSizeMake(406, 720), 0.75), CGSizeMake(402, 536)), @"406-wide Canvas keeps exact 3:4");
+        check(CGSizeEqualToSize(SGMotionClipCut(CGSizeMake(404, 720), 0.75), CGSizeMake(402, 536)), @"404-wide Canvas keeps exact 3:4");
+        check(CGSizeEqualToSize(SGMotionClipCut(CGSizeMake(608, 1080), 0.75), CGSizeMake(606, 808)), @"608-wide Canvas keeps exact 3:4");
         check(CGSizeEqualToSize(SGMotionClipCut(CGSizeMake(1000, 1000), 0.75), CGSizeMake(750, 1000)), @"a square to 3:4 keeps its height");
         check(CGSizeEqualToSize(SGMotionClipCut(CGSizeMake(720, 1280), 1), CGSizeMake(720, 720)), @"a 9:16 Canvas to 1:1");
-        CGSize odd = SGMotionClipCut(CGSizeMake(721, 1281), 0.75);
-        check((int)odd.width % 2 == 0 && (int)odd.height % 2 == 0 && odd.width <= 721 && odd.height <= 1281, @"odd sides come out even, inside the picture");
+        check(CGSizeEqualToSize(SGMotionClipCut(CGSizeMake(721, 1281), 1), CGSizeMake(720, 720)), @"odd sides yield an even square");
+        check(CGSizeEqualToSize(SGMotionClipCut(CGSizeMake(5, 8), 0.75), CGSizeZero), @"no complete even 3:4 unit fits");
         check(CGSizeEqualToSize(SGMotionClipCut(CGSizeZero, 0.75), CGSizeZero), @"no picture, no cut");
 
         NSString *here = [[NSString stringWithUTF8String:argv[0]] stringByDeletingLastPathComponent];
@@ -244,6 +247,18 @@ int main(int argc, const char **argv) {
         check(![NSFileManager.defaultManager fileExistsAtPath:[cut URLByAppendingPathExtension:@"partial"].path], @"no partial file left");
         check(!SGMotionClipShape([folder URLByAppendingPathComponent:@"missing.mp4"], 0.75, [folder URLByAppendingPathComponent:@"none.mp4"]),
               @"a file that is not there is not cut");
+
+        NSURL *narrow = [folder URLByAppendingPathComponent:@"canvas-406.mp4"];
+        NSURL *narrowCut = [folder URLByAppendingPathComponent:@"canvas-406-cut.mp4"];
+        [NSFileManager.defaultManager removeItemAtURL:narrowCut error:nil];
+        check(writeBands(narrow, CGSizeMake(406, 720), 30, CGAffineTransformIdentity, NO) &&
+              SGMotionClipShape(narrow, 0.75, narrowCut), @"encode a 406-wide Canvas");
+        CGSize shown = shownSize(videoOf(narrowCut));
+        check(shown.width == 402 && shown.width * 4 == shown.height * 3 && framesIn(narrowCut) == 30,
+              [NSString stringWithFormat:@"exact 3:4 with all frames (%@)", NSStringFromSize(shown)]);
+        check(colourAt(narrowCut, 0.08) == 'r' && colourAt(narrowCut, 0.21) == 'g' &&
+              colourAt(narrowCut, 0.79) == 'g' && colourAt(narrowCut, 0.92) == 'b',
+              @"the 406-wide cut crops both ends equally rather than squeezing the bands");
 
         printf("a Canvas stored on its side\n");
         NSURL *side = [folder URLByAppendingPathComponent:@"canvas-side.mp4"], *sideCut = [folder URLByAppendingPathComponent:@"canvas-side-3x4.mp4"];

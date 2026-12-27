@@ -10,7 +10,7 @@ static const NSTimeInterval kSecondTap = 0.3;
 
 // One list for every place, so with nothing set a tap and a pass of the bar read one empty setting.
 static NSString *const kPlace = @"place";
-static NSString *const kKinds[] = {@"double", @"hold"};
+static NSString *const kKinds[] = {@"double", @"hold", @"swipeUp", @"swipeSide"};
 
 static BOOL known(NSInteger action) {
     return (action > SGGestureNothing && action <= SGGestureLike) || action == SGTapSearch || action == SGTapQueue || action == SGTapLyrics;
@@ -26,7 +26,7 @@ static NSArray<NSDictionary *> *parsed(void) {
     for (NSDictionary *entry in [NSUserDefaults.standardUserDefaults arrayForKey:SGKeyTapActions]) {
         if (![entry isKindOfClass:NSDictionary.class] || ![entry[kPlace] isKindOfClass:NSString.class]) continue;
         NSMutableDictionary *kept = [NSMutableDictionary dictionaryWithObject:entry[kPlace] forKey:kPlace];
-        for (NSUInteger kind = SGTapDouble; kind <= SGTapHold; kind++) {
+        for (NSUInteger kind = SGTapDouble; kind <= SGTapSwipeSide; kind++) {
             NSNumber *action = entry[kKinds[kind]];
             if (isAction(action) && known(action.integerValue)) kept[kKinds[kind]] = action;
         }
@@ -65,8 +65,14 @@ BOOL SGTapTakesHold(NSString *place) {
     return ![place isEqualToString:@"tab:home"];
 }
 
+BOOL SGTapTakesSwipeSide(NSString *place) {
+    return ![place isEqualToString:SGTapNowPlayingBar];
+}
+
 NSInteger SGTapPickedOf(NSString *place, SGTapKind kind) {
-    if (!place || (kind == SGTapHold && !SGTapTakesHold(place))) return SGGestureNothing;
+    if (!place || kind < SGTapDouble || kind > SGTapSwipeSide) return SGGestureNothing;
+    if (kind == SGTapHold && !SGTapTakesHold(place)) return SGGestureNothing;
+    if (kind == SGTapSwipeSide && !SGTapTakesSwipeSide(place)) return SGGestureNothing;
     for (NSDictionary *entry in stored()) {
         if ([entry[kPlace] isEqual:place]) return [entry[kKinds[kind]] integerValue];
     }
@@ -79,6 +85,7 @@ NSInteger SGTapActionOf(NSString *place, SGTapKind kind) {
 }
 
 void SGSetTapAction(NSString *place, SGTapKind kind, NSInteger action) {
+    if (!place || kind < SGTapDouble || kind > SGTapSwipeSide) return;
     NSMutableArray<NSDictionary *> *entries = [NSMutableArray array];
     NSMutableDictionary *mine = [NSMutableDictionary dictionaryWithObject:place forKey:kPlace];
     for (NSDictionary *entry in stored()) {

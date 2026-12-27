@@ -18,6 +18,7 @@ run() {
 }
 if [ "${HARNESS_DEVICE_PHASE:-}" != ipad ]; then
     check com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro
+    run 'PASS credits artist dispatch' credits
     run 'PASS drag after stock shrink' stock-shrink
     run 'PASS organizer drafts and empty-group drag' organizer
     run 'PASS navbar preview split geometry' navbar verify

@@ -35,7 +35,7 @@ static UIImage *backdropCover(void) {
 
 enum { kBackdropWidthPixels = 160, kBackdropHeightPixels = 400 };
 
-static BOOL backdropMatches(UIImage *image) {
+static BOOL backdropMatches(UIImage *image, BOOL fullBleed) {
     CGImageRef backdrop = image.CGImage;
     if (!backdrop || CGImageGetWidth(backdrop) != kBackdropWidthPixels || CGImageGetHeight(backdrop) != kBackdropHeightPixels) {
         fprintf(stderr, "FAIL: backdrop must be 160x400 pixels\n");
@@ -61,7 +61,7 @@ static BOOL backdropMatches(UIImage *image) {
         NSUInteger y = row.unsignedIntegerValue;
         double position = (y + 0.5) / kBackdropHeightPixels;
         double dim = 0.25 + (0.55 - 0.25) * MIN(position / 0.55, 1.0);
-        double alpha = position <= 0.55 ? 1.0 : (1.0 - position) / (1.0 - 0.55);
+        double alpha = fullBleed || position <= 0.55 ? 1.0 : (1.0 - position) / (1.0 - 0.55);
         double expected[] = {(1.0 - dim) * alpha, (1.0 - dim) * alpha, (1.0 - dim) * alpha, alpha};
         for (NSNumber *column in @[@0, @79, @159]) {
             NSUInteger x = column.unsignedIntegerValue;
@@ -149,15 +149,17 @@ int main(void) {
                 done++;
             }];
         }
-        [SGRPalette paletteForImage:backdropCover() request:(SGRPaletteRequest){.backdropSize = {kBackdropWidthPixels, kBackdropHeightPixels}}
-            completion:^(SGRPalette *palette) {
-                if (!backdropMatches(palette.backdrop)) fails++;
+        for (NSNumber *full in @[@NO, @YES]) {
+            SGRPaletteRequest request = {.backdropSize = {kBackdropWidthPixels, kBackdropHeightPixels}, .fullBleed = full.boolValue};
+            [SGRPalette paletteForImage:backdropCover() request:request completion:^(SGRPalette *palette) {
+                if (!backdropMatches(palette.backdrop, full.boolValue)) fails++;
                 done++;
             }];
+        }
         NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:45];
-        while (done < 3 && limit.timeIntervalSinceNow > 0)
+        while (done < 4 && limit.timeIntervalSinceNow > 0)
             [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-        if (done != 3) { fprintf(stderr, "FAIL: received %d of 3 palette completions\n", done); return 1; }
+        if (done != 4) { fprintf(stderr, "FAIL: received %d of 4 palette completions\n", done); return 1; }
         printf(fails ? "FAIL\n" : "PASS\n");
         return fails;
     }

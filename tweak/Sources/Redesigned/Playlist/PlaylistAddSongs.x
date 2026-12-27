@@ -43,7 +43,7 @@ static void styleRow(UICollectionViewCell *cell, UIView *row) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    if (!SGBelowiOS26() && !SGHidden(SGRKeyGlassAddButtons)) return;
+    if (!SGBelowiOS26() && !SGEnabled(SGRKeyGlassAddButtons)) return;
     SGRPassView(NSClassFromString(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell"), ^(UIView *cell) {
         if (!cell.window) return;
         static char key;

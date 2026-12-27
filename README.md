@@ -164,7 +164,7 @@ Retrine의 UI, Retrine 설정, **Retrine에서 열기** Safari 확장 프로그�
 
 | 항목 | 지원 범위 |
 |---|---|
-| **Spotify** | **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, **9.2.6**(배포 및 Pixie 기준 버전), **9.2.10**(실험적 호환 버전)의 복호화된 IPA를 지원합니다. 다른 버전에서도 빌드 시 IPA를 검사해 Pixie와 WireGuard를 자동으로 맞추며, 검증을 통과하지 못하면 빌드를 중단합니다. 지원 목록에 없는 버전에서는 경고를 표시하지만 앱 실행을 막지는 않습니다. |
+| **Spotify** | **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, **9.2.6**, **9.2.10**(배포 및 Pixie 기준 버전)의 복호화된 IPA를 지원합니다. 다른 버전에서도 빌드 시 IPA를 검사해 Pixie와 WireGuard를 자동으로 맞추며, 검증을 통과하지 못하면 빌드를 중단합니다. 지원 목록에 없는 버전에서는 경고를 표시하지만 앱 실행을 막지는 않습니다. |
 | **재설계 화면 · 잠금 화면 전체 화면 아트워크** | **iOS 26 이상** |
 | **Spotify 기본 화면** | iOS 16.1 이상 |
 | **Live Activity** | iOS 17 이상 |
@@ -174,7 +174,7 @@ Retrine은 버전마다 바뀌는 Spotify 내부 클래스를 후킹하므로, �
 
 ## 직접 빌드하기
 
-지원 버전의 복호화된 Spotify IPA가 필요합니다. Spotify 9.2.6을 기본 설정으로 빌드하면 `retrine-<version>-pixie.ipa`가 생성되며, 이를 SideStore, Feather 등 원하는 서명 도구로 서명해 설치합니다.
+지원 버전의 복호화된 Spotify IPA가 필요합니다. Spotify 9.2.10을 기본 설정으로 빌드하면 `retrine-<version>-pixie.ipa`가 생성되며, 이를 SideStore, Feather 등 원하는 서명 도구로 서명해 설치합니다.
 
 릴리스에는 `.deb`도 포함하지 않습니다. 트윅만 수동으로 주입하면 재설계 화면에 필요한 앱 패치(글래스 탭 바), Live Activity, 백그라운드 음악 햅틱, Connect 로컬 기기 검색이 빠지기 때문입니다. 반드시 IPA로 빌드하세요.
 
@@ -214,10 +214,10 @@ uv tool install "cyan @ git+https://github.com/asdfzxcvbn/pyzule-rw"
 - **WireGuard:** 기본 IPA 빌드에 포함되며, `WireGuard/go.mod`에 고정된 Go 버전이 정확히 필요합니다. `WIREGUARD=0`으로 빌드하면 제외되며 Go도 필요 없습니다.
 - **Clover 셰이더:** 기본 빌드에 포함되는 셰이더는 [SpyGdev/Clover](https://github.com/SpyGdev/Clover/tree/c259ed9d9b3ccd7a41011f5e074bc5ec5693838c)(GPL-3.0)를 기반으로 합니다. 소스 빌드에는 Rust, Cargo와 `aarch64-apple-ios` 타깃이 필요하며, `CLOVER=0`으로 빌드하면 Clover와 Rust 없이 빌드할 수 있습니다. 사전 빌드 키트에는 Clover가 포함됩니다.
 
-복호화된 `.ipa`를 `ipa/`에 넣고(`Spotify-9.2.6.ipa`가 있으면 우선 사용하며, 다른 파일은 `IPA=`로 지정) 아래 명령을 실행합니다.
+복호화된 `.ipa`를 `ipa/`에 넣고(`Spotify-9.2.10.ipa`가 있으면 우선 사용하며, 다른 파일은 `IPA=`로 지정) 아래 명령을 실행합니다.
 
 ```sh
-make release                 # 9.2.6: out/retrine-<version>-pixie.ipa
+make release                 # 9.2.10: out/retrine-<version>-pixie.ipa
 make release PIXIE=0         # Pixie 제외: out/retrine-<version>.ipa
 make release NO_PLUGINS=1    # 앱 확장 모두 제거
 make install                 # 빌드 후 본인 인증서로 서명해 기기에 설치
@@ -287,7 +287,7 @@ IPA에는 Pixie의 네이티브 다운로드 관리자가 기본으로 포함되
 
 - **9.2.0 · 9.2.2:** 다운로드, 앱 재시작 후 유지, 삭제를 실기기에서 확인했습니다. 9.2.2에서는 앨범 다운로드, 오프라인 재생, M4A·Ogg 내보내기도 확인했습니다.
 - **9.2.4 · 9.2.6:** 곡 다운로드와 9.2.6의 내보내기·오프라인 재생·재시작 유지를 실기기에서 확인했습니다.
-- **9.2.10(실험적 호환):** 제한·예약 필드가 포인터로 바뀌어 프로필과 런타임 어댑터를 거기에 맞췄습니다. 실기기에서 다운로드와 비행기 모드 오프라인 재생을 확인했으며, 콜드 스타트 후 오프라인 재생과 내보내기는 아직 확인하지 않았습니다.
+- **9.2.10(기준 버전):** 제한·예약 필드가 포인터로 바뀌어 프로필과 런타임 어댑터를 거기에 맞췄습니다. 실기기에서 다운로드와 비행기 모드 오프라인 재생을 확인했으며, 콜드 스타트 후 오프라인 재생과 내보내기는 아직 확인하지 않았습니다.
 - 장기 오프라인 라이선스 갱신은 아직 검증되지 않았습니다.
 
 지원 빌드와 세부 제한 사항: [docs/pixie.md](docs/pixie.md) (영문)

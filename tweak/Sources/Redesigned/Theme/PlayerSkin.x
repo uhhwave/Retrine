@@ -60,7 +60,7 @@ BOOL SGRPlayerSkinFits(void) {
 }
 
 static UIViewController *presentedOver(UIView *view) {
-    Class container = NSClassFromString(@"_TtC23NowPlaying_ViewPageImpl26NowPlayingOverlayContainer");
+    Class container = SGClassOnce(NSClassFromString(@"_TtC23NowPlaying_ViewPageImpl26NowPlayingOverlayContainer"));
     for (UIResponder *owner = view; owner; owner = owner.nextResponder) {
         if ([owner isKindOfClass:container]) return (UIViewController *)owner;
     }

@@ -28,7 +28,7 @@ spec.loader.exec_module(planner)
 
 receipt_snapshots = planner.receipt_snapshots
 REGISTRY = {h["name"]: h for h in planner.HARNESSES}
-LOCALES = ("en", "ko", "es", "vi", "ru", "zh-Hans", "cs", "uk", "pl", "it")
+LOCALES = ("en", "ko", "es", "vi", "ru", "zh-Hans", "cs", "uk", "pl", "it", "zh-Hant")
 
 
 def locale_table(locale):
@@ -834,8 +834,8 @@ class BuildInputSelection(unittest.TestCase):
         ])
 
     def test_tier_manifest_matches_selected_matrix(self):
-        registered = 190
-        for tier, count in (("full", 182), ("weekly", registered)):
+        registered = 197
+        for tier, count in (("full", 189), ("weekly", registered)):
             with self.subTest(tier=tier), TemporaryDirectory() as tmp, \
                     patch.object(planner, "build_index", return_value=self.index), redirect_stdout(io.StringIO()) as out:
                 path = Path(tmp) / "output"
@@ -881,7 +881,7 @@ class BuildInputSelection(unittest.TestCase):
     def test_locale_inputs(self):
         readers = {
             "en": ["SponsorBlock screens", "Update page"],
-            "ko": ["Artist hidden releases", "SponsorBlock screens", "Update page"],
+            "ko": ["Artist hidden releases", "Clover shaders", "SponsorBlock screens", "Update page"],
             "uk": ["Artist hidden releases", "SponsorBlock screens"],
         }
         for locale in LOCALES:

@@ -19,6 +19,8 @@
 // <transliterations><transliteration xml:lang="ja-Latn"><text for="L1"><span begin=…>zenbu</span> …
 #import "LyricsSources.h"
 
+static NSString *translationLanguage(NSArray<NSString *> *languages, BOOL any);
+
 // A begin or end: seconds ("1.241"), minutes ("0:01.241"), hours ("1:02:03.456"), or a clock value
 // with a unit after it ("1.5s", "500ms"). Negative on a value that is none of these.
 static NSInteger msOfClock(NSString *clock) {
@@ -125,6 +127,9 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
 // By language, in the order the document lists them, then by the key of the line.
 @property (nonatomic, strong) NSMutableArray<NSString *> *translationLanguages, *pronunciationLanguages;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, SGTTMLText *> *> *translations, *pronunciations;
+@property (nonatomic) BOOL translated;   // a translation, in the head or in a line, in any language
+@property (nonatomic) BOOL anyTranslation;   // take one in any language, with "Any" on the Lyrics page
+@property (nonatomic) BOOL unnamed;   // a translation taken names no language
 @end
 
 @implementation SGTTMLReader {
@@ -266,8 +271,12 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
         if (_elementDepth < _annotationDepth) {
             NSString *text = [_annotation stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (text.length && _isTranslation) {
-                NSString *wanted = SGLyricsTranslationLanguage();
-                if (!self.top.translation && (!wanted.length || SGLyricsTranslationMatches(_annotationLanguage, wanted))) {
+                self.translated = YES;
+                BOOL allowed = _annotationLanguage.length
+                    ? translationLanguage(@[_annotationLanguage], _anyTranslation) != nil
+                    : !SGLyricsTranslationLanguage();
+                if (!self.top.translation && allowed) {
+                    if (!_annotationLanguage.length) self.unnamed = YES;
                     self.top.translation = text;
                     self.top.language = _annotationLanguage;
                 }
@@ -402,6 +411,7 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
     BOOL translation = _reading == SGTTMLPartTranslation;
     NSMutableArray<NSString *> *languages = translation ? _translationLanguages : _pronunciationLanguages;
     NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, SGTTMLText *> *> *byLanguage = translation ? _translations : _pronunciations;
+    if (translation) self.translated = YES;
     if (!byLanguage[_language]) {
         byLanguage[_language] = [NSMutableDictionary dictionary];
         [languages addObject:_language];
@@ -421,10 +431,9 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
 
 #pragma mark - what the head adds to the lines
 
-// The translation the Lyrics page asks for: the one in that language, whichever the region ("en"
-// takes "en-US"), and none in any other; with no language asked for, the first the document has.
-static NSString *translationLanguage(NSArray<NSString *> *languages, NSString *wanted) {
-    if (!wanted.length) return languages.firstObject;
+// The one of the languages that is the wanted one, whichever the region ("en" takes "en-US") and for Chinese the script asked for,
+// and none in any other.
+static NSString *languageLike(NSString *wanted, NSArray<NSString *> *languages) {
     for (NSString *language in languages) {
         if ([language caseInsensitiveCompare:wanted] == NSOrderedSame) return language;
     }
@@ -432,6 +441,20 @@ static NSString *translationLanguage(NSArray<NSString *> *languages, NSString *w
         if (SGLyricsTranslationMatches(language, wanted)) return language;
     }
     return nil;
+}
+
+// The language to take the translation in: the Lyrics page's, or with "Any" the first of the iPhone's the document has. One that
+// names no language ("") comes last there, and is looked at once the lines are read (SGKaraokeDropForeignTranslations). `any`
+// takes the document's first whatever it is.
+static NSString *translationLanguage(NSArray<NSString *> *languages, BOOL any) {
+    NSString *chosen = SGLyricsTranslationLanguage();
+    if (chosen.length) return languageLike(chosen, languages);
+    if (any) return languages.firstObject;
+    for (NSString *own in NSLocale.preferredLanguages) {
+        NSString *language = languageLike(own, languages);
+        if (language) return language;
+    }
+    return [languages containsObject:@""] ? @"" : nil;
 }
 
 // A pronunciation in the Latin alphabet over any other ("ja-Latn" before "ja-Hira").
@@ -601,8 +624,8 @@ NSArray<SGKaraokeLine *> *SGLyricsMergeTiming(NSArray<SGKaraokeLine *> *shown, N
 }
 
 static void addHead(SGTTMLReader *reader) {
-    NSString *wanted = SGLyricsTranslationLanguage();
-    NSString *translated = translationLanguage(reader.translationLanguages, wanted);
+    NSString *translated = translationLanguage(reader.translationLanguages, reader.anyTranslation);
+    if (translated && !translated.length) reader.unnamed = YES;
     NSString *spelt = pronunciationLanguage(reader.pronunciationLanguages);
     NSDictionary<NSString *, SGTTMLText *> *translations = translated ? reader.translations[translated] : nil;
     NSDictionary<NSString *, SGTTMLText *> *pronunciations = spelt ? reader.pronunciations[spelt] : nil;
@@ -649,7 +672,7 @@ void SGLyricsApplyAgents(NSArray<SGKaraokeLine *> *lines, id agents) {
     SGKaraokeAlignVoices(lines);
 }
 
-NSArray<SGKaraokeLine *> *SGTTMLLines(NSString *xml) {
+static SGTTMLReader *readerOf(NSString *xml, BOOL anyTranslation) {
     const NSUInteger maxBytes = 4 * 1024 * 1024;
     if (![xml isKindOfClass:NSString.class] || !xml.length || xml.length > maxBytes ||
         [xml lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > maxBytes ||
@@ -658,6 +681,7 @@ NSArray<SGKaraokeLine *> *SGTTMLLines(NSString *xml) {
     NSData *data = [xml dataUsingEncoding:NSUTF8StringEncoding];
     if (!data) return nil;
     SGTTMLReader *reader = [SGTTMLReader new];
+    reader.anyTranslation = anyTranslation;
     NSXMLParser *parser = [[NSXMLParser alloc] initWithData:data];
     parser.delegate = reader;
     // The TTML namespaces carry nothing the reader needs, and the prefixes it matches on
@@ -679,5 +703,17 @@ NSArray<SGKaraokeLine *> *SGTTMLLines(NSString *xml) {
         if (line.voice.length && [reader.groups containsObject:line.voice]) line.groupNumber = 1;
     SGKaraokeAlignVoices(reader.lines);
     addHead(reader);
+    if (reader.unnamed && !anyTranslation && !SGLyricsTranslationLanguage()) SGKaraokeDropForeignTranslations(reader.lines);
+    return reader;
+}
+
+NSArray<SGKaraokeLine *> *SGTTMLLines(NSString *xml) {
+    return readerOf(xml, NO).lines;
+}
+
+NSArray<SGKaraokeLine *> *SGTTMLLinesForImport(NSString *xml) {
+    SGTTMLReader *reader = readerOf(xml, NO);
+    // The listener chose this file: a translation in a language that is not the iPhone's is better than none of its own.
+    if (reader.translated && !SGLyricsTranslationLanguage() && !SGLyricsHasTranslations(reader.lines)) reader = readerOf(xml, YES);
     return reader.lines;
 }

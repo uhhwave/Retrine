@@ -75,6 +75,10 @@ static inline BOOL SGRArtistReleaseOverridesValid(NSDictionary *value) {
 
 extern NSNotificationName const SGRArtistReleaseOverridesDidChange;
 NSDictionary *SGRArtistReleaseOverrides(NSString *artist);
+NSDictionary *SGRAlbumReleaseOverride(NSString *album);
+NSString *SGRReleaseEditKey(SGSpotifyRelease *item, NSDictionary *edits);
+NSDictionary *SGRReleaseTypeLabels(void);
+NSArray<NSString *> *SGRReleaseMetadata(NSArray<NSString *> *parts, NSDictionary *edit);
 void SGRArtistSetLocalAlbums(NSString *artist, NSArray<NSString *> *albums, BOOL linked);
 // Pass nil for both fields to restore the original release, or nil order to restore Spotify order.
 void SGRArtistSetRelease(NSString *artist, NSString *album, NSString *date, NSString *type);

@@ -18,6 +18,10 @@
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI).
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
+#import "SGRLibraryHelpers.h"
+
+// Posted on main when Library layout or under-name settings change live.
+#define SGRLibraryLayoutDidChangeNotification @"SGRLibraryLayoutDidChangeNotification"
 
 // Compact library: the root's filter chips hidden and the header's menu in their place. Off unless set; read at
 // launch.
@@ -28,6 +32,11 @@ void SGRLibraryRestorePinLayout(void);
 BOOL SGRPictureIsRound(UIImage *image);
 #define SGRKeyLibraryPlayingColour @"spotifyglass.redesign.library.playingColor"
 BOOL SGRLibraryCompact(void);
+BOOL SGRLibraryKeepFilter(void);
+BOOL SGRLibrarySearchStays(void);
+void SGRLibraryRestoreSavedFilter(UIView *page, UIView *filters);
+void SGRLibraryResetSavedFilterRestore(UIView *page);
+void SGRLibrarySyncLayoutToggleIfNeeded(UIView *page);
 void SGRLibraryRefreshRowLayers(UIView *cell);
 void SGRLibraryRefreshHeaderLayers(UIView *header);
 void SGRLibraryThemeControl(UIView *view);

@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <simd/simd.h>
 #import "Core/SGCore.h"
+#import "Redesigned/Album/Album.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Artist.h"
 #import "ArtistLogoEffect.h"
@@ -32,10 +33,34 @@ SGRLogoEffect SGRArtistLogoEffect(void) {
     return index > SGRLogoEffectOff && index < SGRLogoEffectCount ? (SGRLogoEffect)index : SGRLogoEffectOff;
 }
 
+SGRLogoEffect SGRAlbumLogoEffect(void) {
+    return SGEnabled(SGRKeyAlbumLogoEffect) ? SGRArtistLogoEffect() : SGRLogoEffectOff;
+}
+
+NSArray<NSString *> *SGRLogoEffectNames(void) {
+    return @[
+        SGL(@"common.off", @"Off"),
+        SGL(@"settings.artist.logo_effect.sheen", @"Sheen"),
+        SGL(@"settings.artist.logo_effect.chrome", @"Chrome"),
+        SGL(@"settings.artist.logo_effect.gold", @"Gold foil"),
+        SGL(@"settings.artist.logo_effect.holographic", @"Holographic"),
+        SGL(@"settings.artist.logo_effect.neon", @"Neon glow"),
+        SGL(@"settings.artist.logo_effect.glass", @"Frosted glass"),
+        SGL(@"settings.artist.logo_effect.emboss", @"Emboss"),
+        SGL(@"settings.artist.logo_effect.rainbow", @"Rainbow"),
+        SGL(@"settings.artist.logo_effect.sparkle", @"Sparkle"),
+        SGL(@"settings.artist.logo_effect.pearl", @"Mother-of-pearl"),
+        SGL(@"settings.artist.logo_effect.liquid_glass", @"Liquid glass"),
+        SGL(@"settings.artist.logo_effect.titanium", @"Brushed titanium"),
+        SGL(@"settings.artist.logo_effect.prism", @"Prism"),
+    ];
+}
+
 BOOL SGRLogoEffectDrifts(SGRLogoEffect effect) {
     switch (effect) {
         case SGRLogoEffectSheen: case SGRLogoEffectHolographic: case SGRLogoEffectNeon:
-        case SGRLogoEffectRainbow: case SGRLogoEffectSparkle: case SGRLogoEffectPearl: return YES;
+        case SGRLogoEffectRainbow: case SGRLogoEffectSparkle: case SGRLogoEffectPearl:
+        case SGRLogoEffectPrism: return YES;
         default: return NO;
     }
 }
@@ -222,11 +247,51 @@ static NSString *const kShader = @"#include <metal_stdlib>\n"
 "        c = mix(float3(0.93, 0.915, 0.90), tint, 0.34) + ridge * ridge * 0.05 + lit * 0.45 + glint * edge * 0.7;\n"
 "        break;\n"
 "    }\n"
+// Liquid glass: a thick, cool pane poured into the shape, bending what lies under it toward its rim, with a caustic
+// line where the light gathers inside the bevel and a bright lip on the side facing it.
+"    case 11: {\n"
+"        float thick = smoothstep(0.10, 0.95, r.g);\n"
+"        float2 bend = n.xy * (5.0 + 5.0 * (1.0 - thick)) * texel * 2.0 - u.light * texel * 6.0;\n"
+"        float4 seen = art.sample(s, in.uv - bend);\n"
+"        float3 under = u.ink.a > 0.5 ? u.ink.rgb : (seen.a > 0.0 ? seen.rgb / seen.a : base);\n"
+"        float rim = smoothstep(0.04, 0.40, edge);\n"
+"        float facing = saturate(0.5 + lit * 1.8);\n"
+"        float phase = r.g * 5.0 + dot(n.xy, u.light) * 2.4 + (across - u.light.x * 0.45) * 1.6 - down * 0.7;\n"
+"        float caustic = pow(1.0 - abs(sin(phase * 3.14159)), 8.0) * thick;\n"
+"        float lip = pow(saturate(dot(n, halfway)), 80.0) * 1.4 + rim * facing * 0.55;\n"
+"        float3 pane = under * 0.40 + float3(0.17, 0.23, 0.30);\n"
+"        c = pane + caustic * float3(0.30, 0.36, 0.40) + lip * float3(0.92, 0.97, 1.0) - rim * (1.0 - facing) * 0.12;\n"
+"        if (u.paper > 0.5) c = under * 0.22 + float3(0.05, 0.08, 0.12) + caustic * float3(0.10, 0.14, 0.18) + lip * float3(0.24, 0.30, 0.36);\n"
+"        cover = a * mix(saturate(0.70 + rim * 0.24 + caustic * 0.06), 0.94, u.paper);\n"
+"        break;\n"
+"    }\n"
+// Brushed titanium: fine streaks along the logo's width, and the long band of light such a grain throws across them.
+"    case 12: {\n"
+"        float grain = noise(float2(p.x * 0.07, p.y * 3.1)) * 0.6 + noise(float2(p.x * 0.19 + 13.0, p.y * 7.3)) * 0.4;\n"
+"        float metal = saturate(0.42 + lit * 0.9 + (grain - 0.5) * 0.30);\n"
+"        float3 c0 = mix(float3(0.24, 0.25, 0.28), float3(0.55, 0.545, 0.53), smoothstep(0.0, 0.75, metal));\n"
+"        float t = down + n.y * 0.55 - (0.5 + u.light.y * 0.8) + (grain - 0.5) * 0.08;\n"
+"        float band = exp(-t * t / 0.018) * (0.45 + 0.55 * exp(-pow(across - 0.5 - u.light.x * 0.75, 2.0) / 0.16));\n"
+"        c = mix(c0, float3(0.92, 0.91, 0.88), saturate(band)) * (0.90 + grain * 0.18) + glint * edge * 0.55;\n"
+"        break;\n"
+"    }\n"
+// Prism: the shape's own color through clear glass, its edges splitting the light into a thin spectrum that turns
+// with the tilt.
+"    case 13: {\n"
+"        float2 split = n.xy * texel * (3.0 + 2.0 * length(u.light));\n"
+"        float ar = art.sample(s, in.uv + split).a, ab = art.sample(s, in.uv - split).a;\n"
+"        float fringe = saturate(edge * 2.6 + abs(ar - ab) * 0.8);\n"
+"        float hue = r.g * 1.4 + dot(n.xy, float2(0.55, 0.35)) + across * 0.35 + u.light.x * 0.55 + u.light.y * 0.30 + u.time * 0.02;\n"
+"        float3 inside = mix(base, spectrum(hue + 0.5), 0.16) * 0.72;\n"
+"        c = mix(inside, spectrum(hue) * 1.05, fringe * 0.9) + float3(ar - ab, 0.0, ab - ar) * 0.25;\n"
+"        c += pow(saturate(dot(n, halfway)), 60.0) * 0.8;\n"
+"        break;\n"
+"    }\n"
 "    default: break;\n"
 "    }\n"
 "    c = saturate(c);\n"
 // A material of its own colors is read against white here: less light, more of its color.
-"    bool material = u.effect == 2 || u.effect == 3 || u.effect == 4 || u.effect == 8 || u.effect == 10;\n"
+"    bool material = u.effect == 2 || u.effect == 3 || u.effect == 4 || u.effect == 8 || u.effect == 10 || u.effect == 12 || u.effect == 13;\n"
 "    if (u.paper > 0.5 && material) {\n"
 "        float y = luma(c);\n"
 "        c = saturate(mix(float3(y), c, 1.45)) * mix(0.86, 0.50, smoothstep(0.30, 1.0, y));\n"

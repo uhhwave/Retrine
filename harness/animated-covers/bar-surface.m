@@ -3,6 +3,8 @@
 #define SGRedesignedUI() NO
 #define SGRGlassEffect CoverFixtureBarGlassEffect
 #import "Bar.gen.m"
+NSString *const SGRRadioDidChange = @"harness.radio";
+UIView *SGRRadioMiniPlayer(UIView *existing) { return nil; }
 #undef SGRGlassEffect
 #import "Redesigned/Player/Player.h"
 
@@ -24,6 +26,7 @@ UIColor *SGRAccentColor(void) { return nil; }
 NSInteger SGRAccentRGB(void) { return 0; }
 NSInteger SGRPickedAccentRGB(void) { return SGRAccentRGB(); }
 BOOL SGHidden(NSString *key) { return SGFlag(key, NO); }
+id SGFlagOverride(NSString *key) { return nil; }
 void SGRBarPlaceConnect(UIView *bar) {}
 void SGRProgressVisibilityChanged(void) {}
 void SGRPressAnimateLayer(CALayer *layer, NSString *key, id value, BOOL animated) {}
@@ -55,7 +58,7 @@ void SGRPlayerShowLyricsOnOpen(void) { HARNESS_FAIL(@"unexpected lyrics open"); 
 void CoverFixtureBarLayout(UIView *card, BOOL regular) {
     sg_capsule = regular;
     sg_cardGlass = (id)card;
-    restyleCardContent(card);
+    restyleCardContent(card, card.bounds.size.height);
 }
 void CoverFixtureMini(UIView *card) {
     sg_card = card;

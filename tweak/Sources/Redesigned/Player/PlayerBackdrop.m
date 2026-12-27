@@ -16,9 +16,12 @@
 #import <PhotosUI/PhotosUI.h>
 #import <stdatomic.h>
 #import "Core/SGCore.h"
+#import "Core/SGVisualMode.h"
+#import "Shared/AppBackground/SGAppBackgroundView.h"
 #import "Core/SGDataRoot.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Player.h"
+#import "PlayerPoster.h"
 
 NSNotificationName const SGRPlayerPhotoDidChangeNotification = @"spotifyglass.redesign.player.photoDidChange";
 static const CGFloat kLongestSide = 2048;
@@ -111,6 +114,7 @@ static UIImage *storedPhoto(void) {
 @interface SGRPlayerBackdropView : UIView
 // The part of the view the screen shows at rest, which the photo fills; the whole bounds when empty.
 @property (nonatomic) CGRect screen;
+@property (nonatomic, readonly) BOOL cinema;
 // What it draws now, read again by -reload.
 @property (nonatomic, readonly) SGRPlayerBackgroundKind kind;
 - (void)reload;
@@ -120,8 +124,10 @@ static UIImage *storedPhoto(void) {
 @implementation SGRPlayerBackdropView {
     UIImageView *_photo;
     CALayer *_dim;
+    CAGradientLayer *_deck;
     UIVisualEffectView *_blur;
-    BOOL _lyrics;
+    BOOL _lyrics, _poster;
+    NSInteger _strength;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -143,6 +149,8 @@ static UIImage *storedPhoto(void) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(reload) name:SGRPlayerPhotoDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(contrastChanged) name:UIAccessibilityDarkerSystemColorsStatusDidChangeNotification object:nil];
+    if (SGCurrentVisualMode())
+        [center addObserver:self selector:@selector(strengthChanged:) name:SGModeStrengthDidChange object:nil];
     [self reload];
     return self;
 }
@@ -155,10 +163,44 @@ static UIImage *storedPhoto(void) {
     _kind = SGRPlayerBackground();
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _photo.image = _kind == SGRPlayerBackgroundPhoto ? storedPhoto() : nil;
+    BOOL wasPoster = _poster;
+    _poster = NO;
+    _cinema = NO;
+    if (_kind == SGRPlayerBackgroundScene) {
+        _strength = SGModePhotoStrength(SGCurrentVisualMode());
+        // The bundled poster is the resting scene. A live shader player
+        // owns the plane above it and keeps its own cover and motion policy.
+        const SGCinemaStyle *cinema = _strength ? SGModeCinema(SGCurrentVisualMode()) : NULL;
+        NSBundle *bundle = cinema ? SGResourceBundle() : nil;
+        UIImage *poster = bundle ? [UIImage imageNamed:cinema->poster inBundle:bundle compatibleWithTraitCollection:nil] : nil;
+        _cinema = poster != nil;
+        _poster = _cinema && SGCurrentVisualMode() != SGModeNightCity;
+        _photo.image = _strength ? (poster ?: SGModeWallpaper()) : nil;
+    } else _photo.image = _kind == SGRPlayerBackgroundPhoto ? storedPhoto() : nil;
+    // The shop signs are brightest behind the artist and time labels.
+    // Anchor one static fade to the visible photo, outside the field's bleed.
+    BOOL stereo = _kind == SGRPlayerBackgroundScene && SGCurrentVisualMode() == SGModeTokyoStereo && _photo.image;
+    if (wasPoster != _poster) [self setNeedsLayout];
+    if ((stereo || _poster) && !_deck) {
+        _deck = [CAGradientLayer layer];
+        _deck.colors = _poster ? SGRPosterColors() : @[(id)[UIColor colorWithWhite:0 alpha:0].CGColor,
+                         (id)[UIColor colorWithRed:0.05 green:0.08 blue:0.09 alpha:0.68].CGColor,
+                         (id)[UIColor colorWithRed:0.05 green:0.08 blue:0.09 alpha:0.94].CGColor];
+        [_photo.layer addSublayer:_deck];
+        [self setNeedsLayout];
+    }
+    _deck.hidden = !(stereo || _poster);
     [self updateDim];
     [CATransaction commit];
-    _blur.effect = _lyrics && _photo.image ? [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark] : nil;
+    _blur.effect = _lyrics && _photo.image && _kind != SGRPlayerBackgroundScene ?
+        [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark] : nil;
+}
+
+- (void)strengthChanged:(NSNotification *)note {
+    if (_kind != SGRPlayerBackgroundScene) return;
+    BOOL showing = _cinema;
+    [self reload];
+    if (showing != _cinema && self.superview && self.superview == SGRPlayerField()) SGRPlayerMotionFieldLaidOut();
 }
 
 - (void)contrastChanged {
@@ -170,15 +212,17 @@ static UIImage *storedPhoto(void) {
 
 - (void)updateDim {
     CGFloat dim = _photo.image ? SGRPlayerClipDim(sg_photoBright, UIAccessibilityDarkerSystemColorsEnabled(), _lyrics) : 0;
+    if (_kind == SGRPlayerBackgroundScene) {
+        dim = 1 - SGModePlayerOpacity(SGCurrentVisualMode(), _lyrics || UIAccessibilityDarkerSystemColorsEnabled(), _strength);
+    }
     _dim.opacity = (float)dim;
     if (self.superview && self.superview == SGRPlayerField()) SGRBackdropInkFollow(0);
 }
-
 - (void)setLyrics:(BOOL)lyrics animated:(BOOL)animated {
     if (lyrics == _lyrics) return;
     if (self.superview && self.superview == SGRPlayerField()) SGRBackdropInkFollow(animated ? SGRCrossfade : 0);
     _lyrics = lyrics;
-    BOOL blurred = lyrics && _photo.image;
+    BOOL blurred = lyrics && _photo.image && _kind != SGRPlayerBackgroundScene;
     __weak SGRPlayerBackdropView *weakSelf = self;
     void (^settled)(void) = ^{
         SGRPlayerBackdropView *view = weakSelf;
@@ -200,12 +244,20 @@ static UIImage *storedPhoto(void) {
     CGRect bounds = self.bounds;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _photo.frame = CGRectIsEmpty(self.screen) ? bounds : self.screen;
+    CGRect frame = CGRectIsEmpty(self.screen) ? bounds : self.screen;
+    // Fit the entire width of the 3:4 Cinema cards above the transport.
+    // Full-height aspect fill would crop the dancers out of Twist Contest.
+    if (_poster) frame = SGRPosterFrame(frame, _photo.image.size);
+    _photo.frame = frame;
+    if (_deck && !CGRectEqualToRect(_deck.frame, _photo.bounds)) {
+        _deck.frame = _photo.bounds;
+        BOOL wide = CGRectGetWidth(_photo.bounds) > CGRectGetHeight(_photo.bounds);
+        _deck.locations = _poster ? SGRPosterStops(_photo.bounds.size) : wide ? @[@0, @0.34, @1] : @[@0.38, @0.61, @1];
+    }
     _dim.frame = bounds;
     _blur.frame = bounds;
     [CATransaction commit];
 }
-
 @end
 
 #pragma mark - over the player's field
@@ -215,7 +267,7 @@ static __weak SGRPlayerBackdropView *sg_backdrop;
 void SGRPlayerBackdropLaidOut(SGRArtworkField *field) {
     if (!field.window) return;
     SGRPlayerBackdropView *view = objc_getAssociatedObject(field, &kBackdropKey);
-    if (SGRPlayerBackgroundFromArtwork(SGRPlayerBackground())) {
+    if (SGRActiveLyricsBackground() || SGRPlayerBackgroundFromArtwork(SGRPlayerBackground())) {
         sg_backdrop = nil;
         field.backdropCovered = NO;
         if (!view) return;
@@ -249,6 +301,28 @@ void SGRPlayerBackdropLaidOut(SGRArtworkField *field) {
         view.screen = shown;
         [view setNeedsLayout];
     }
+}
+CALayer *SGRPlayerMorphBackdrop(UIView *container, CGFloat *feather) {
+    if (!SGModeCinema(SGCurrentVisualMode()) || SGRPlayerBackground() != SGRPlayerBackgroundScene) return nil;
+    // Clear the sun, moon and illuminated signs before the reveal reaches
+    // the middle of the screen. Atmospheric scenes can overlap for longer.
+    switch (SGCurrentVisualMode()) {
+        case SGModeArrakis:
+        case SGModeOctoberFlight:
+        case SGModeTimeSignal:
+        case SGModeTwistContest: *feather = .14; break;
+        case SGModeNightCity:
+        case SGModeDigitalRain:
+        case SGModeNightWatch:
+        case SGModeWingsOfLight: *feather = .32; break;
+        default: *feather = .23; break;
+    }
+    return SGBackgroundSceneIn(container);
+}
+
+BOOL SGRPlayerCinemaShowing(void) {
+    SGRPlayerBackdropView *view = sg_backdrop;
+    return view.cinema && view.superview && view.superview == SGRPlayerField();
 }
 
 BOOL SGRPlayerBackdropShowing(void) {

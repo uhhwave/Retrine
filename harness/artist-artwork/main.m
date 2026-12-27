@@ -273,7 +273,7 @@ int main(int argc, const char **argv) {
         CHECK(!SGMotionHeaderMayPlay(YES, YES, NO, NO, NO));
         __block NSUInteger answers = 0;
         CatalogStatus = 503;
-        SGMotionArtistLogoLookup(@"No artist by this name", 720, ^(UIImage *logo, BOOL definitive) {
+        SGMotionArtistLogoLookup(@"No artist by this name", 720, nil, ^(UIImage *logo, BOOL definitive) {
             CHECK(!logo && !definitive); answers++;
         });
         CatalogWait(^BOOL { return answers == 1; });
@@ -281,18 +281,18 @@ int main(int argc, const char **argv) {
         for (NSString *body in @[@"{\"results\":", @"[]"]) {
             CatalogFixture = @{@"searchResponseBody": body};
             __block BOOL delivered = NO;
-            SGMotionArtistLogoLookup(@"No artist by this name", 720, ^(UIImage *logo, BOOL definitive) {
+            SGMotionArtistLogoLookup(@"No artist by this name", 720, nil, ^(UIImage *logo, BOOL definitive) {
                 CHECK(!logo && !definitive);
                 delivered = YES;
             });
             CatalogWait(^BOOL { return delivered; });
         }
         CatalogFixture = @{@"results": @{@"artists": @{@"data": @[]}}};
-        for (NSUInteger i = 0; i < 2; i++) SGMotionArtistLogoLookup(@"No artist by this name", 720, ^(UIImage *logo, BOOL definitive) {
+        for (NSUInteger i = 0; i < 2; i++) SGMotionArtistLogoLookup(@"No artist by this name", 720, nil, ^(UIImage *logo, BOOL definitive) {
             CHECK(!logo && definitive); answers++;
         });
         CatalogWait(^BOOL { return answers == 3; });
-        SGMotionArtistLogoLookup(@"No artist by this name", 720, ^(UIImage *logo, BOOL definitive) {
+        SGMotionArtistLogoLookup(@"No artist by this name", 720, nil, ^(UIImage *logo, BOOL definitive) {
             CHECK(!logo && definitive); answers++;
         });
         CHECK(answers == 4);

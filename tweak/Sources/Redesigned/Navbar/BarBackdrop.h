@@ -5,7 +5,7 @@
 
 static inline BOOL SGRBarAmbienceEnabled(void) {
 #if SG_CLOVER
-    return [NSUserDefaults.standardUserDefaults boolForKey:SGKeyShaderPortAmbience];
+    return ![SGShaderPortPickIdentifier(SGShaderPortSpotTabBar) isEqual:@"off"];
 #else
     return NO;
 #endif

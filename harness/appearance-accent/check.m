@@ -374,6 +374,34 @@ int main(void) {
         expect(colorRGB(offControl.tintColor) == 0x123456 && colorRGB(offLabel.textColor) == 0x0F2D4A &&
                colorRGB([UIColor colorWithCGColor:offShape.fillColor]) == 0x123456,
                @"off-interval colors also follow the custom pick with their original shade");
+        // The track highlight's custom color (ContextMenu.x) through the real layer hooks, beside a plain green they take over.
+        for (NSNumber *pick in @[@0x1ED760, @0x1DB954]) {
+            NSInteger green = pick.integerValue;
+            UIView *wash = [UIView new];
+            wash.backgroundColor = SGRAccentLiteralColor(green, .18);
+            wash.layer.borderColor = SGRAccentLiteralColor(green, .9).CGColor;
+            CAShapeLayer *outline = [CAShapeLayer layer];
+            outline.strokeColor = SGRAccentLiteralColor(green, .9).CGColor;
+            CALayer *stock = [CALayer layer];
+            CGColorRef plain = CGColorCreateSRGB(((green >> 16) & 255) / 255.0, ((green >> 8) & 255) / 255.0, (green & 255) / 255.0, .18);
+            stock.backgroundColor = plain;
+            CGColorRelease(plain);
+            BOOL (^kept)(void) = ^BOOL {
+                return colorRGB([UIColor colorWithCGColor:wash.layer.backgroundColor]) == green &&
+                    fabs(CGColorGetAlpha(wash.layer.backgroundColor) - .18) < .001 &&
+                    colorRGB([UIColor colorWithCGColor:wash.layer.borderColor]) == green &&
+                    colorRGB([UIColor colorWithCGColor:outline.strokeColor]) == green &&
+                    fabs(CGColorGetAlpha(outline.strokeColor) - .9) < .001 &&
+                    colorRGB([UIColor colorWithCGColor:stock.backgroundColor]) != green;
+            };
+            expect(SGRAccentSubstitutionEnabled() && kept(),
+                   [NSString stringWithFormat:@"literal #%06lX keeps its color under a contrasting accent", (long)green]);
+            [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGRKeyAccent:@0xFF00AA, SGRKeyAccentAuto:@NO} forName:NSArgumentDomain];
+            SGRAccentPreferencesChanged();
+            expect(SGRAccentRGB() == 0xFF00AA && kept(),
+                   [NSString stringWithFormat:@"literal #%06lX is not repainted when the accent changes", (long)green]);
+            settings(NO);
+        }
         printf("appearance accent: %lu checks passed\n", (unsigned long)checks);
     }
     return 0;

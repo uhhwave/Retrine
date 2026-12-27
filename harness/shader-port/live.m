@@ -15,6 +15,8 @@ BOOL SGRShaderHostVisible(UIView *host, SGShaderPortSpot spot) {
 }
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"fixture.visibility";
 static AVPlayerItem *motionItem;
+NSNotificationName const SGPortSceneVideoChanged = @"scene-video";
+NSURL *SGPortSceneVideoURL(SGPortShader *shader) { return nil; }
 AVPlayerItem *SGRShaderMotionItem(void) { return motionItem; }
 void SGPortOwnField(UIView *shader, UIView *field) {}
 void SGPortCoverChanged(UIView *field) {}
@@ -223,6 +225,7 @@ static uint8_t maskAlpha(CALayer *mask, CGFloat y) {
 
 enum { SGRLyricsPlacePlayer = 1 };
 static UIView *SGRPlayerField(void) { return nil; }
+static CAFrameRateRange lyricsFrameRate(void) { return CAFrameRateRangeMake(30,60,60); }
 @interface TestPage : UIView <SGPortLyricsHost, UIScrollViewDelegate>
 @property NSInteger sizePlace;
 @property UIView *shaderCanvas;
@@ -235,10 +238,11 @@ static UIView *SGRPlayerField(void) { return nil; }
     NSArray<SGKaraokeLine *> *_lines;
     NSInteger _focus, _openBreak;
     CGFloat _fontSize, _margin;
+    double _clock, _clockTime, _stillSince, _seekAt;
     BOOL _browsing, _sweepsEstimates, _plain;
     CAGradientLayer *_fade;
     UIView *_sing, *_extrasBox, *_rotateBox, *_statusBox, *_study;
-    BOOL _extrasHidden, _behindMic;
+    BOOL _extrasHidden, _behindMic, _landscapePlayerColumn;
     CGFloat _micScrollClearance;
     CGFloat _anchorTop;
     struct { BOOL study; } _style;
@@ -750,15 +754,68 @@ static void checkLayers(void) {
         fixture.canvas = [[UIView alloc] initWithFrame:CGRectMake(0,0,320,60)];
         fixture.window = [Screen new];
     }
-    for (NSString *identifier in @[@"builtin:rail.tide",@"builtin:rail.signal",@"off"]) {
-        SGShaderPortSetPick(spot,identifier);
+    SGPortShader *shader = SGShaderPortTabAmbience();
+    SGPortPlates original = shader.plates;
+    for (NSNumber *layers in @[@(SGPlateBehind | SGPlateGlass | SGPlateFront), @(SGPlateGlass), @0]) {
+        shader.plates = layers.unsignedIntegerValue;
+        SGShaderPortSetPick(spot,shader.plates ? shader.identifier : nil);
         for (RailFixture *fixture in @[behind,glass,front]) {
             SGShaderPortAttach((id)fixture,spot,NO);
-            if ([identifier isEqual:@"builtin:rail.tide"]) HARNESS_CHECK(fixture.canvas.subviews.count == 1);
-            else if ([identifier isEqual:@"builtin:rail.signal"]) HARNESS_CHECK(fixture.canvas.subviews.count == (fixture == glass));
-            else HARNESS_CHECK(!fixture.canvas.subviews.count);
+            HARNESS_CHECK(fixture.canvas.subviews.count == !!(fixture.plate & shader.plates));
         }
     }
+    shader.plates = original;
+}
+
+@interface LightingFixture : UIView <SGPortBarLighting, SGPortRailHost>
+@property (nonatomic) Screen *display;
+@property (nonatomic) UIView *mini;
+@end
+@implementation LightingFixture
+- (UIWindow *)window { return (id)self.display; }
+- (UIView *)sg_miniPlayerGlass { return self.mini; }
+- (UIView *)sg_splitPlate { return nil; }
+- (CGFloat)sg_barLightOpacity { return 1; }
+- (BOOL)secondary { return NO; }
+- (SGPortPlates)plate { return SGPlateGlass; }
+- (SGPortRail)railAt:(CFTimeInterval)now { return (SGPortRail){.rect={0,0,200,60}}; }
+@end
+
+static void checkPairedGlass(void) {
+    LightingFixture *host = [[LightingFixture alloc] initWithFrame:CGRectMake(0,0,200,60)];
+    LightingFixture *glass = [[LightingFixture alloc] initWithFrame:CGRectMake(0,-50,200,40)];
+    host.mini = glass;
+    [host addSubview:glass];
+    Screen *display = [Screen new];
+    display.activationState = UISceneActivationStateForegroundActive;
+    SGPortShader *shader = [SGPortShader new];
+    shader.source = SGShaderPortTabAmbience().source;
+    shader.spot = SGShaderPortSpotTabBar;
+    shader.bundledTabEffect = YES;
+    shader.fps = 24;
+    TestSurface *view = [[TestSurface alloc] initWithShader:shader];
+    [host addSubview:view];
+    view.frame = host.bounds;
+    ((TestLayer *)view.layer).render = YES;
+    harnessPlaying = YES;
+    glass.display = display;
+    view.display = display;
+    display.bounds = CGRectMake(0,-50,200,110);
+    HARNESS_AWAIT(links == 1 || shader.problem);
+    HARNESS_CHECK(!shader.problem && readers == 1);
+    NSUInteger frames = submissions, requests = drawableRequests;
+    advanceSeconds = 1;
+    [view step:lastClock];
+    HARNESS_CHECK(submissions==frames+1 && drawableRequests==requests+2);
+    glass.hidden = YES;
+    advanceSeconds = 2;
+    [view step:lastClock];
+    HARNESS_CHECK(submissions==frames+2 && drawableRequests==requests+3);
+    glass.display = nil;
+    [view removeFromSuperview];
+    advanceSeconds = 0;
+    harnessPlaying = NO;
+    HARNESS_CHECK(!links && !readers);
 }
 
 static void checkAmbience(void) {
@@ -863,6 +920,41 @@ static void checkPower(void) {
     for (int i=0; i<100; i++) HARNESS_CHECK(!SGPortMeasure(&load,.018,40));
     for (int i=0; i<89; i++) HARNESS_CHECK(!SGPortMeasure(&load,.005,40));
     HARNESS_CHECK(SGPortMeasure(&load,.005,40) && SGPortBudgetRate(load,60) == 60);
+
+    // M7: Optimize shaders tightens limits and triggers slowdown faster, while OFF matches defaults.
+    SGPerformanceLimits baseLimits = SGLimitsForOptimize(SGQuality, NSProcessInfoThermalStateNominal, NO);
+    SGPerformanceLimits optLimits = SGLimitsForOptimize(SGQuality, NSProcessInfoThermalStateNominal, YES);
+    HARNESS_CHECK(baseLimits.fps == 60 && baseLimits.scale == 1.0);
+    HARNESS_CHECK(optLimits.fps == 30 && optLimits.scale == 0.75);
+    SGPortLoad optLoad = {};
+    for (int i=0; i<3; i++) HARNESS_CHECK(!SGPortMeasureWithOptimize(&optLoad, .025, 40, YES));
+    HARNESS_CHECK(SGPortMeasureWithOptimize(&optLoad, .025, 40, YES) && optLoad.level == 1);
+
+    // M7: Slowdown reasons bitmask and Debug HUD zero-cost when disabled.
+    SGPortSlowdownReason reasons = SGPortComputeSlowdownReasons(optLoad, NSProcessInfoThermalStateFair, NO, YES, YES, YES);
+    HARNESS_CHECK((reasons & SGPortSlowdownGPULoad) && (reasons & SGPortSlowdownThermal) &&
+                  !(reasons & SGPortSlowdownLowPower) && (reasons & SGPortSlowdownReduceMotion) &&
+                  (reasons & SGPortSlowdownOptimizeShaders) && (reasons & SGPortSlowdownIdleRail));
+    UIView *hudHost = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 480)];
+    UIView *hudChild = [[UIView alloc] initWithFrame:hudHost.bounds];
+    [hudHost addSubview:hudChild];
+    SGPortShaderHealth health = {
+        .spot = SGShaderPortSpotPlayer, .gpuMilliseconds = 4.2, .effectiveFPS = 30, .targetFPS = 60,
+        .renderScale = 0.75f, .slowdownLevel = 1, .reasons = reasons,
+        .thermalState = NSProcessInfoThermalStateFair, .touchCount = 2, .elementCount = 5
+    };
+    [defaults setBool:NO forKey:SGKeyShaderPortDebugHUD];
+    SGPortDebugHUDUpdate(hudChild, @"Prism", health);
+    HARNESS_CHECK(!SGPortDebugHUDViewForHost(hudChild) && hudHost.subviews.count == 1);
+    [defaults setBool:YES forKey:SGKeyShaderPortDebugHUD];
+    SGPortDebugHUDUpdate(hudChild, @"Prism", health);
+    SGPortDebugHUDView *hud = SGPortDebugHUDViewForHost(hudChild);
+    HARNESS_CHECK(hud && !hud.userInteractionEnabled && hud.health.touchCount == 2 && hud.health.elementCount == 5 &&
+                  hud.health.reasons == reasons && [hud.shaderName isEqualToString:@"Prism"]);
+    [defaults setBool:NO forKey:SGKeyShaderPortDebugHUD];
+    SGPortDebugHUDUpdate(hudChild, @"Prism", health);
+    HARNESS_CHECK(!SGPortDebugHUDViewForHost(hudChild));
+    [defaults removeObjectForKey:SGKeyShaderPortDebugHUD];
 }
 
 static void checkClipConsumer(UIView *host) {
@@ -881,6 +973,8 @@ static void checkClipConsumer(UIView *host) {
     view.display = [Screen new];
     HARNESS_AWAIT(SGShaderPortReplacesCover(host) || video.problem);
     HARNESS_CHECK(!video.problem && SGShaderPortFieldCoverage(host) == SGShaderPortVideo);
+    video.manifest = @{@"sceneClip":@YES};
+    HARNESS_CHECK(SGShaderPortFieldCoverage(host) == SGShaderPortFieldAndCover);
     SGShaderPortAttach(host, SGShaderPortSpotPlayer, YES);
 }
 
@@ -1104,6 +1198,7 @@ void checkSurfaces(void) {
     checkHDR();
     checkPower();
     checkAmbience();
+    checkPairedGlass();
     checkLayers();
     checkBarLyrics();
 

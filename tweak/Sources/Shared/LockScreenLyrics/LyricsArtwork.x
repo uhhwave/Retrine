@@ -16,6 +16,7 @@
 #import <stdatomic.h>
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
+#import "Core/SGPowerMode.h"
 #import "Core/SGFileHash.h"
 #import "Core/SGDataRoot.h"
 #import "LockScreenLyrics.h"
@@ -123,7 +124,8 @@ static UIImage *sg_aheadPreview;
 static NSString *sg_pendingID; // the ID instance identifies one handoff, even after a seek away and back
 static BOOL sg_previewScheduled, sg_clipScheduled, sg_rebuildAhead;
 static BOOL sg_aheadCostly;    // its clip has many frames
-static MPMediaItemArtwork *sg_stillArtwork; // main thread: one ordinary artwork for sg_shownID, including ready-frame resends
+static MPMediaItemArtwork *sg_stillArtwork; // main thread: stable across lines of one render generation
+static SGLockLine *sg_shownLine; // paired with sg_shownID under sg_lock
 static UIImage *sg_stillPreview; // last ready lyric frame in this generation, under sg_lock
 static NSString *sg_stillPreviewID; // artworkID corresponding to sg_stillPreview, under sg_lock
 static NSCache<NSString *, UIImage *> *sg_previews;
@@ -196,9 +198,10 @@ static UIImage *readyLocked(NSString *artworkID) {
     return [sg_previews objectForKey:artworkID];
 }
 
-static void setShown(NSString *artworkID, UIImage *ready) {
+static void setShown(NSString *artworkID, SGLockLine *line, UIImage *ready) {
     @synchronized (sg_lock) {
-        if (![artworkID isEqual:sg_shownID]) sg_stillArtwork = nil;
+        if (!line || line.generation != sg_shownLine.generation) sg_stillArtwork = nil;
+        sg_shownLine = line;
         sg_shownID = artworkID;
         // A prefetched preview can go straight to MediaPlayer without an ordinary artwork request.
         if (artworkID && !ready) ready = readyLocked(artworkID);
@@ -465,7 +468,6 @@ static UIImage *lyricStill(UIImage *frame, CGSize wanted) {
 API_AVAILABLE(ios(26.0))
 static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *line) {
     CGSize size = line.size;
-    NSString *title = SGPlayerState().track.trackTitle;
     MPMediaItemAnimatedArtwork *artwork = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:artworkID
         previewImageRequestHandler:^(CGSize wanted, void (^completion)(UIImage *)) {
             if (!currentLine(line)) { completion(nil); return; }
@@ -533,21 +535,24 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
         return artwork;
     }
     MPMediaItemArtwork *still = sg_stillArtwork;
+    NSUInteger generation = line.generation;
     if (!still) still = [[MPMediaItemArtwork alloc] initWithBoundsSize:CGSizeMake(size.height, size.height) requestHandler:^UIImage *(CGSize wanted) {
+        NSString *artworkID;
+        SGLockLine *line;
         UIImage *previous = nil;
         BOOL start = NO;
         @synchronized (sg_lock) {
-            if (!currentLineLocked(line)) return nil;
+            line = sg_shownLine;
+            if (!line || generation != line.generation || !currentLineLocked(line)) return nil;
+            artworkID = sg_shownID;
             UIImage *ready = readyLocked(artworkID);
             if (ready) {
-                if ([artworkID isEqual:sg_shownID]) {
-                    sg_stillPreview = ready;
-                    sg_stillPreviewID = artworkID;
-                }
+                sg_stillPreview = ready;
+                sg_stillPreviewID = artworkID;
                 return lyricStill(ready, wanted);
             }
             previous = sg_stillPreview;
-            if ([artworkID isEqual:sg_shownID] && ![sg_stillPendingIDs containsObject:artworkID]) {
+            if (![sg_stillPendingIDs containsObject:artworkID]) {
                 if (!sg_stillPendingIDs) sg_stillPendingIDs = [NSMutableSet set];
                 [sg_stillPendingIDs addObject:artworkID];
                 start = YES;
@@ -564,7 +569,7 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!currentLine(line) || !stillShown(artworkID)) return;
                 // Re-offer the ready preview without changing this ID's ordinary-artwork identity.
-                SGNowPlayingSetExtras(@"lyrics", @{MPNowPlayingInfoProperty3x4AnimatedArtwork: artworkFor(artworkID, line)}, title);
+                SGNowPlayingSetExtras(@"lyrics", @{MPNowPlayingInfoProperty3x4AnimatedArtwork: artworkFor(artworkID, line)}, SGPlayerState().track.trackTitle);
             });
         });
         return lyricStill(previous, wanted);
@@ -640,7 +645,7 @@ static void clearDeferredOrShown(BOOL trackChange, BOOL unconditional, NSString 
         }
         return;
     }
-    setShown(nil, nil);
+    setShown(nil, nil, nil);
     if (trackChange) {
         sg_deferredClear = YES;
         SGNowPlayingClearExtrasForTrack(@"lyrics", title);
@@ -890,7 +895,7 @@ static NSTimeInterval update(NSString *preparedID, UIImage *preview) {
         // frame: a phone already hot, or saving power, gets the still over the cover, as Sing.x keeps its model below
         // Serious, and the chosen look back once it cools or Low Power Mode is off.
         if ((motion || style == SGLyricsClipAnimated) && (NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious
-                                                       || NSProcessInfo.processInfo.lowPowerModeEnabled)) {
+                                                       || NSProcessInfo.processInfo.lowPowerModeEnabled || SGOptimizedModeActive())) {
             static CFAbsoluteTime told;
             if (CFAbsoluteTimeGetCurrent() - told > 60) SGLog(@"lock lyrics: the phone is hot or saving power, the lines go still over the cover");
             told = CFAbsoluteTimeGetCurrent();
@@ -978,7 +983,7 @@ static NSTimeInterval update(NSString *preparedID, UIImage *preview) {
             sg_shownURI = uri;
             sg_shownTrack = trackID;
             sg_deferredClear = NO;
-            setShown(artworkID, ready);
+            setShown(artworkID, line, ready);
             SGLockMotionShowPlain(NO);
             SGNowPlayingSetExtras(@"lyrics", @{MPNowPlayingInfoProperty3x4AnimatedArtwork: artworkFor(artworkID, line)}, state.track.trackTitle);
         }
@@ -1228,7 +1233,8 @@ static void startLyricsArtwork(BOOL replay) {
         // A hot phone, or Low Power Mode, puts the lines still over the cover, and the chosen look comes back after,
         // paused too: the paused line's offer changes. A clip of many frames drawn ahead, queued or under way, is let
         // go from Fair up or in Low Power Mode, as scheduleAhead no longer starts one there; the line showing keeps its own.
-        for (NSNotificationName name in @[NSProcessInfoThermalStateDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification]) {
+        for (NSNotificationName name in @[NSProcessInfoThermalStateDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification,
+                                         SGOptimizedModeDidChange]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil
                                                     usingBlock:^(NSNotification *note) {
             dispatch_async(dispatch_get_main_queue(), ^{

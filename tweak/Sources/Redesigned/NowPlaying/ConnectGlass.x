@@ -5,7 +5,7 @@
 - (void)viewDidLayoutSubviews {
     %orig;
     SGRSheetSurface((UIViewController *)self);
-    Class shape = NSClassFromString(@"_TtC7SwiftUIP33_A34643117F00277B93DEBAB70EC0697122_UIShapeHitTestingView");
+    Class shape = SGClassOnce(NSClassFromString(@"_TtC7SwiftUIP33_A34643117F00277B93DEBAB70EC0697122_UIShapeHitTestingView"));
     if (!shape) return;
     SGForEachView(((UIViewController *)self).viewIfLoaded, ^(UIView *view) {
         if (![view isMemberOfClass:shape] || view.subviews.count || SGIsVisibleColor(view.layer.backgroundColor)) return;

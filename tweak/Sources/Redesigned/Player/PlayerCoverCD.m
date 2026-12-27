@@ -1,9 +1,12 @@
 #import "PlayerCoverCD.h"
+#import "Core/SGPowerMode.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 
 // Zero lets Core Animation choose the commit time, even on a frozen rotor.
 static const CFTimeInterval kSpinOrigin = 1e-6;
 static const CFTimeInterval kSpinDuration = 12;
+// How far, in radians, the disc's light turns each way as the phone tilts.
+static const CGFloat kGlintTilt = 0.4;
 
 static CGPoint midpoint(CGRect rect) {
     return CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
@@ -28,6 +31,11 @@ SGRPlayerCoverCDGeometry SGRPlayerCoverCDInSlot(CGRect slot, UIUserInterfaceLayo
     CAShapeLayer *_ring, *_rim, *_groove, *_hub;
     CALayer *_shadowField, *_shadow;
     CAShapeLayer *_exterior;
+    // The light on the disc's face stays where the room's light is while the disc turns under it.
+    UIView *_glint;
+    CAGradientLayer *_spectrum;
+    CAShapeLayer *_glintFace;
+    UIMotionEffectGroup *_glintTilt;
     NSArray *_observers;
     BOOL _resigning;
 }
@@ -79,9 +87,36 @@ static CAShapeLayer *sheen(CALayer *parent, CGFloat white, CGFloat alpha) {
     spin.repeatCount = HUGE_VALF;
     spin.removedOnCompletion = NO;
     [_discRotor.layer addAnimation:spin forKey:@"rotation"];
+    _glint = [UIView new];
+    _glintFace = [CAShapeLayer layer];
+    _glintFace.fillRule = kCAFillRuleEvenOdd;
+    _glint.layer.mask = _glintFace;
+    _spectrum = [CAGradientLayer layer];
+    _spectrum.type = kCAGradientLayerConic;
+    _spectrum.startPoint = CGPointMake(0.5, 0.5);
+    _spectrum.endPoint = CGPointMake(0.5, 0);
+    // Two faint rainbows facing each other across the hub, each with a white core, as an optical disc throws them.
+    id clear = (id)[UIColor colorWithWhite:1 alpha:0].CGColor;
+    id cyan = (id)[UIColor colorWithRed:0.45 green:0.85 blue:1 alpha:0.16].CGColor;
+    id white = (id)[UIColor colorWithWhite:1 alpha:0.24].CGColor;
+    id violet = (id)[UIColor colorWithRed:0.85 green:0.55 blue:1 alpha:0.14].CGColor;
+    id gold = (id)[UIColor colorWithRed:1 green:0.88 blue:0.55 alpha:0.12].CGColor;
+    _spectrum.colors = @[clear, cyan, white, violet, clear, clear, gold, white, cyan, clear, clear];
+    _spectrum.locations = @[@0, @0.06, @0.10, @0.15, @0.22, @0.50, @0.56, @0.60, @0.65, @0.72, @1];
+    [_glint.layer addSublayer:_spectrum];
+    [self addSubview:_glint];
+    NSMutableArray<UIMotionEffect *> *tilts = [NSMutableArray array];
+    for (NSNumber *type in @[@(UIInterpolatingMotionEffectTypeTiltAlongHorizontalAxis), @(UIInterpolatingMotionEffectTypeTiltAlongVerticalAxis)]) {
+        UIInterpolatingMotionEffect *tilt = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:@"layer.transform.rotation.z" type:type.integerValue];
+        tilt.minimumRelativeValue = @(-kGlintTilt);
+        tilt.maximumRelativeValue = @(kGlintTilt);
+        [tilts addObject:tilt];
+    }
+    _glintTilt = [UIMotionEffectGroup new];
+    _glintTilt.motionEffects = tilts;
     NSMutableArray *tokens = [NSMutableArray array];
     __weak typeof(self) weakSelf = self;
-    for (NSNotificationName name in @[UIAccessibilityReduceMotionStatusDidChangeNotification, UIApplicationWillResignActiveNotification,
+    for (NSNotificationName name in @[UIAccessibilityReduceMotionStatusDidChangeNotification, SGOptimizedModeDidChange, UIApplicationWillResignActiveNotification,
                                       UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification]) {
         [tokens addObject:[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf environmentChanged:note.name]; });
@@ -126,6 +161,11 @@ static CAShapeLayer *sheen(CALayer *parent, CGFloat white, CGFloat alpha) {
     [ring appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectInset(b, d * 0.435, d * 0.435)]];
     _ring.frame = b;
     _ring.path = ring.CGPath;
+    _glint.bounds = b;
+    _glint.center = midpoint(b);
+    _spectrum.frame = b;
+    _glintFace.frame = b;
+    _glintFace.path = ring.CGPath;
     _rim.lineWidth = d * 0.018;
     _rim.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(b, _rim.lineWidth/2, _rim.lineWidth/2)].CGPath;
     _groove.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(b, d * 0.025, d * 0.025)].CGPath;
@@ -153,8 +193,10 @@ static CAShapeLayer *sheen(CALayer *parent, CGFloat white, CGFloat alpha) {
     else layer.beginTime = [layer.superlayer convertTime:CACurrentMediaTime() fromLayer:nil] - target;
 }
 - (void)updateRotation {
-    BOOL run = _playbackVisible && self.window && !_resigning && !UIAccessibilityIsReduceMotionEnabled() &&
+    BOOL live = self.window && !_resigning && !UIAccessibilityIsReduceMotionEnabled() && !SGOptimizedModeActive() &&
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    if (live != (_glint.motionEffects.count > 0)) _glint.motionEffects = live ? @[_glintTilt] : @[];
+    BOOL run = _playbackVisible && live;
     CALayer *layer = _discRotor.layer;
     if (run == (layer.speed != 0)) return;
     CFTimeInterval now = CACurrentMediaTime();

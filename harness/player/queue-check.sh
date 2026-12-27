@@ -8,12 +8,29 @@ trap 'rm -rf "$OUT"' EXIT
 APP=$OUT/Check.app
 mkdir -p "$APP/Contents/MacOS"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
+xcrun swiftc -target $(uname -m)-apple-ios17.0-macabi -sdk "$SDK" -parse-as-library -emit-object \
+    -module-name MainUI_TabBarUIImpl -Fsystem "$SDK/System/iOSSupport/System/Library/Frameworks" \
+    -I "$SDK/System/iOSSupport/usr/lib/swift" -o "$OUT/gestures.o" - <<'SWIFT'
+import UIKit
+
+@MainActor final class CompactGestureCoordinator: NSObject, UIGestureRecognizerDelegate {
+    @objc lazy var dismissPanGesture = UIPanGestureRecognizer()
+}
+@MainActor final class DuoDismissGestureCoordinator: NSObject, UIGestureRecognizerDelegate {
+    @objc lazy var dismissPanGesture = UIPanGestureRecognizer()
+}
+@MainActor final class GestureCoordinator: NSObject, UIGestureRecognizerDelegate {
+    @objc lazy var collapsePanGesture = UIPanGestureRecognizer()
+}
+SWIFT
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" \
     -Wno-deprecated-declarations -DSGR_QUEUE_TEST_CLOCK -include "$HERE/queue-activity.h" \
+    "$OUT/gestures.o" -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/maccatalyst" -L"$SDK/usr/lib/swift" \
     -x objective-c "$HERE/../catalyst-start.c" \
     "$SRC/Redesigned/Player/PlayerQueue.m" "$HERE/queue-check.m" "$HERE/../scene.m" \
     "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" \
+    "$SRC/Core/SGVisualMode.m" "$SRC/Redesigned/Kit/SGRModeCover.m" \
     "$SRC/Redesigned/Kit/SGRMotionPolicy.m" \
     -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
     -o "$APP/Contents/MacOS/Check"

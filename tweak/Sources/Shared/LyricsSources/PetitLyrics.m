@@ -177,7 +177,6 @@ static void search(SGLyricsQuery *query, BOOL byArtist, void (^done)(SGLyricsRes
             const double lengthSlackSeconds = 8;
             for (NSDictionary *song in items) {
                 NSString *title = field(song, @"title"), *credit = field(song, @"artist") ?: @"";
-                NSInteger rank = SGLyricsSongRank(query.title, query.artist, title, @[credit]);
                 double duration = 0;
                 NSString *length = field(song, @"duration");
                 if (length.length && !SGLyricsNumber(length, &duration)) continue;
@@ -186,11 +185,16 @@ static void search(SGLyricsQuery *query, BOOL byArtist, void (^done)(SGLyricsRes
                 if (timed && distance > lengthSlackSeconds) continue;
                 if (!SGLyricsDecimalID(field(song, @"lyricsId"))) continue;
                 if (![@[@"1", @"2", @"3"] containsObject:field(song, @"availableLyricsType") ?: @""]) continue;
-                if (!rank) {
-                    if (!timed || !SGLyricsOtherScriptCredit(credit, lead) || !SGLyricsSameTitle(title, query.title)) continue;
+                SGLyricsFit fit = title.length && credit.length ? SGLyricsRecordFit(@[title], @[credit], query.title, query.artist) : SGLyricsFitNone;
+                if (fit < SGLyricsFitRead) continue;
+                BOOL foreignArtist = SGLyricsOtherScript(credit, lead);
+                if (foreignArtist && !timed) continue;
+                if (foreignArtist) {
                     [otherCredits addObject:SGLyricsMatchKey(credit)];
+                    [otherScript addObject:@{@"song": song, @"rank": @0, @"distance": @(distance)}];
+                } else {
+                    [matches addObject:@{@"song": song, @"rank": @(fit), @"distance": @(distance)}];
                 }
-                [(rank ? matches : otherScript) addObject:@{@"song": song, @"rank": @(rank), @"distance": @(distance)}];
             }
             // A transliterated lead is only a fallback, never a tie-break between covers.
             if (!matches.count && otherCredits.count == 1) matches = otherScript;

@@ -351,7 +351,7 @@ static BOOL hostHasVisibleScrollOwner(UIView *host) {
 static BOOL playerHostCovered(UIView *host) {
     if (!host) return NO;
     if (host == sg_coveredHost && host.window && host.window == sg_coveredWindow) return YES;
-    if (!SGRPlayerLyricLineOn()) return NO;
+    if (!lyricLineAnyEnabled()) return NO;
     SGRLyricLineView *line = objc_getAssociatedObject(host, &kLineKey);
     return line.playerCovered;
 }
@@ -614,7 +614,7 @@ static void refreshFloatingHost(void) {
         if (sg_suppressedFloating.count > 0) reconcileFloatingControls(host);
         return;
     }
-    if (SGRPlayerLyricLineOn()) placeLine();
+    if (lyricLineAnyEnabled()) placeLine();
     else refreshEmptyStrip(host);
 }
 
@@ -878,9 +878,9 @@ static CALayer *floatingWatchRootFor(UIView *host) {
     if (!host || !lineActiveFor(host) || playerHostCovered(host)) return nil;
     UIView *unit = resolveLiveFloatingUnit(host);
     if (!floatingUnitAttached(host, unit)) return nil;
-    SGRLyricLineView *line = SGRPlayerLyricLineOn() ? objc_getAssociatedObject(host, &kLineKey) : nil;
+    SGRLyricLineView *line = lyricLineAnyEnabled() ? objc_getAssociatedObject(host, &kLineKey) : nil;
     BOOL needsSuppressionWatch = eligibleForFloatingSuppression(host, unit) || SGVideoSwitchHidden();
-    BOOL needsLyricWatch = SGRPlayerLyricLineOn() && line.running;
+    BOOL needsLyricWatch = lyricLineAnyEnabled() && line.running;
     return (needsSuppressionWatch || needsLyricWatch) ? unit.layer : nil;
 }
 
@@ -908,5 +908,5 @@ static void refreshEmptyStrip(UIView *host) {
     }
     watchLineChip(floatingWatchRootFor(host));
     SGRPlayerEmptyStripIn(empty ? host : nil);
-    if (!SGRPlayerLyricLineOn()) keepRoomUnderCover(host);
+    if (!lyricLineAnyEnabled()) keepRoomUnderCover(host);
 }

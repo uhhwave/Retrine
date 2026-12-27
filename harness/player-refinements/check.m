@@ -674,8 +674,20 @@ static void run(UIWindow *window) {
     // alpha/hidden must not even snapshot an empty subscriber list.
     UIView *branch = [UIView new], *child = [UIView new];
     [branch addSubview:child];
+    UIView *page = branch;
+    for (NSUInteger i = 0; i < 16; i++) {
+        UIView *wrapper = [UIView new];
+        [wrapper addSubview:page];
+        page = wrapper;
+    }
     __block NSUInteger calls = 0;
     SGRObserveVisibility(child, ^{ calls++; });
+    [window addSubview:page];
+    CHECK(child.window == window && calls && calls <= 2, @"one mount reported %lu visibility changes", (unsigned long)calls);
+    calls = 0;
+    [page removeFromSuperview];
+    CHECK(!child.window && calls && calls <= 2, @"one unmount reported %lu visibility changes", (unsigned long)calls);
+    calls = 0;
     NSHashTable *sample = [NSHashTable weakObjectsHashTable];
     Method snapshot = class_getInstanceMethod(object_getClass(sample), @selector(allObjects));
     IMP old = method_getImplementation(snapshot);

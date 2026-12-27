@@ -116,7 +116,7 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
     NSUInteger _uniformBytes;
     NSMutableDictionary<NSNumber *, NSString *> *_textures;
     NSMutableIndexSet *_samplers;
-    BOOL _wantsLyrics, _wantsWordAtlas, _feedback, _wantsClip, _wantsText, _wantsAudio, _wantsSound;
+    BOOL _wantsLyrics, _wantsWordAtlas, _feedback, _wantsClip, _wantsText, _wantsAudio, _wantsSound, _wantsTouch;
 }
 @end
 
@@ -244,6 +244,10 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
                              @"beat", @"beatCount", @"beatConfidence", @"beatPhase", @"bpm", @"heard"]) {
         if ([_structure memberByName:name]) { _wantsAudio = YES; break; }
     }
+    for (NSString *name in @[@"touches", @"touchTimes", @"touchCount", @"downCount", @"newDowns",
+                             @"touchDown", @"sinceTouch", @"pinch", @"tap", @"tapElement"]) {
+        if ([_structure memberByName:name]) { _wantsTouch = YES; break; }
+    }
     return self;
 }
 
@@ -331,7 +335,7 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
 @implementation SGPortRenderer {
     id<MTLCommandQueue> _queue;
     SGPortProgram *_program;
-    id<MTLTexture> _scene, _sceneBackdrop;
+    id<MTLTexture> _scene, _sceneBackdrop, _sceneSplit;
     MTLStructType *_structure;
     NSMutableData *_uniforms;
     NSArray<SGPortShaderParam *> *_params;
@@ -348,7 +352,7 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
     id<MTLTexture> _state, _nextState, _images[4];
     simd_float4 _lyricLines[4], _lyricWords[96];
     float _lyricsTiming, _imageReady[4];
-    BOOL _linePass, _prism;
+    BOOL _linePass, _prism, _paired, _needsArtwork;
     float _textAspect[4];
     NSString *_track;
     NSArray *_labels;
@@ -397,7 +401,19 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
     _textures = _program->_textures;
     _samplers = _program->_samplers;
     _wantsSound = _program->_wantsSound;
-    _wantsAudio = _program->_wantsAudio;
+    _paired = shader.pairedBar;
+    _wantsSpectrum = _wantsSound && !(_paired && [shader.identifier isEqual:@"retrine.tab.waveform"]) &&
+        !(shader.bundledLyricVisualiser && [shader.identifier isEqual:@"retrine.lyrics.trace"]);
+    _wantsWave = _wantsSound && (!shader.bundledLyricVisualiser || !_wantsSpectrum);
+    _wantsKeys = [_structure memberByName:@"key"] != nil;
+    _wantsAudio = _program->_wantsAudio || _wantsKeys;
+    _wantsTouch = _program->_wantsTouch;
+    for (NSString *name in _textures.allValues) {
+        NSString *lower = name.lowercaseString;
+        if ([lower hasPrefix:@"art"] || [lower hasPrefix:@"base"] || [lower hasPrefix:@"photo"] ||
+            [lower isEqual:@"clovercovertexture"] || [lower isEqual:@"cloverartworktexture"] ||
+            [lower isEqual:@"clovercliptexture"]) _needsArtwork = YES;
+    }
     _wantsLyrics = _program->_wantsLyrics;
     _wantsWordAtlas = _program->_wantsWordAtlas;
     _wantsClip = _program->_wantsClip;
@@ -545,10 +561,14 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
     _colors[1] = feed.color0 ?: feed.accent;
     _colors[2] = feed.color1 ?: feed.accent;
     _colors[3] = feed.color2 ?: feed.accent;
+    if (_paired) {
+        _colors[1] = feed.barPrimary ?: feed.color0 ?: feed.accent;
+        _colors[2] = feed.barSecondary ?: feed.color1 ?: _colors[1];
+    }
     if (_image == feed.artwork) return;
     _image = feed.artwork;
     CGImageRef image = _image.CGImage;
-    _artwork = image && _textures.count ? [self texture:image width:512 height:512] : nil;
+    _artwork = image && _needsArtwork ? [self texture:image width:512 height:512] : nil;
 }
 
 // A transparent image of the sung line, separate from the karaoke controls and their gestures.
@@ -690,6 +710,8 @@ static int elementAt(const simd_float4 *rects, float x, float y) {
     if (_prism) {
         PUT("aspect", width / MAX(1.f, height));
         PUT("bass", f.bass);
+        if (_paired && width > 0 && height > 0)
+            PUT("miniUV",f.miniRect.x/width,f.miniRect.y/height,f.miniRect.z/width,f.miniRect.w/height);
         return;
     }
     PUT("deltaTime", f.delta);
@@ -712,6 +734,13 @@ static int elementAt(const simd_float4 *rects, float x, float y) {
     [self write:@"railCorners" values:(const float *)&f.rail.corners];
     [self write:@"railSelection" values:(const float *)&f.rail.selection];
     [self write:@"railPress" values:(const float *)&f.rail.press];
+    if (_paired) {
+        [self write:@"barHits" values:(const float *)&f.barHits];
+        [self write:@"miniRect" values:(const float *)&f.miniRect];
+        [self write:@"splitRect" values:(const float *)&f.splitRect];
+        PUT("paneRadii",f.rail.corners.x,f.miniRadius,f.splitRadius);
+    }
+    if (_wantsKeys) [self array:@"key" values:f.keys count:12];
     PUT("discReady", _disc != nil);
     PUT("logoReady", _logo != nil);
     PUT("logoReal", _logo != nil);
@@ -766,7 +795,7 @@ static int elementAt(const simd_float4 *rects, float x, float y) {
     PUT("bpm",f.bpm);
     PUT("heard",level > .001);
     PUT("safeArea",f.safeArea.x,f.safeArea.y,f.safeArea.z,f.safeArea.w);
-    CGRect stage = _backdrop && f.scale > 0 && !CGRectIsEmpty(_stagePixels)
+    CGRect stage = (_backdrop || f.lyricTextOnly) && f.scale > 0 && !CGRectIsEmpty(_stagePixels)
         ? CGRectApplyAffineTransform(_stagePixels, CGAffineTransformMakeScale(1/f.scale, 1/f.scale))
         : CGRectMake(0, 0, width, height);
     PUT("column",stage.origin.x+f.margin,stage.origin.y,MAX(0,stage.size.width-2*f.margin),stage.size.height);
@@ -871,7 +900,7 @@ static int elementAt(const simd_float4 *rects, float x, float y) {
     }
 }
 
-- (BOOL)encodeLines:(id<MTLCommandBuffer>)cmd target:(id<MTLTexture>)target backdrop:(id<MTLTexture>)backdrop {
+- (BOOL)encodeLines:(id<MTLCommandBuffer>)cmd target:(id<MTLTexture>)target backdrop:(id<MTLTexture>)backdrop textOnly:(BOOL)textOnly {
     id<MTLTexture> canvas = backdrop ?: target;
     NSUInteger w = canvas.width, h = canvas.height;
     if (_program->_mapPass) {
@@ -882,7 +911,7 @@ static int elementAt(const simd_float4 *rects, float x, float y) {
         [self drawLines:map map:YES];
         [map endEncoding];
     }
-    if (_program->_backPass) {
+    if (!textOnly && _program->_backPass) {
         _background = [self reuse:_background width:ceil(w*_backgroundScale) height:ceil(h*_backgroundScale) format:target.pixelFormat];
         if (!_background) return NO;
         id<MTLRenderCommandEncoder> back = beginPass(cmd,_background,NO);
@@ -894,14 +923,14 @@ static int elementAt(const simd_float4 *rects, float x, float y) {
     }
     id<MTLRenderCommandEncoder> encoder = beginPass(cmd,canvas,NO);
     if (!encoder) return NO;
-    if (_program->_backPass) {
+    if (!textOnly && _program->_backPass) {
         simd_float2 size = {w,h};
         [encoder setRenderPipelineState:_program->_upscale];
         [encoder setFragmentBytes:&size length:sizeof(size) atIndex:0];
         [encoder setFragmentTexture:_background atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }
-    if (backdrop) {
+    if (backdrop || textOnly) {
         [encoder endEncoding];
         encoder = beginPass(cmd,target,NO);
         if (!encoder) return NO;
@@ -987,13 +1016,13 @@ static int elementAt(const simd_float4 *rects, float x, float y) {
 
 - (void)releaseEDR {
     _edr = nil;
-    _scene = _sceneBackdrop = nil;
+    _scene = _sceneBackdrop = _sceneSplit = nil;
     _headroom = 0;
 }
 
 - (void)purgeLiveTextures {
     // Feed and lyric keys can outlive a failed upload. Keep their textures paired with them.
-    _scene = _sceneBackdrop = _previous = _background = _map = nil;
+    _scene = _sceneBackdrop = _sceneSplit = _previous = _background = _map = nil;
     [self takeDisc:nil logo:nil];
 }
 
@@ -1022,7 +1051,7 @@ static int elementAt(const simd_float4 *rects, float x, float y) {
             if (!backdrop) return nil;
         }
     } else if (target.pixelFormat != MTLPixelFormatBGRA8Unorm) return nil;
-    if (_hasSamples) {
+    if (_hasSamples && !frame.lyricTextOnly) {
         if (!_sound[_slot]) {
             MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float
                 width:256 height:2 mipmapped:NO];
@@ -1052,7 +1081,22 @@ static int elementAt(const simd_float4 *rects, float x, float y) {
         _state = _nextState;
         _nextState = old;
     }
-    if (_linePass ? ![self encodeLines:command target:target backdrop:backdrop] : ![self encodePlayer:command target:target opaque:opaque pipeline:_program->_pipeline]) return nil;
+    if (_paired) {
+        id<MTLTexture> split = _split;
+        if (_edr && split) {
+            split = _sceneSplit = [self reuse:_sceneSplit width:split.width height:split.height format:target.pixelFormat];
+            if (!split) return nil;
+        }
+        id<MTLTexture> panes[] = {target,backdrop,split};
+        for (int i=0; i<3; i++) {
+            id<MTLTexture> pane = panes[i];
+            if (!pane) continue;
+            [self write:@"barViewport" values:(float[4]){pane.width,pane.height,i}];
+            if (![self encodePlayer:command target:pane opaque:NO pipeline:_program->_pipeline]) return nil;
+        }
+        if (_edr && split && ![self expand:command scene:split into:_split]) return nil;
+    } else if (_linePass ? ![self encodeLines:command target:target backdrop:backdrop textOnly:frame.lyricTextOnly] :
+               ![self encodePlayer:command target:target opaque:opaque pipeline:_program->_pipeline]) return nil;
     // All reads precede this copy on the same queue, including when several frames are in flight.
     if (_feedback) {
         id<MTLBlitCommandEncoder> copy = [command blitCommandEncoder];

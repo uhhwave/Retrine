@@ -134,9 +134,9 @@ extern void SGRHarnessSetTransition(SGTransitionFacts *);
             }
             bitmap.frame = tilt.bounds;
             HARNESS_CHECK(CGRectEqualToRect(bitmap.frame, sleeve.bounds));
-            [UIView performWithoutAnimation:^{ SGRPlayerReserveCover(tilt, 200); }];
+            SGRPlayerReserveCover(tilt, 200, NO);
             HARNESS_CHECK(sleeve.bounds.size.width == 130 && CGRectGetMaxY(disc.frame) <= CGRectGetMinY(slot) + 200);
-            [UIView performWithoutAnimation:^{ SGRPlayerReserveCover(nil, 0); }];
+            SGRPlayerReserveCover(nil, 0, NO);
             cell = firstOfClass(pager, @"_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl");
             next = box(pager, cell.class, CGRectOffset(cell.frame, cell.bounds.size.width, 0), nil);
             nextTilt = box(((UICollectionViewCell *)next).contentView, tilt.class, tilt.frame, nil);

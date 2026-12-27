@@ -7,6 +7,7 @@ static inline NSURL *SGUpdaterWorkRoot(void) {
 // On successful staging, independent of support for Retrine's own extensions.
 #define SGUpdaterSpotifyWidgetKey @"spotifyglass.updater.spotifyWidget"
 #define SGUpdaterOmittedPluginsKey @"spotifyglass.updater.omittedPlugins"
+#define SGUpdaterRejectedDigestsKey @"spotifyglass.updater.rejectedDigests"
 
 // Synchronous, off main. The caller owns the private work directory and localIPA access.
 // On failure, progress.localizedAdditionalDescription identifies the rejected step.

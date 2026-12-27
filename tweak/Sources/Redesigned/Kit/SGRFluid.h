@@ -29,6 +29,15 @@ void SGRSetFluidValue(SGRFluidSetting setting, NSInteger value);
 void SGRResetFluidSettings(void);   // all six back to their standard values, one notification
 extern NSNotificationName const SGRFluidSettingsDidChangeNotification;
 
+typedef NS_ENUM(NSInteger, SGRFluidPreset) {
+    SGRFluidPresetDefault,
+    SGRFluidPresetSoft,
+    SGRFluidPresetVivid,
+};
+NSArray<NSString *> *SGRFluidPresetNames(void);
+NSInteger SGRFluidPresetIndex(void);   // -1 for Custom
+void SGRApplyFluidPreset(SGRFluidPreset preset);
+
 typedef NS_ENUM(NSInteger, SGRFluidRenderer) {
     SGRFluidRendererLight,    // Core Animation's turning copies, a little less battery; shown wherever Metal is missing
     SGRFluidRendererSmooth,   // the GPU's flow (SGRFluidGPU.h): the standard

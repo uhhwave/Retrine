@@ -60,12 +60,12 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -Wall -Wno-unused-parameter -Wno-deprecated-declarations \
     "$OUT/PlayerTitle.m" "$OUT/PlayerLyricLine.m" "$OUT/PlayerLyricsUnits.m" "$OUT/VideoSwitch.m" \
     "$HERE/floating-pills-check.m" "$SRC/Shared/Player/PlayerVoice.m" \
-    "$SRC/Diagnostics/SGPlayerLayout.m" "$SRC/Core/SGDataRoot.m" \
+    "$SRC/Diagnostics/SGPlayerLayout.m" "$SRC/Core/SGDataRoot.m" "$SRC/Settings/SGMarquee.m" \
     "$SRC/Redesigned/ContextMenu/FireControl.m" \
     "$SRC/Redesigned/Player/PlayerLyricFit.m" \
     "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/AdBlock/Protobuf.m" \
     "$SRC/Settings/SGPageStyle.m" "$SRC/../../harness/shared/settings-bars.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
-    "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLocalize.m" "$HERE/../no-restart.m" \
+    "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGVisualMode.m" "$HERE/../no-restart.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation \
     "$HERE/../catalyst-start.c" -o "$APP/Contents/MacOS/Check"
 cat > "$APP/Contents/Info.plist" <<'PLIST'

@@ -4,6 +4,21 @@
 
 NSNotificationName const SGRArtistHiddenReleasesDidChange = @"SGRArtistHiddenReleasesDidChange";
 
+NSDictionary<NSString *, NSArray<NSString *> *> *SGRFollowingHiddenReleases(void) {
+    return [NSUserDefaults.standardUserDefaults dictionaryForKey:SGRKeyFollowingHiddenReleases] ?: @{};
+}
+
+void SGRFollowingSetReleaseHidden(NSString *album, NSString *title, NSString *artist, BOOL hidden) {
+    if (!SGSpotifyValidURI(album, @"album")) return;
+    NSMutableDictionary *items = SGRFollowingHiddenReleases().mutableCopy;
+    if ((items[album] != nil) == hidden) return;
+    items[album] = hidden ? @[title ?: @"", artist ?: @""] : nil;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (items.count) [defaults setObject:items forKey:SGRKeyFollowingHiddenReleases];
+    else [defaults removeObjectForKey:SGRKeyFollowingHiddenReleases];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRFollowingHiddenReleasesDidChange object:nil];
+}
+
 // Only the setter below and a validated import (App/About/Backup.m) write the key, so its shape is taken as given:
 // list cells read it on every layout pass.
 NSDictionary<NSString *, NSDictionary<NSString *, NSArray<NSString *> *> *> *SGRArtistHiddenReleases(void) {

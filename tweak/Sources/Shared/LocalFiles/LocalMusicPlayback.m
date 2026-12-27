@@ -64,7 +64,7 @@ NSString *SGLocalMusicVerifiedURI(NSString *name, NSArray *identity) {
 }
 
 // Spotify's loaded track supplies the URI and physical path together. Edits and guessed tag URIs
-// never grant playback, and replacing the imported file invalidates its recorded identity.
+// never grant playback, and replacing the file invalidates its recorded identity.
 @interface SGLocalMusicIdentityObserver : NSObject <SGPlayerStateObserver>
 @end
 @implementation SGLocalMusicIdentityObserver {
@@ -87,13 +87,14 @@ NSString *SGLocalMusicVerifiedURI(NSString *name, NSArray *identity) {
     if (![uri hasPrefix:@"spotify:local:"] || ![rawPath isKindOfClass:NSString.class]) return;
     NSString *path = [rawPath stringByStandardizingPath];
     NSURL *folder = SGLocalAudioFolder();
-    NSString *name = path.lastPathComponent;
-    if (![[folder URLByAppendingPathComponent:name].path.stringByStandardizingPath isEqual:path]) return;
+    NSString *prefix = [folder.path.stringByStandardizingPath stringByAppendingString:@"/"];
+    if (!prefix || ![path hasPrefix:prefix]) return;
+    NSString *name = [path substringFromIndex:prefix.length];
     NSDictionary *observation = [_observations captureURI:uri path:path playbackID:state.playbackId
         readIdentity:^{ return SGLocalMusicFileIdentity([NSURL fileURLWithPath:path]); }];
     if (!observation) return;
     dispatch_async(_queue, ^{
-        NSArray *names = SGLocalAudioImportedNames(folder, NSUserDefaults.standardUserDefaults);
+        NSSet *names = [NSSet setWithArray:SGLocalMusicFileNames(folder)];
         if (![names containsObject:name]) return;
         NSArray *identity = SGLocalMusicFileIdentity([NSURL fileURLWithPath:path]);
         NSDictionary *verified = [self->_observations verifiedObservation:observation currentIdentity:identity];
@@ -104,7 +105,7 @@ NSString *SGLocalMusicVerifiedURI(NSString *name, NSArray *identity) {
             @"version": [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]};
         [NSUserDefaults.standardUserDefaults setObject:entries forKey:kIdentitiesKey];
         dispatch_async(dispatch_get_main_queue(), ^{
-            SGLog(@"local music: Spotify assigned a playback URI to an imported song");
+            SGLog(@"local music: Spotify assigned a playback URI to a local song");
             [NSNotificationCenter.defaultCenter postNotificationName:SGLocalMusicPlaybackDidChangeNotification object:nil];
         });
     });
@@ -156,7 +157,7 @@ static void prepare(NSArray<SGLocalMusicSong *> *songs, void (^done)(NSError *),
     request.done = done; sg_command = request;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSURL *folder = SGLocalAudioFolder();
-        NSSet *names = [NSSet setWithArray:SGLocalAudioImportedNames(folder, NSUserDefaults.standardUserDefaults)];
+        NSSet *names = [NSSet setWithArray:SGLocalMusicFileNames(folder)];
         BOOL valid = YES;
         for (SGLocalMusicSong *song in songs) {
             NSArray *identity = SGLocalMusicFileIdentity([folder URLByAppendingPathComponent:song.name]);

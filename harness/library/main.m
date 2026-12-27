@@ -1199,7 +1199,7 @@ void SGRRunSettingsChecks(UIWindow *window);
         exit(0);
     }
     [self expectCreateMenuKeepsPlaces];
-    expectMenu(page, @"Sort (Recents) | List, Grid*", @"loaded");
+    expectMenu(page, @"Sort (Recents) | List, Compact, Grid*, Small grid", @"loaded");
     // Spotify states the list's inset again on every pass of its page.
     [self pass];
     [self expectChipsFolded:@"after another page pass"];
@@ -1223,7 +1223,7 @@ void SGRRunSettingsChecks(UIWindow *window);
     [list setContentOffset:CGPointMake(0, 900) animated:NO];
     [list layoutIfNeeded];
     if ([self sortCell]) HARNESS_FAIL(@"the sort row still on screen at 900");
-    expectMenu(page, @"Sort | List, Grid*", @"sorted on Spotify's row, the row scrolled away");
+    expectMenu(page, @"Sort | List, Compact, Grid*, Small grid", @"sorted on Spotify's row, the row scrolled away");
 
     // Sort from the menu with the row away: the list scrolls to its top in sight and stays there, and the row's
     // control fires once it is on screen -- not at the pick, while the list is on its way.
@@ -1241,7 +1241,7 @@ void SGRRunSettingsChecks(UIWindow *window);
     [list layoutIfNeeded];
     if (!near(list.contentOffset.y, top) || ![self sortCell]) HARNESS_FAIL(@"after the reload the list is at %.1f, the row %@", list.contentOffset.y, [self sortCell] ? @"on screen" : @"away");
     printf("PASS sorted from the menu with the row away: the list came to its top and stayed after the reload (%.1f)\n", list.contentOffset.y);
-    expectMenu(page, @"Sort (Alphabetical) | List, Grid*", @"after the list came back");
+    expectMenu(page, @"Sort (Alphabetical) | List, Compact, Grid*, Small grid", @"after the list came back");
 
     // The row on screen a little way down: fired in place, the list left where it is.
     [list setContentOffset:CGPointMake(0, top + 12) animated:NO];
@@ -1251,26 +1251,34 @@ void SGRRunSettingsChecks(UIWindow *window);
         HARNESS_FAIL(@"sorted in place: %lu sorts, the list at %.1f (expected 3 at %.1f)", (unsigned long)self.items.sortTaps, list.contentOffset.y, top + 12);
     }
     [list layoutIfNeeded];
-    expectMenu(page, @"Sort (Creator) | List, Grid*", @"sorted in place");
+    expectMenu(page, @"Sort (Creator) | List, Compact, Grid*, Small grid", @"sorted in place");
 
     pick(page, @"List");
     HARNESS_CHECK(self.items.toggleTaps == 1 && !self.items.grid);
     [self pass];
-    expectMenu(page, @"Sort (Creator) | List*, Grid", @"list view from the menu");
+    expectMenu(page, @"Sort (Creator) | List*, Compact, Grid, Small grid", @"list view from the menu");
     pick(page, @"List");
     HARNESS_CHECK(self.items.toggleTaps == 1);
     printf("PASS picking the view already shown fires nothing\n");
+    pick(page, @"Compact");
+    HARNESS_CHECK(self.items.toggleTaps == 1 && !self.items.grid);
+    [self pass];
+    expectMenu(page, @"Sort (Creator) | List, Compact*, Grid, Small grid", @"compact view from the menu");
+    pick(page, @"List");
+    HARNESS_CHECK(self.items.toggleTaps == 1 && !self.items.grid);
+    [self pass];
+    expectMenu(page, @"Sort (Creator) | List*, Compact, Grid, Small grid", @"back to list view from compact");
 
     // A filter Spotify has on (one kept from before): the chips stay folded and the menu clears it.
     [list setContentOffset:CGPointMake(0, top) animated:NO];
     [self.chips collectionView:self.chipsView didSelectItemAtIndexPath:[NSIndexPath indexPathForItem:2 inSection:0]];
     [self pass];
     [self expectChipsFolded:@"a filter on"];
-    expectMenu(page, @"Sort (Creator) | List*, Grid | Clear all filters", @"a filter on");
+    expectMenu(page, @"Sort (Creator) | List*, Compact, Grid, Small grid | Clear all filters", @"a filter on");
     pick(page, kClearLabel);
     HARNESS_CHECK(self.chips.clears == 1 && !self.chips.filter);
     [self pass];
-    expectMenu(page, @"Sort (Creator) | List*, Grid", @"the filter cleared");
+    expectMenu(page, @"Sort (Creator) | List*, Compact, Grid, Small grid", @"the filter cleared");
 
     // A control the menu fires gone, the list at its top: the chips come back for good.
     self.items.sortRow = NO;
@@ -1314,7 +1322,7 @@ void SGRRunSettingsChecks(UIWindow *window);
     [self.chipsView reloadData];
     NSString *menu = describeMenu(menuElements(page));
     [self expectChipsShown:@"the menu opened over a filter with no clear chip"];
-    if (![menu isEqualToString:@"Sort (Recents) | List, Grid*"]) HARNESS_FAIL(@"the menu over a filter with no clear chip reads \"%@\"", menu);
+    if (![menu isEqualToString:@"Sort (Recents) | List, Compact, Grid*, Small grid"]) HARNESS_FAIL(@"the menu over a filter with no clear chip reads \"%@\"", menu);
     printf("PASS all noclear\n");
     exit(0);
 }
@@ -1433,6 +1441,10 @@ void SGRRunSettingsChecks(UIWindow *window);
 __attribute__((constructor(101))) static void sgr_harnessDefaults(void) {
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
     [store setBool:YES forKey:@"spotifyglass.redesign"];
+    [store removeObjectForKey:SGRKeyLibraryLayout];
+    [store removeObjectForKey:SGRKeyLibrarySavedFilter];
+    [store removeObjectForKey:SGRKeyLibraryKeepFilter];
+    [store removeObjectForKey:SGRKeyLibrarySearchStays];
     if ([NSProcessInfo.processInfo.arguments containsObject:@"compact"]) [store setBool:YES forKey:SGRKeyLibraryHideChips];
     else [store removeObjectForKey:SGRKeyLibraryHideChips];
 }

@@ -104,7 +104,7 @@ class LocalPathsTests(unittest.TestCase):
         self.assertEqual(local_paths.resolve_default_ipa(self.worktree, "Spotify-9.2.2.ipa"), ipa_922)
         self.assertEqual(local_paths.resolve_default_ipa(self.worktree), ipa_920)
         with self.assertRaisesRegex(ValueError, "select one with IPA="):
-            local_paths.resolve_default_ipa(self.worktree, "Spotify-9.2.6.ipa")
+            local_paths.resolve_default_ipa(self.worktree, "Spotify-9.2.10.ipa")
         self.assertEqual(local_paths.resolve_ipa_dir(self.worktree), self.main / "ipa")
 
         cli = subprocess.run(
@@ -279,7 +279,7 @@ class IntegrationWorktreeTests(unittest.TestCase):
 
     def test_pixie_target_primary_ipa_resolution(self):
         tool = self.worktree / "NativeDownloads" / "tools" / "pixie_target.py"
-        expected_name = "Spotify-9.2.6.ipa"
+        expected_name = "Spotify-9.2.10.ipa"
 
         # Absent everywhere -> worktree-local path with expected filename.
         out = subprocess.run(
@@ -303,7 +303,7 @@ class IntegrationWorktreeTests(unittest.TestCase):
         ).stdout.strip()
         self.assertEqual(Path(out), main_ipa)
 
-        # B1: Worktree has another local IPA (9.2.0) -> stays in worktree/ipa instead of main 9.2.6.
+        # B1: A local compatibility IPA keeps resolution in the worktree.
         (self.worktree / "ipa").mkdir()
         (self.worktree / "ipa" / "Spotify-9.2.0.ipa").write_text("local0", encoding="utf-8")
         out = subprocess.run(
@@ -327,18 +327,17 @@ class IntegrationWorktreeTests(unittest.TestCase):
 
     def test_makefile_ipa_resolution_and_overrides(self):
         (self.main / "ipa").mkdir()
-        main_920 = self.main / "ipa" / "Spotify-9.2.0.ipa"
-        main_926 = self.main / "ipa" / "Spotify-9.2.6.ipa"
-        main_920.write_text("main0", encoding="utf-8")
+        compatibility = self.main / "ipa" / "Spotify-9.2.6.ipa"
+        primary = self.main / "ipa" / "Spotify-9.2.10.ipa"
+        compatibility.write_text("main6", encoding="utf-8")
 
         # Only non-primary IPA in main -> both PIXIE=1 and PIXIE=0 fall back to it.
-        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(main_920))
-        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=0"), str(main_920))
+        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(compatibility))
+        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=0"), str(compatibility))
 
-        # Primary IPA added in main -> both PIXIE=1 and PIXIE=0 pick main 9.2.6.
-        main_926.write_text("main6", encoding="utf-8")
-        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(main_926))
-        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=0"), str(main_926))
+        primary.write_text("main10", encoding="utf-8")
+        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(primary))
+        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=0"), str(primary))
 
         # Explicit CLI and environment IPA overrides win over everything.
         self.assertEqual(
@@ -350,16 +349,16 @@ class IntegrationWorktreeTests(unittest.TestCase):
             "/custom/env path.ipa",
         )
 
-        # B1: Local worktree IPA (9.2.0 only) wins over main checkout 9.2.6 for BOTH PIXIE=1 and PIXIE=0.
+        # B1: A local worktree IPA wins over the main checkout's primary IPA.
         (self.worktree / "ipa").mkdir()
         local_920 = self.worktree / "ipa" / "Spotify-9.2.0.ipa"
         local_920.write_text("local0", encoding="utf-8")
         self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(local_920))
         self.assertEqual(self._make_ipa(self.worktree, "PIXIE=0"), str(local_920))
 
-        local_926 = self.worktree / "ipa" / "Spotify-9.2.6.ipa"
-        local_926.write_text("local6", encoding="utf-8")
-        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(local_926))
+        local_primary = self.worktree / "ipa" / primary.name
+        local_primary.write_text("local10", encoding="utf-8")
+        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(local_primary))
 
     def test_makefile_b2_shell_metachars_and_b3_local_space_ipa(self):
         make_bins = ["make"]
@@ -368,7 +367,7 @@ class IntegrationWorktreeTests(unittest.TestCase):
 
         # B3: Local IPA filename with spaces is not truncated under PIXIE=0 or PIXIE=1.
         (self.main / "ipa").mkdir()
-        (self.main / "ipa" / "Spotify-9.2.6.ipa").write_text("main6", encoding="utf-8")
+        (self.main / "ipa" / "Spotify-9.2.10.ipa").write_text("main10", encoding="utf-8")
         (self.worktree / "ipa").mkdir()
         spaced_local = self.worktree / "ipa" / "Spotify Test.ipa"
         spaced_local.write_text("spaced", encoding="utf-8")
@@ -414,7 +413,7 @@ class IntegrationWorktreeTests(unittest.TestCase):
                 self.assertEqual(json.loads(proc.stdout.strip()), ["--pixie"])
 
         (special_main / "ipa").mkdir()
-        special_ipa = special_main / "ipa" / "Spotify-9.2.6.ipa"
+        special_ipa = special_main / "ipa" / "Spotify-9.2.10.ipa"
         special_ipa.write_text("special", encoding="utf-8")
         for make_bin in make_bins:
             for pixie in ("PIXIE=1", "PIXIE=0"):

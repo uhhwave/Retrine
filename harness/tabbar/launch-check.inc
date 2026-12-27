@@ -382,6 +382,22 @@ static void checkOrganizer(UIViewController *owner) {
     HARNESS_CHECK((!partner.hidden && [[partner.items valueForKey:@"accessibilityLabel"] isEqual:@[@"Queue"]] &&
                    [[bar.items valueForKey:@"accessibilityLabel"] isEqual:@[@"검색"]]));
     SGRSetTabBarMinimized(NO, NO);
+    // Regression: 1 tab in main, 2 in apart, unlinked collapsed trailing set to the main tab while it is active.
+    SGRSetNavbarLayout(@[@{@"id":@"Your Library", @"hidden":@YES}, @{@"id":@"Home", @"title":@"Start"}]);
+    SGRSetNavbarSplit(@[@{@"id":@"Create", @"hidden":@YES}, @{@"id":@"검색하기"}, changed]);
+    SGSetEnabled(SGRKeyNavbarCollapsedLink, NO);
+    [NSUserDefaults.standardUserDefaults setObject:@"tab:home" forKey:SGRKeyNavbarCollapsedTrailing];
+    [home layoutSubviews];
+    HARNESS_CHECK((!partner.hidden && [[bar.items valueForKey:@"title"] isEqual:@[@"Start"]] &&
+                   [[partner.items valueForKey:@"title"] isEqual:@[@"검색", @"Queue"]]));
+    SGRSetTabBarMinimized(YES, NO);
+    HARNESS_CHECK((SGRTabBarMinimized() && !partner.hidden && bar.items.count == 1 && partner.items.count == 1 &&
+                   [[partner.items valueForKey:@"accessibilityLabel"] isEqual:@[@"Start"]] &&
+                   [[bar.items valueForKey:@"accessibilityLabel"] isEqual:@[@"검색"]]));
+    SGRSetTabBarMinimized(NO, NO);
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyNavbarCollapsedLink];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyNavbarCollapsedTrailing];
+    SGRSetNavbarLayout(@[@{@"id":@"Your Library", @"hidden":@YES}, @{@"id":@"Home", @"title":@"Start", @"hidden":@YES}]);
     changed[@"hidden"] = @YES;
     SGRSetNavbarSplit(@[@{@"id":@"Create", @"hidden":@YES}, @{@"id":@"검색하기", @"hidden":@YES}, changed]);
     [home layoutSubviews];

@@ -35,6 +35,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRRefinements.h"
+#import "Redesigned/Kit/SGRModeFinish.h"
 #import "Settings/SGPageStyle.h"
 #import "Shared/Fonts/Fonts.h"
 #import "Shared/Lyrics/Lyrics.h"
@@ -55,7 +56,7 @@ static NSString *const kAddButtonID = @"Components.UI.AddToButton";
 // of the call: key-value observing can put a subclass of its own above this one, and the class above would then be
 // this one, and the call would come back here forever.
 static NSMutableDictionary<NSString *, NSValue *> *sg_setters;
-static BOOL sg_simplify, sg_on, sg_placeQueued;
+static BOOL sg_simplify, sg_on, sg_placeQueued, sg_loop;
 static __weak UILabel *sg_titleLabel;
 static __weak UILabel *sg_artistLabel;
 // The views of Spotify's that carry the two ids: the marquees, or the labels themselves.
@@ -270,6 +271,8 @@ static UIFont *shownFont(BOOL title, UIFont *given) {
     UIContentSizeCategory largest = UIContentSizeCategoryExtraExtraExtraLarge;
     UIFont *system = lyrics ? SGCategoryCappedFont(title ? UIFontTextStyleHeadline : UIFontTextStyleSubheadline, weight, largest)
                             : title ? SGRPlayerTitleFont(largest) : SGRPlayerArtistFont(largest);
+    if (SGCurrentVisualMode() == SGModeTokyoStereo && SGInt(SGKeyAppFont, -1) == -1)
+        return SGRModeLabelFontFor(SGModeTokyoStereo, system, weight);
     NSString *family = given.familyName;
     if (SGAppFontDrawn() != SGAppFontSpotify || !family.length) return system;
     UIFontDescriptor *descriptor = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
@@ -340,7 +343,7 @@ static void setShownText(UILabel *self, SEL _cmd, NSString *text) {
     NSString *shown = sg_on ? shownFor(isTitle(self), text) : nil;
     objc_setAssociatedObject(self, &kOriginalKey, text, OBJC_ASSOCIATION_COPY_NONATOMIC);
     ((void (*)(id, SEL, NSString *))spotifys(self, _cmd))(self, _cmd, shown ?: text);
-    if (isTitle(self)) placeSoon();
+    if (sg_loop || isTitle(self)) placeSoon();
 }
 
 // Spotify's attributes carry its font and color, so ours go over them once the text is in.
@@ -355,11 +358,12 @@ static void setShownAttributedText(UILabel *self, SEL _cmd, NSAttributedString *
     UIFont *given = [attributes[NSFontAttributeName] isKindOfClass:UIFont.class] ? attributes[NSFontAttributeName] : self.font;
     ((void (*)(id, SEL, UIFont *))spotifys(self, font))(self, font, shownFont(title, given));
     if (!title) self.textColor = SGRSecondary();
-    if (title) placeSoon();
+    if (sg_loop || title) placeSoon();
 }
 
 static void setShownFont(UILabel *self, SEL _cmd, UIFont *font) {
     ((void (*)(id, SEL, UIFont *))spotifys(self, _cmd))(self, _cmd, shownFont(isTitle(self), font));
+    if (sg_loop) placeSoon();
 }
 
 // The artist in the Music app's ink: white ADDED to what is behind it (plusL), 0.44 of it, so it brightens and darkens
@@ -380,6 +384,7 @@ static void setShownColor(UILabel *self, SEL _cmd, UIColor *color) {
         NSString *filter = contrast || !plusL ? nil : @"plusL";
         if (![self.layer.compositingFilter isEqual:filter]) self.layer.compositingFilter = filter;
     }
+    if (sg_loop) placeSoon();
 }
 
 // Whether Spotify asked for the mark holder to be hidden; its own flag until it is held.
@@ -559,12 +564,13 @@ static UIView *arrangedHolder(UIView *view, UIView *root) {
 }
 @end
 
-static char kTextSlot;
+static char kTextSlot, kArtistTextSlot;
 static void observeTitleChild(UIView *container, const void *slot, UIView *child) {
     SGRTitleObservation *watch = objc_getAssociatedObject(container, slot);
     if (watch.child == child) return;
     watch = child ? [[SGRTitleObservation alloc] initWithChild:child
-                    keys:slot == &kTextSlot ? @[@"text", @"attributedText"] : @[@"hidden"]] : nil;
+                    keys:slot == &kTextSlot || slot == &kArtistTextSlot
+                        ? @[@"text", @"attributedText", @"font", @"textColor"] : @[@"hidden"]] : nil;
     objc_setAssociatedObject(container, slot, watch, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
@@ -692,14 +698,15 @@ static BOOL holdTrailing(UIStackView *row, CGFloat hold) {
     return YES;
 }
 
-// The ⋯ (PlayerMenu.m): the nearest view on the title's trailing side that is still to be seen and is not arranged; nil
-// where there is none (the AI DJ's row). Never mistakes our auxiliary slot button or DJ bridge for ⋯.
+// The outgoing track's shrinking title snapshot is also a non-arranged sibling on the trailing side.
+// Only a button can be the ⋯ (PlayerMenu.m).
 static UIView *moreIn(UIStackView *row, UIView *element, BOOL rtl) {
     NSArray<UIView *> *arranged = row.arrangedSubviews;
     CGRect own = untransformed(element);
     UIView *more = nil;
     for (UIView *view in row.subviews) {
-        if ([arranged containsObject:view] || isAuxView(view) || view.hidden || view.alpha < 0.01 || view.bounds.size.width < 1) continue;
+        if (![view isKindOfClass:UIButton.class] || [arranged containsObject:view] || isAuxView(view)
+            || view.hidden || view.alpha < 0.01 || view.bounds.size.width < 1) continue;
         CGRect frame = view.frame;
         if (!(rtl ? CGRectGetMaxX(frame) < CGRectGetMaxX(own) : CGRectGetMinX(frame) > CGRectGetMinX(own))) continue;
         if (!more || (rtl ? CGRectGetMaxX(frame) > CGRectGetMaxX(more.frame) : CGRectGetMinX(frame) < CGRectGetMinX(more.frame))) more = view;
@@ -842,8 +849,8 @@ static void widenRow(UIView *titleView, UILabel *title, CGFloat markRoom) {
     // The row's own end when nothing is seen on the title's trailing side.
     CGFloat edge = rtl ? CGRectGetMinX(row.bounds) : CGRectGetMaxX(row.bounds);
     // The ⋯ counted where the menu puts it this pass, its slot (put away, alpha 0) or the row's end, not where it is.
-    for (UIView *view in row.subviews) {
-        if (view == element || view == more || isAuxView(view) || view.hidden || (view.alpha < 0.01 && view != addSlot) || view.bounds.size.width < 1) continue;
+    for (UIView *view in arranged) {
+        if (view == element || view.hidden || (view.alpha < 0.01 && view != addSlot) || view.bounds.size.width < 1) continue;
         CGRect frame = view.frame;
         BOOL trailing = rtl ? CGRectGetMaxX(frame) < CGRectGetMaxX(own) : CGRectGetMinX(frame) > CGRectGetMinX(own);
         CGFloat x = rtl ? CGRectGetMaxX(frame) : CGRectGetMinX(frame);
@@ -983,12 +990,63 @@ static void fadeOverflow(UIView *view, UILabel *title) {
     [CATransaction commit];
 }
 
+// A sibling stays out of Encore's moving strip and edge mask. Mask only the native drawing,
+// leaving its text, accessibility and intrinsic size in the row.
+@interface SGRTitleLoop : SGMarqueeLabel
+@property (nonatomic, weak) UILabel *source;
+@property (nonatomic, strong) CALayer *blank, *originalMask;
+@end
+@implementation SGRTitleLoop
+- (void)removeFromSuperview {
+    if (_source.layer.mask == _blank) _source.layer.mask = _originalMask;
+    [super removeFromSuperview];
+}
+@end
+
+static __weak SGRTitleLoop *sg_titleLoop, *sg_artistLoop;
+
+static SGRTitleLoop *placeLoop(SGRTitleLoop *loop, UIView *view, UILabel *label) {
+    if (!sg_loop || !view.superview || ![label isDescendantOfView:view] || CGRectIsEmpty(view.bounds)
+        || label.intrinsicContentSize.width <= view.bounds.size.width + 0.5) {
+        [loop removeFromSuperview];
+        return nil;
+    }
+    if (loop.source != label || loop.superview != view.superview) {
+        [loop removeFromSuperview];
+        loop = [SGRTitleLoop new];
+        loop.source = label;
+        loop.blank = [CALayer layer];
+        loop.isAccessibilityElement = NO;
+        loop.accessibilityElementsHidden = YES;
+        loop.userInteractionEnabled = NO;
+        [view.superview insertSubview:loop aboveSubview:view];
+        watchMarkVisibility(view, NO).tracksLayout = YES;
+        if (view != label) watchMarkVisibility(label, NO);
+    }
+    if (label.layer.mask != loop.blank) {
+        loop.originalMask = label.layer.mask;
+        label.layer.mask = loop.blank;
+    }
+    if (!CGRectEqualToRect(loop.frame, view.frame)) loop.frame = view.frame;
+    loop.hidden = view.hidden || label.hidden;
+    loop.alpha = view.alpha * (view == label ? 1 : label.alpha);
+    loop.scrollingPaused = loop.hidden || loop.alpha <= 0.01 || (view.window && !viewVisibleToWindow(view));
+    if (![loop.font isEqual:label.font]) loop.font = label.font;
+    if (![loop.textColor isEqual:label.textColor]) loop.textColor = label.textColor;
+    if (label.attributedText) loop.attributedText = label.attributedText;
+    else loop.text = label.text;
+    loop.layer.compositingFilter = label.layer.compositingFilter;
+    return loop;
+}
+
 static void placeRowNow(void) {
     sg_videoSlotReady = NO;
     UIView *titleView = sg_titleView, *artistView = sg_artistView;
     UILabel *title = sg_titleLabel;
     UIView *container = titleView.superview;
     if (!title || !container) {
+        [sg_titleLoop removeFromSuperview];
+        [sg_artistLoop removeFromSuperview];
         [sg_refuse removeFromSuperview];
         clearAuxViews();
         return;
@@ -1003,6 +1061,7 @@ static void placeRowNow(void) {
         }
     }
     observeTitleChild(container, &kTextSlot, objc_getAssociatedObject(title, &kRoleKey) ? nil : title);
+    observeTitleChild(container, &kArtistTextSlot, sg_loop && !objc_getAssociatedObject(sg_artistLabel, &kRoleKey) ? sg_artistLabel : nil);
     // Spotify's marks, the circled one first: the shown one is drawn and both holders stay hidden.
     UIStackView *badges = nil;
     UIView *shown = nil;
@@ -1078,7 +1137,6 @@ static void placeRowNow(void) {
     widenRow(titleView, title, drawn ? side + side * kMarkGapPerSide : 0);
     // Hiding a holder can collapse the badge stack during widening, even without a mark to draw.
     if (badges) [container layoutIfNeeded];
-    fadeOverflow(titleView, title);
     if (shown) placeMark(mark, titleView, title);
     if (badges && artistView.superview == container) {
         BOOL others = NO;
@@ -1089,6 +1147,11 @@ static void placeRowNow(void) {
         CGAffineTransform move = CGAffineTransformMakeTranslation(dx, 0);
         if (!CGAffineTransformEqualToTransform(artistView.transform, move)) artistView.transform = move;
     }
+    if (sg_loop || sg_titleLoop || sg_artistLoop) {
+        sg_titleLoop = placeLoop(sg_titleLoop, titleView, title);
+        sg_artistLoop = placeLoop(sg_artistLoop, artistView, sg_artistLabel);
+    }
+    fadeOverflow(titleView, title);
 }
 
 static void schedulePendingFloatingNotify(void);
@@ -1233,6 +1296,8 @@ void SGRShownTitleWatch(UIView *unit) {
     SGRPlayerNoteRhythmLeaf(unit, SGRRhythmArtist, sg_artistView);
     UILabel *title = drawingLabel(sg_titleView);
     UILabel *artist = drawingLabel(sg_artistView);
+    if (!title) sg_titleLabel = nil;
+    if (!artist) sg_artistLabel = nil;
     SGLayoutWatch(arrangedHolder(sg_titleView, unit).superview, title, artist);
     if ([title isKindOfClass:UILabel.class] && sg_titleLabel != title) {
         sg_titleLabel = title;
@@ -1262,6 +1327,11 @@ static SGLayoutLook currentLayoutLook(void) {
 %ctor {
     if (!SGRedesignedUI()) return;
     readTitleSettings();
+    sg_loop = SGPlayerMarqueeLoops();
+    [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerMarqueeDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
+        sg_loop = SGPlayerMarqueeLoops();
+        placeRow();
+    }];
     SGLayoutSetLookProvider(currentLayoutLook);
     [NSNotificationCenter.defaultCenter addObserverForName:SGRExplicitBadgeDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         placeRow();

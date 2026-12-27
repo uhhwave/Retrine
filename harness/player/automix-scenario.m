@@ -1581,7 +1581,7 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
     stepOnFrame(^{
         check(A, @"holds opaque B until paging settles", stage() && pixels(0, 1), coverState());
         UIView *incoming = native(1);
-        [UIView performWithoutAnimation:^{ SGRPlayerReserveCover(incoming.superview, 250); }];
+        SGRPlayerReserveCover(incoming.superview, 250, NO);
         resizedB = [incoming convertRect:incoming.bounds toView:window];
         resizedB.origin.x = CGRectGetMidX(slot) - resizedB.size.width / 2;
         UIView *on = stage(), *plate = on.superview;
@@ -1601,7 +1601,7 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
         check(A, @"B stays swipeable after replacing A", !incoming.hidden && pager.panGestureRecognizer.enabled &&
               [[pager hitTest:middle withEvent:nil] isDescendantOfView:pager], coverState());
         sg_arrivalTime = 0;
-        [UIView performWithoutAnimation:^{ SGRPlayerReserveCover(nil, 0); }];
+        SGRPlayerReserveCover(nil, 0, NO);
         movePager(0);
     });
 
@@ -2238,13 +2238,13 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
         UIView *coverHit = [window hitTest:middle withEvent:nil], *lineHit = [window hitTest:line withEvent:nil];
         check(A, @"active mix leaves the cover and preview touchable", stage() && [coverHit isDescendantOfView:tilt] &&
               preview.bounds.size.height > 0 && [lineHit isDescendantOfView:preview], [NSString stringWithFormat:@"cover %@, preview %@", coverHit, lineHit]);
-        [UIView performWithoutAnimation:^{ SGRPlayerReserveCover(tilt, 250); }];
+        SGRPlayerReserveCover(tilt, 250, NO);
         UIView *on = stage(), *plate = on.superview;
         CGRect resized = [cover convertRect:cover.bounds toView:window];
         check(A, @"stage and shadow track the resized cover", on && resized.size.width == 250 &&
               CGRectEqualToRect(resized, [on convertRect:on.bounds toView:window]) &&
               CGRectEqualToRect(resized, [plate convertRect:plate.bounds toView:window]), NSStringFromCGRect(resized));
-        [UIView performWithoutAnimation:^{ SGRPlayerReserveCover(nil, 0); }];
+        SGRPlayerReserveCover(nil, 0, NO);
         movePager(0.5);
     });
     stepOnFrame(^{

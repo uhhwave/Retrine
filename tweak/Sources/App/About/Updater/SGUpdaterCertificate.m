@@ -72,45 +72,61 @@ static BOOL widgetGroups(NSDictionary *entitlements) {
     return strings(groups) && groups.count == 1 && [groups.firstObject hasPrefix:@"group."] && SGUpdaterValidBundleID(groups.firstObject);
 }
 
-NSDictionary *SGUpdaterValidateIdentity(NSData *p12, NSString *password, NSData *profile,
+NSDictionary *SGUpdaterValidateIdentity(NSData *p12, NSString *password, NSData *profile, SGUpdaterImportError *error,
     BOOL (^use)(NSDictionary *verifiedProfile, SecIdentityRef identity, NSArray *chain)) {
-    if (![p12 isKindOfClass:NSData.class] || !p12.length || ![password isKindOfClass:NSString.class] ||
-        ![profile isKindOfClass:NSData.class] || !profile.length) return nil;
+    if (error) *error = SGUpdaterImportProfile;
+    if (![profile isKindOfClass:NSData.class] || !profile.length) return nil;
     NSDictionary *info = verifiedProfile(profile);
     NSDictionary *entitlements = info[@"Entitlements"];
     NSDate *expires = info[@"ExpirationDate"], *created = info[@"CreationDate"];
     NSArray *certificates = info[@"DeveloperCertificates"];
     if (![entitlements isKindOfClass:NSDictionary.class] || !strings(info[@"Platform"]) ||
-        ![info[@"Platform"] containsObject:@"iOS"] || ![certificates isKindOfClass:NSArray.class] ||
+        ![info[@"Platform"] containsObject:@"iOS"] || ![certificates isKindOfClass:NSArray.class] || !certificates.count ||
         ![created isKindOfClass:NSDate.class] || created.timeIntervalSinceNow > 0 ||
         ![expires isKindOfClass:NSDate.class] || expires.timeIntervalSinceNow <= 0) return nil;
     NSString *pattern = bundlePattern(info, entitlements), *kind = installKind(info, entitlements);
     if (!pattern || !kind || (use && [kind isEqual:@"store"])) return nil;
 
-    NSMutableDictionary *options = [@{(__bridge id)kSecImportExportPassphrase: password} mutableCopy];
-#if TARGET_OS_OSX
-    if (@available(macOS 15, *)) options[(__bridge id)kSecImportToMemoryOnly] = @YES;
-    else return nil;
-#endif
-    CFArrayRef imported = NULL;
-    OSStatus status = SecPKCS12Import((__bridge CFDataRef)p12, (__bridge CFDictionaryRef)options, &imported);
-    NSArray *items = CFBridgingRelease(imported);
-    if (status != errSecSuccess || items.count != 1) return nil;
-    __attribute__((objc_precise_lifetime)) NSDictionary *item = items.firstObject;
-    SecIdentityRef identity = (__bridge SecIdentityRef)item[(__bridge id)kSecImportItemIdentity];
-    SecTrustRef trust = (__bridge SecTrustRef)item[(__bridge id)kSecImportItemTrust];
-    if (!identity || !trust || !SecTrustEvaluateWithError(trust, NULL)) return nil;
-    NSArray *chain = CFBridgingRelease(SecTrustCopyCertificateChain(trust));
-    SecCertificateRef leaf = NULL;
-    if (!chain.count || SecIdentityCopyCertificate(identity, &leaf) != errSecSuccess) return nil;
-    BOOL matches = CFEqual(leaf, (__bridge CFTypeRef)chain.firstObject);
-    NSData *der = CFBridgingRelease(SecCertificateCopyData(leaf));
+    if (error) *error = SGUpdaterImportP12;
+    if (![p12 isKindOfClass:NSData.class] || !p12.length || ![password isKindOfClass:NSString.class]) return nil;
+    __attribute__((objc_precise_lifetime)) NSArray *items = SGUpdaterImportIdentities(p12, password);
+    SecIdentityRef identity = NULL;
+    NSArray *chain = nil;
+    SGUpdaterImportError failure = SGUpdaterImportP12;
+    for (NSDictionary *item in items) {
+        SecIdentityRef candidate = (__bridge SecIdentityRef)item[(__bridge id)kSecImportItemIdentity];
+        if (!candidate) continue;
+        if (failure == SGUpdaterImportP12) failure = SGUpdaterImportCertificate;
+        SecCertificateRef cert = NULL;
+        if (SecIdentityCopyCertificate(candidate, &cert) != errSecSuccess) continue;
+        id leaf = CFBridgingRelease(cert);
+        NSData *der = CFBridgingRelease(SecCertificateCopyData(cert));
+        if (!der || ![certificates containsObject:der] || SecCertificateNotValidBefore(cert) > CFAbsoluteTimeGetCurrent() ||
+            SecCertificateNotValidAfter(cert) <= CFAbsoluteTimeGetCurrent()) continue;
+
+        // PKCS#12's Basic X.509 policy disables issuer retrieval. Only allow it for a profile-authorized leaf.
+        failure = SGUpdaterImportTrust;
+        SecTrustRef trust = (__bridge SecTrustRef)item[(__bridge id)kSecImportItemTrust];
+        if (!trust || SecTrustSetNetworkFetchAllowed(trust, true) || !SecTrustEvaluateWithError(trust, NULL)) continue;
+        NSArray *evaluated = CFBridgingRelease(SecTrustCopyCertificateChain(trust));
+        if (![leaf isEqual:evaluated.firstObject]) continue;
+        if (identity && ![leaf isEqual:chain.firstObject]) {
+            if (error) *error = SGUpdaterImportCertificate;
+            return nil;
+        }
+        identity = candidate;
+        chain = evaluated;
+    }
+    if (!identity) {
+        if (error) *error = failure;
+        return nil;
+    }
+    SecCertificateRef leaf = (__bridge SecCertificateRef)chain.firstObject;
     NSString *name = CFBridgingRelease(SecCertificateCopySubjectSummary(leaf));
-    CFAbsoluteTime start = SecCertificateNotValidBefore(leaf), end = SecCertificateNotValidAfter(leaf);
-    CFRelease(leaf);
-    if (!matches || !nonempty(name) || !der || ![certificates containsObject:der] ||
-        start > CFAbsoluteTimeGetCurrent() || end <= CFAbsoluteTimeGetCurrent()) return nil;
-    if (use && !use(info, identity, chain)) return nil;
+    CFAbsoluteTime end = SecCertificateNotValidAfter(leaf);
+    if (error) *error = SGUpdaterImportCertificate;
+    if (!nonempty(name) || (use && !use(info, identity, chain))) return nil;
+    if (error) *error = SGUpdaterImportNone;
     BOOL extensions = ![kind isEqual:@"store"] && wildcard(pattern);
     return @{@"name": name, @"pattern": pattern, @"kind": kind,
              @"expiration": [expires earlierDate:[NSDate dateWithTimeIntervalSinceReferenceDate:end]],
@@ -123,8 +139,7 @@ static NSMutableDictionary *query(NSString *account) {
     NSMutableDictionary *q = [@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
                                 (__bridge id)kSecAttrService: @"app.retrine.updater.identity",
                                 (__bridge id)kSecAttrAccessGroup: app,
-                                (__bridge id)kSecAttrSynchronizable: @NO,
-                                (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly} mutableCopy];
+                                (__bridge id)kSecAttrSynchronizable: @NO} mutableCopy];
     if (account) q[(__bridge id)kSecAttrAccount] = account;
     return q;
 }
@@ -173,19 +188,33 @@ static NSMutableDictionary *query(NSString *account) {
     return result;
 }
 
-+ (instancetype)importP12:(NSData *)p12 password:(NSString *)password profile:(NSData *)profile progress:(NSProgress *)progress {
++ (instancetype)importP12:(NSData *)p12 password:(NSString *)password profile:(NSData *)profile
+                 progress:(NSProgress *)progress error:(SGUpdaterImportError *)error {
     @autoreleasepool {
         if (progress.cancelled) return nil;
-        NSDictionary *metadata = SGUpdaterValidateIdentity(p12, password, profile, nil);
+        NSDictionary *metadata = SGUpdaterValidateIdentity(p12, password, profile, error, nil);
         if (!metadata || progress.cancelled) return nil;
         NSString *account = NSUUID.UUID.UUIDString;
         NSDictionary *scope = query(account);
-        if (!scope) return nil;
+        if (!scope) {
+            if (error) *error = SGUpdaterImportAccess;
+            return nil;
+        }
         NSMutableDictionary *q = [scope mutableCopy];
+        q[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly;
         q[(__bridge id)kSecAttrGeneric] = encode(metadata);
         q[(__bridge id)kSecValueData] = encode(@[p12, password, profile]);
         SGUpdaterCertificate *item = [[self alloc] initWithIdentifier:account metadata:metadata];
-        if (!item || progress.cancelled || SecItemAdd((__bridge CFDictionaryRef)q, NULL) != errSecSuccess) return nil;
+        if (!item || progress.cancelled) return nil;
+        OSStatus status = SecItemAdd((__bridge CFDictionaryRef)q, NULL);
+        if (status == errSecNotAvailable) {
+            q[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
+            status = SecItemAdd((__bridge CFDictionaryRef)q, NULL);
+        }
+        if (status != errSecSuccess) {
+            if (error) *error = status == errSecMissingEntitlement ? SGUpdaterImportAccess : SGUpdaterImportKeychain;
+            return nil;
+        }
         if (progress.cancelled) {
             OSStatus status = SecItemDelete((__bridge CFDictionaryRef)scope);
             if (status == errSecSuccess || status == errSecItemNotFound) return nil;
@@ -213,7 +242,7 @@ static NSMutableDictionary *query(NSString *account) {
         if (status != errSecSuccess) return NO;
         NSArray *values = plist(data);
         if (![values isKindOfClass:NSArray.class] || values.count != 3) return NO;
-        NSDictionary *metadata = SGUpdaterValidateIdentity(values[0], values[1], values[2], nil);
+        NSDictionary *metadata = SGUpdaterValidateIdentity(values[0], values[1], values[2], NULL, nil);
         return [_pattern isEqual:metadata[@"pattern"]] && [_kind isEqual:metadata[@"kind"]] &&
             _canKeepExtensions == [metadata[@"extensions"] boolValue] &&
             _canKeepWidgets == [metadata[@"widgets"] boolValue] && use(values[0], values[1], values[2]);

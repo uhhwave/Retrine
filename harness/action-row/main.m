@@ -21,6 +21,7 @@
 #import "Redesigned/Kit/SGRActionRow.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Artist/ArtistShuffleHold.h"
+#import "Shared/AppBackground/SGBackgroundContrast.h"
 
 // Spotify's PlayButtonView, its Swift stored property isPlaying an ivar of the same name to the runtime.
 @interface _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView : UIView {
@@ -201,6 +202,31 @@ static void checkPlayPause(UIWindow *window, NSString *shot) {
     if (shot) NSLog(@"[harness] PASS %@: Play %@ (round %d) for both \"%@\" and \"%@\"", shot, NSStringFromCGRect(paused), round, playWord, pauseWord);
 }
 
+static void checkPlayInk(SGRPlayCapsule *play) {
+    UILabel *title = [play valueForKey:@"title"];
+    UIImageView *glyph = [play valueForKey:@"glyph"];
+    HARNESS_CHECK(play.layer.cornerRadius == play.bounds.size.height / 2 && title.hidden == play.round);
+    HARNESS_CHECK(play.isAccessibilityElement && [play.accessibilityLabel isEqual:fixtureWord(NO)]);
+    UIColor *bright = [UIColor colorWithWhite:.95 alpha:1];
+    [sg_info showShuffle:sg_shuffle play:sg_play trailing:sg_add trailingFallback:nil playColor:bright];
+    HARNESS_CHECK([play.contentColor isEqual:bright] && [title.textColor isEqual:glyph.tintColor]);
+    CGFloat r, g, b;
+    HARNESS_CHECK([title.textColor getRed:&r green:&g blue:&b alpha:NULL]);
+    NSInteger rgb = (lround(r*255)<<16) | (lround(g*255)<<8) | lround(b*255);
+    HARNESS_CHECK(1.05 / (.05 + SGLuminanceRGB(rgb)) >= (SGRIncreaseContrast() ? 7 : 4.5));
+    harnessAccent = UIColor.blackColor;
+    sg_condensed.enabled = NO;
+    feed();
+    HARNESS_CHECK(!play.contentColor && [title.textColor isEqual:glyph.tintColor]);
+    HARNESS_CHECK([title.textColor getRed:&r green:&g blue:&b alpha:NULL] && !r && !g && !b);
+    HARNESS_CHECK((play.accessibilityTraits & UIAccessibilityTraitNotEnabled) && fabs(glyph.alpha-.4) < .001 && fabs(title.alpha-.4) < .001);
+    sg_condensed.enabled = YES;
+    harnessAccent = nil;
+    feed();
+    HARNESS_CHECK(!(play.accessibilityTraits & UIAccessibilityTraitNotEnabled) && glyph.alpha == 1 && title.alpha == 1);
+    HARNESS_CHECK([title.textColor isEqual:glyph.tintColor] && [title.textColor getRed:&r green:&g blue:&b alpha:NULL] && g > r);
+}
+
 // The page's side and the gap beside Play (SGRHeaderInfo.m's layout rules).
 static const CGFloat kPageSide = 20, kRowGap = 16, kRowHeight = 48;
 
@@ -228,6 +254,7 @@ static void checkWidth(UIWindow *window, CGFloat width, NSString *shot) {
     SGRPlayCapsule *capsule = capsuleIn(sg_info);
     NSLog(@"[harness] PASS %@ at %.0fpt: Play %@, %@", shot, width, NSStringFromCGRect(capsule.frame), capsule.round ? @"round" : @"capsule");
     checkPlayPause(window, shot);
+    checkPlayInk(capsule);
 }
 
 // From the window's width down, a point at a time: a capsule with both words whole while one fits between the buttons at

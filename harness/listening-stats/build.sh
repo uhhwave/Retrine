@@ -11,7 +11,7 @@ xcrun --sdk macosx clang -fobjc-arc -O2 -Wall -Werror -I ../../tweak/Sources -fr
     ../../tweak/Sources/Shared/ListeningStats/SGOtherPlays.m ../../tweak/Sources/Shared/AdBlock/Protobuf.m \
     ../../tweak/Sources/Core/SGLocalize.m -o "$OUT/listening-stats"
 SRC=$(cd ../../tweak/Sources && pwd)
-xcrun --sdk macosx swiftc -import-objc-header "$SRC/Shared/Player/SongMenuURI.h" \
+xcrun --sdk macosx swiftc -Xcc -I"$SRC" -import-objc-header "$SRC/Shared/SGSwiftBridge.h" \
     "$SRC/Shared/AlbumQueue/AlbumPage.swift" "$SRC/Shared/Player/SongMenuModel.swift" \
     ../artist-block/sheet.swift -o "$OUT/stats-menu"
 "$OUT/stats-menu"

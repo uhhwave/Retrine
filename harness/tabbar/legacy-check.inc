@@ -15,7 +15,14 @@ static void checkUnsizedPlatter(void) {
     }
 }
 
-static void checkRoll(UIView *host, BOOL minimize) {
+static CGFloat splitDiameter(UIView *circle) {
+    CGRect frame = shownFrame(circle, circle.window);
+    HARNESS_CHECK(fabs(frame.size.height-frame.size.width)<.5);
+    HARNESS_CHECK(fabs(CGRectGetMaxX(frame)-(circle.window.bounds.size.width-21))<.5);
+    return frame.size.width;
+}
+
+static void checkRoll(UIView *host, UIView *circle, BOOL minimize) {
     SGRSetTabBarMinimized(minimize,YES);
     HARNESS_AWAIT(SGRTabBarMinimized()==minimize);
     UIView *ink = nil;
@@ -48,7 +55,32 @@ static void checkRoll(UIView *host, BOOL minimize) {
         }
         HARNESS_CHECK(count == 2);
     }
-    HARNESS_AWAIT(!ink.superview);
+    HARNESS_AWAIT((^BOOL{
+        CGFloat diameter = splitDiameter(circle);
+        if (diameter > 48.5 && diameter < 61.5) return YES;
+        if (!ink.superview) HARNESS_FAIL(@"split circle snapped to %.1f pt", diameter);
+        return NO;
+    })());
+    HARNESS_AWAIT(!ink.superview && !hasSpring(circle.superview.layer));
+    HARNESS_CHECK(fabs(splitDiameter(circle)-(minimize ? 48 : 62))<.5);
+}
+
+static void checkSplitReversal(UIView *circle) {
+    SGRSetTabBarMinimized(YES,YES);
+    __block CGFloat turn;
+    HARNESS_AWAIT((^BOOL{
+        turn = splitDiameter(circle);
+        HARNESS_CHECK(turn > 48.5);
+        return turn < 57;
+    })());
+    SGRSetTabBarMinimized(NO,YES);
+    [CATransaction flush];
+    HARNESS_AWAIT((^BOOL{
+        CGFloat diameter = splitDiameter(circle);
+        HARNESS_CHECK(diameter >= turn-.5 && diameter < 61.5);
+        return diameter > turn+.5;
+    })());
+    HARNESS_AWAIT(!hasSpring(circle.superview.layer) && fabs(splitDiameter(circle)-62)<.5);
 }
 
 static UIView *raisedArtwork(UIView *platter, UIView *normal) {
@@ -89,6 +121,7 @@ static void checkLegacyScrub(SGHarnessChrome *chrome, UIView *platter, BOOL canc
 }
 
 extern void SGHarnessCheckRail(UIView *root, BOOL minimized);
+extern void SGHarnessInstallRail(void);
 static void checkQuietRail(UIView *host) {
     NSString *source = @"#include <metal_stdlib>\nusing namespace metal;\n"
         "struct Frame {float4 railPress, railRect;};"
@@ -113,9 +146,11 @@ static void runLegacy(UIWindow *window) {
     BOOL one = [args containsObject:@"single"], three = [args containsObject:@"trio"];
     BOOL regular = [args containsObject:@"regular"];
     BOOL rail = [args containsObject:@"rail"];
-    SGShaderPortSetPick(SGShaderPortSpotTabBar, rail ? @"builtin:rail.tide" : nil);
+    if (rail) SGHarnessInstallRail();
+    SGShaderPortSetPick(SGShaderPortSpotTabBar, rail ? @"workshop:layers" : nil);
     NSArray *split = one ? @[] : @[@{@"id":@"Search"},@{@"id":@"Create"}];
     SGSetEnabled(SGRKeyNavbar,YES);
+    SGSetEnabled(SGRKeyBarCompact,YES);
     SGSetEnabled(SGRKeyNavbarSymbols,YES);
     SGSetEnabled(SGRKeyNavbarHideLabels,NO);
     SGRSetNavbarLayout(one ? @[@{@"id":@"Search",@"hidden":@YES},@{@"id":@"Create",@"hidden":@YES},@{@"id":@"Your Library",@"hidden":@YES}]
@@ -134,8 +169,9 @@ static void runLegacy(UIWindow *window) {
     HARNESS_CHECK([SGRNavbarSplit() isEqual:split]);
     if (rail) for (UIView *platter in platters) SGHarnessCheckRail(platter,NO);
     if (rail) {
-        checkRoll(main.superview,YES);
-        checkRoll(main.superview,NO);
+        checkRoll(main.superview,platters.lastObject,YES);
+        checkRoll(main.superview,platters.lastObject,NO);
+        checkSplitReversal(platters.lastObject);
         checkQuietRail(main.superview);
     }
     for (UIView *platter in platters) {
@@ -188,7 +224,7 @@ static void runLegacy(UIWindow *window) {
                 }
                 return NO;
             })());
-            SGShaderPortSetPick(SGShaderPortSpotTabBar,@"builtin:rail.tide");
+            SGShaderPortSetPick(SGShaderPortSpotTabBar,@"workshop:layers");
             [chrome.view layoutIfNeeded];
         }
         UIView *mainLens = viewsNamed(main, @"SGRLegacyLens").firstObject;
@@ -233,8 +269,9 @@ static void runLegacy(UIWindow *window) {
             HARNESS_AWAIT(!normal.mask);
             HARNESS_CHECK(navigationTaps == before+1 && main.selectedItem == main.items.firstObject);
             HARNESS_CHECK(!artwork.layer.shouldRasterize && ![artwork.layer valueForKey:@"meshTransform"]);
-            checkRoll(main.superview,YES);
-            checkRoll(main.superview,NO);
+            checkRoll(main.superview,circle,YES);
+            checkRoll(main.superview,circle,NO);
+            checkSplitReversal(circle);
             UIView *pane = platter.subviews.firstObject;
             CGRect expanded = pane.frame;
             SGRSetTabBarMinimized(YES,YES);
@@ -242,6 +279,7 @@ static void runLegacy(UIWindow *window) {
             SGRSetTabBarMinimized(NO,NO);
             HARNESS_CHECK(![pane.layer animationForKey:@"roll"] && !SGRTabBarMinimized());
             [CATransaction flush];
+            HARNESS_CHECK(!hasSpring(apart.layer) && fabs(splitDiameter(circle)-62)<.5);
             HARNESS_AWAIT(CGRectEqualToRect(pane.layer.presentationLayer.frame,expanded) &&
                           CGRectEqualToRect(normal.presentationLayer.frame,expanded) && normal.presentationLayer.opacity==1);
         }
@@ -254,6 +292,7 @@ static void runLegacy(UIWindow *window) {
         CGRect slot = SGRTabBarInlineSlot(window,56);
         HARNESS_CHECK(!CGRectIsNull(slot));
         HARNESS_AWAIT(fabs(CGRectGetMidY(SGRNowPlayingCardFrameIn(window,NULL)) - CGRectGetMidY(slot)) < .5);
+        checkCompactSwitch(chrome);
         CGPoint p = CGPointMake(CGRectGetMidX(slot),CGRectGetMidY(slot));
         HARNESS_CHECK([[window hitTest:p withEvent:nil] isDescendantOfView:chrome.npb]);
         transitionEvent(1, YES, NO);

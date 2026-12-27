@@ -110,6 +110,10 @@ UIViewController *SGRPlaylistSettingsPage(void) {
     cover.visible = ^BOOL { return SGRPageStyleFor(SGRKeyPlaylistHeaderStyle) == SGRPageClassic &&
         SGInt(SGRKeyPlaylistDisc, SGRPlaylistDiscOff) == SGRPlaylistDiscOff; };
     return SGRPagePreviewPage(SGL(@"settings.playlist.title", @"Playlists"), playlistPreview(coverName, pillsName, sortMixName), SGRestartNote, @[
+        SGSection(SGL(@"settings.liked.title", @"Liked Songs"), @[
+            SGSearchIdentified(SGPageRow(SGL(@"settings.liked.title", @"Liked Songs"),
+                ^UIViewController *{ return SGRLikedSettingsPage(); }), @"spotifyglass.redesign.liked"),
+        ]),
         SGSection(SGL(@"settings.playlist.cover.header", @"Cover"), @[
             style, disc, cover,
             SGSwitchRow(coverName, SGL(@"settings.playlist.full_screen_cover.subtitle", @"Tap the picture at the top of a playlist to zoom in or share it"),
@@ -122,9 +126,15 @@ UIViewController *SGRPlaylistSettingsPage(void) {
             SGSwitchRow(SGL(@"settings.playlist.creator_line", @"Creator and length"), nil, SGRKeyPlaylistCreatorLine),
             SGSwitchRow(SGL(@"settings.playlist.creator_picture", @"Creator picture"), nil, SGRKeyPlaylistCreatorPicture),
             SGSwitchRow(SGL(@"settings.playlist.description", @"Description"), nil, SGRKeyPlaylistDescription),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.playlist.hide.count.title", @"Song count"), nil, SGRKeyPlaylistHideCount)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.playlist.hide.duration.title", @"Total length"), nil, SGRKeyPlaylistHideLength)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.playlist.hide.saves.title", @"Saves"), nil, SGRKeyPlaylistHideSaves)),
         ]),
         SGSection(SGL(@"settings.album.tracks.header", @"Tracks"), @[
             SGOptionRow(SGL(@"settings.streams.show", @"Show Spotify stream counts"), nil, SGKeyPlaylistStreams),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.playlist.hide.row_covers.title", @"Song covers"), nil, SGRKeyPlaylistHideRowCovers)),
+            SGAppliesAtOnce(SGShownRow(SGL(@"settings.playlist.hide.added_by.title", @"Added-by picture"),
+                SGL(@"settings.playlist.hide.added_by.subtitle", @"Collaborator avatar on track rows"), SGRKeyPlaylistHideAddedByPicture)),
             chips,
         ]),
         SGSection(SGL(@"settings.playlist.hide_on_page.header", @"Hide on a playlist's page"), @[
@@ -138,5 +148,115 @@ UIViewController *SGRPlaylistSettingsPage(void) {
             SGAppliesAtOnce(SGSwitchRow(sortMixName, SGL(@"settings.playlist.sort_mix.subtitle", @"At the top of a playlist's ⋯ menu"),
                         SGRKeyPlaylistMenuSortMix)),
         ], SGL(@"settings.playlist.sort_mix.note", @"The two curation pills the ⋯ menu does not already offer, so they stay a tap away with the pills hidden.")),
+    ]);
+}
+
+#pragma mark - Liked Songs settings
+
+static const NSUInteger kLikedCover = 4, kLikedTracks = 4;
+static const CGFloat kLikedPillHeight = 22, kLikedPillGap = 6, kLikedFindHeight = 24;
+
+static SGRPagePreview *likedPreview(NSDictionary<NSString *, NSString *> *names) {
+    SGRPagePreview *card = [[SGRPagePreview alloc] initWithLabel:SGL(@"settings.liked.preview.a11y", @"Preview of Liked Songs")];
+    SGRPreviewHeader *header = SGRPreviewAddHeader(card, kLikedCover, nil, @"shuffle", @"arrow.down.circle");
+
+    UIView *findBar = SGRPreviewGlass();
+    UIImageView *findGlyph = SGRPreviewAddSymbol(findBar, @"magnifyingglass", SGRSecondary());
+    UIView *findText = SGRPreviewBar(SGRTertiary());
+    [findBar addSubview:findText];
+    UIView *findPart = [card addPartWithLayout:^CGFloat(UIView *part, CGFloat width, CGFloat unit) {
+        CGFloat h = kLikedFindHeight * unit, g = 11 * unit, pad = 9 * unit;
+        findBar.frame = CGRectMake(SGRPagePreviewMargin, 0, width - 2 * SGRPagePreviewMargin, h);
+        findBar.layer.cornerRadius = h / 2;
+        findGlyph.frame = CGRectMake(pad, (h - g) / 2, g, g);
+        findText.frame = CGRectMake(pad * 2 + g, (h - 6 * unit) / 2, findBar.bounds.size.width * 0.35, 6 * unit);
+        return h;
+    }];
+    [findPart addSubview:findBar];
+    findPart.accessibilityLabel = names[SGRKeyLikedFindStays];
+
+    NSMutableArray<UIView *> *chips = [NSMutableArray array];
+    UIView *pills = [card addPartWithLayout:^CGFloat(UIView *part, CGFloat width, CGFloat unit) {
+        __block CGFloat x = SGRPagePreviewMargin;
+        CGFloat h = kLikedPillHeight * unit;
+        NSArray<NSNumber *> *widths = @[@52, @64, @48];
+        [chips enumerateObjectsUsingBlock:^(UIView *chip, NSUInteger i, BOOL *stop) {
+            CGFloat w = widths[i].doubleValue * unit;
+            chip.frame = CGRectMake(x, 0, w, h);
+            chip.layer.cornerRadius = h / 2;
+            chip.subviews[0].frame = CGRectMake(10 * unit, (h - 6 * unit) / 2, w - 20 * unit, 6 * unit);
+            x = CGRectGetMaxX(chip.frame) + kLikedPillGap * unit;
+        }];
+        return h;
+    }];
+    for (NSUInteger i = 0; i < 3; i++) {
+        UIView *chip = SGRPreviewGlass();
+        [chip addSubview:SGRPreviewBar(SGRSecondary())];
+        [pills addSubview:chip];
+        [chips addObject:chip];
+    }
+    pills.accessibilityLabel = names[SGRKeyLikedHidePills];
+
+    SGRPreviewTracks *tracksWithArt = SGRPreviewAddTracks(card, kLikedTracks, YES, kLikedCover + 1);
+    SGRPreviewTracks *tracksNoArt = SGRPreviewAddTracks(card, kLikedTracks, NO, kLikedCover + 1);
+    SGRPreviewAddTopBar(card);
+
+    card.state = ^id<NSObject> {
+        return @[
+            @(SGRPageStyleFor(SGRKeyLikedHeaderStyle)),
+            @(SGHidden(SGRKeyLikedHidePills)),
+            @(SGHidden(SGRKeyLikedFindStays)),
+            @(SGHidden(SGRKeyLikedHideRowCovers)),
+            @(SGHidden(SGRKeyLikedHideChecks)),
+        ];
+    };
+    card.apply = ^(SGRPagePreview *preview, NSArray<NSNumber *> *state) {
+        SGRPageStyle style = (SGRPageStyle)state[0].integerValue;
+        BOOL hidePills = state[1].boolValue;
+        BOOL findStays = state[2].boolValue;
+        BOOL hideCovers = state[3].boolValue;
+        if (header.pageStyle != style) [preview revealPart:header.part];
+        header.pageStyle = style;
+        header.fullCover = style == SGRPageClassic && SGRPageFullCover(SGRKeyPlaylistFullCover);
+        [preview setPart:findPart shown:findStays];
+        [preview setPart:pills shown:!hidePills];
+        [preview setPart:tracksWithArt.part shown:!hideCovers];
+        [preview setPart:tracksNoArt.part shown:hideCovers];
+    };
+    return card;
+}
+
+UIViewController *SGRLikedSettingsPage(void) {
+    SGModRow *style = SGAppliesAtOnce(SGChoiceRow(SGL(@"settings.liked.header_style.title", @"Header style"), nil, SGRKeyLikedHeaderStyle,
+        @[SGL(@"settings.album.header_classic", @"Classic"),
+          SGL(@"settings.album.header_round", @"Round"),
+          SGL(@"settings.album.header_beside", @"Beside")], SGRPageStyleFor(SGRKeyLikedHeaderStyle)));
+    SGModRow *findStays = SGAppliesAtOnce(SGOptionRow(SGL(@"settings.liked.find_stays.title", @"Keep Find and Sort at top"),
+        SGL(@"settings.liked.find_stays.subtitle", @"Keep the search and sort bar visible without pulling down"), SGRKeyLikedFindStays));
+    SGModRow *pills = SGAppliesAtOnce(SGShownRow(SGL(@"settings.liked.hide.pills.title", @"Genre and mood filters"),
+        SGL(@"settings.liked.hide.pills.subtitle", @"Filter chips above your liked songs"), SGRKeyLikedHidePills));
+    SGModRow *count = SGAppliesAtOnce(SGShownRow(SGL(@"settings.liked.hide.count.title", @"Song count"),
+        nil, SGRKeyLikedHideCount));
+    SGModRow *length = SGAppliesAtOnce(SGShownRow(SGL(@"settings.liked.hide.length.title", @"Total length"),
+        nil, SGRKeyLikedHideLength));
+    SGModRow *rowCovers = SGAppliesAtOnce(SGShownRow(SGL(@"settings.liked.hide.row_covers.title", @"Song covers"),
+        nil, SGRKeyLikedHideRowCovers));
+    SGModRow *rowLine = SGAppliesAtOnce(SGChoiceRow(SGL(@"settings.liked.row_line.title", @"Subtitle line"),
+        SGL(@"settings.liked.row_line.subtitle", @"Information shown under each song title"), SGRKeyLikedRowLine,
+        @[SGL(@"settings.liked.row_line.artist", @"Artist"),
+          SGL(@"settings.liked.row_line.artist_album", @"Artist and album"),
+          SGL(@"settings.liked.row_line.artist_date", @"Artist and date added")], SGRLikedRowLineNow()));
+    SGModRow *checks = SGAppliesAtOnce(SGShownRow(SGL(@"settings.liked.hide.checks.title", @"Saved checkmarks"),
+        SGL(@"settings.liked.hide.checks.subtitle", @"Green checkmark icon on each liked song"), SGRKeyLikedHideChecks));
+
+    NSDictionary<NSString *, NSString *> *names = @{
+        SGRKeyLikedFindStays: findStays.title,
+        SGRKeyLikedHidePills: pills.title,
+    };
+
+    return SGRPagePreviewPage(SGL(@"settings.liked.title", @"Liked Songs"), likedPreview(names), nil, @[
+        SGSection(SGL(@"settings.playlist.cover.header", @"Cover"), @[style]),
+        SGSection(SGL(@"settings.playlist.header_details", @"Playlist details"), @[count, length, pills, findStays]),
+        SGSection(SGL(@"settings.album.tracks.header", @"Tracks"), @[rowCovers, rowLine, checks]),
     ]);
 }

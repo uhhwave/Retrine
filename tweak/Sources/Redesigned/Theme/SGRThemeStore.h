@@ -4,6 +4,7 @@
 #define SGRThemeDark @"dark"
 #define SGRThemeLight @"light"
 #define SGRThemeArtwork @"artwork"
+#define SGRThemeAutomatic @"automatic"
 #define SGRThemeTemplates @[SGRThemeDark, SGRThemeLight, SGRThemeArtwork]
 #define SGRThemeRoles @[@"canvas", @"card", @"primary", @"secondary", @"accent", @"glass"]
 #define SGRThemePages @[@"home", @"library", @"detail", @"player"]
@@ -14,6 +15,7 @@ BOOL SGRThemeValid(id document);
 NSDictionary *SGRThemeDocument(void);
 NSDictionary *SGRThemePreset(NSString *identifier);
 BOOL SGRThemeSelect(NSString *identifier);
+BOOL SGRThemeSetChoice(NSString *appearance, NSString *identifier);
 NSString *SGRThemeDuplicate(NSString *identifier, NSString *name);
 BOOL SGRThemeRename(NSString *identifier, NSString *name);
 BOOL SGRThemeDelete(NSString *identifier);

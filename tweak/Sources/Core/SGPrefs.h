@@ -14,6 +14,8 @@
 #define SGKeyLyricsOpenAIBaseURL @"spotifyglass.lyrics.openai.baseURL"
 #define SGKeyVitrineDJMemory @"spotifyglass.vitrineDJ.memory"
 #define SGKeyVitrineDJQueues @"spotifyglass.vitrineDJ.queues"
+#define SGKeyVitrineDJTasteFiles @"spotifyglass.vitrineDJ.tasteFiles"
+#define SGKeyVitrineDJCredits @"spotifyglass.vitrineDJ.credits"
 // Install-local authentication for the debug driver, never part of settings backups or reports.
 #define SGKeyDriverToken @"spotifyglass.driver.token"
 // Install-local rotation receipt, not branding: renaming it would rotate an existing token again.
@@ -75,3 +77,6 @@ BOOL SGRestartPending(void);
 #define SGAppleMusicRed 0xFA2D48
 // Spotify's own green, the token either look's accent replaces.
 #define SGSpotifyGreen 0x1ED760
+#define SGKeyAccent @"spotifyglass.accent"
+#define SGRKeyAccent @"spotifyglass.redesign.accent"
+#define SGRDefaultAccent 0x37F200

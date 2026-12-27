@@ -73,7 +73,7 @@ static void checkWideCard(void) {
         [bar addSubview:row];
         sg_wide = YES;
         SGRBarButtons layout = buttonRow(bar);
-        placeNextButton(bar, layout);
+        tuckExtras(bar, layout, SGRBarTuckCapsule, 0);
         placeCapsuleButtons(bar, layout, NO);
         [row layoutIfNeeded];
         UIButton *previous = (id)SGRFindByIdentifier(bar, @"retrine.nowplayingbar.previous", &kPreviousKey);
@@ -83,7 +83,7 @@ static void checkWideCard(void) {
         [previous sendActionsForControlEvents:UIControlEventTouchUpInside];
         [next sendActionsForControlEvents:UIControlEventTouchUpInside];
         sg_wide = NO;
-        placeNextButton(bar, layout);
+        tuckExtras(bar, layout, SGRBarTuckNone, 0);
         placeCapsuleButtons(bar, layout, NO);
         HARNESS_CHECK(!previous.superview && row.arrangedSubviews.lastObject == next);
     }

@@ -776,11 +776,13 @@ void SGKaraokeTakeWords(NSString *track, NSArray *before, SGLyricsResult *result
         copy.words = line.words;
         copy.sourceWords = line.sourceWords;
         copy.filledWords = line.filledWords;
+        copy.givenText = line.givenText;
         if (old.backing && line.backing && old.backing.words != line.backing.words) {
             copy.backing = [old.backing copy];
             copy.backing.words = line.backing.words;
             copy.backing.sourceWords = line.backing.sourceWords;
             copy.backing.filledWords = line.backing.filledWords;
+            copy.backing.givenText = line.backing.givenText;
         }
         if (!updated) updated = [kept mutableCopy];
         updated[i] = copy;
@@ -830,6 +832,7 @@ static BOOL keepSpotify(NSString *track, NSArray<SGKaraokeLine *> *lines, NSArra
 }
 
 void SGKaraokeKeepSpotifyLines(NSString *track, NSArray<SGKaraokeLine *> *lines) {
+    if (sg_ownSources && lines.count) SGLyricsNoteSpotifyLines(track, lines, nil);
     if (keepSpotify(track, lines, nil)) SGKaraokeReconcile(track, SGKaraokeAssignedInterest(track));
 }
 
@@ -1148,6 +1151,7 @@ static BOOL requestFromSpotify(NSString *trackID, SGLyricsInterest *interest) {
                 return;
             }
             [sg_looking removeObject:trackID];
+            if (sg_ownSources && lines.count) SGLyricsNoteSpotifyLines(trackID, lines, nil);
             SGLyricsNoteSpotifyLoadFailure(trackID, lost);
             // The walk deliberately did not keep a failed/unfinished empty answer. Spotify's own
             // absence must not turn that into a permanent requested mark either.
@@ -1357,26 +1361,72 @@ static void deliverSaved(NSString *trackID, SGOfflineRead *read, NSArray *lines,
         offlineMiss(trackID, read);
         return;
     }
-    [sg_storeRequests removeObjectForKey:trackID];
-    [sg_asking removeObject:trackID];
-    if (!sg_lyrics) sg_lyrics = [NSMutableDictionary dictionary];
-    if (!sg_sheetAuthorities) sg_sheetAuthorities = [NSMutableDictionary dictionary];
     metadata.karaokeLines = lines;
+    metadata.provider = metadata.provider ?: credit;
     metadata.synced = SGKaraokeLinesTiming(lines) != SGKaraokeTimingNone;
     metadata.wordTimed = SGKaraokeLinesTiming(lines) == SGKaraokeTimingWords;
     NSArray *starts, *texts;
     SGLyricsPageLines(lines, &starts, &texts);
     metadata.starts = starts; metadata.texts = texts;
-    if (metadata.sourceChoice && !source) SGLyricsRestoreSourceChoice(trackID, metadata.sourceChoice);
     metadata.picked = metadata.sourceChoice != nil || metadata.recordID != nil;
-    SGLyricsNoteCredit(metadata);
-    SGLyricsSetCredit(trackID, credit);
-    setRequested(trackID, NO);
-    sg_sheetAuthorities[trackID] = metadata;
-    SGLyricsInterest *survivor = SGLyricsDeliverOfflineAnswer(trackID, metadata);
-    if (SGLyricsKeptAnswer(trackID) != metadata) return;
-    keep(trackID, metadata.karaokeLines, YES);
-    SGKaraokeReconcile(trackID, SGLyricsInterestCurrent(read.keeper) ? read.keeper : survivor);
+    BOOL creditsTrimmed = NO;
+    if ([@[@"KuGou", @"QQ Music", @"NetEase"] containsObject:metadata.provider ?: @""]) {
+        SGLyricsQuery *query = SGLyricsQueryFor(trackID);
+        NSRange keptRange;
+        SGLyricsResult *trimmed = SGLyricsWithoutCredits(metadata, query.title, query.artist, &keptRange);
+        if (!trimmed || !trimmed.karaokeLines.count) {
+            offlineMiss(trackID, read);
+            return;
+        }
+        if (keptRange.length != lines.count) {
+            metadata.karaokeLines = trimmed.karaokeLines;
+            metadata.starts = trimmed.starts;
+            metadata.texts = trimmed.texts;
+            creditsTrimmed = YES;
+        }
+    }
+    void (^finishDelivery)(void) = ^{
+        if (sg_storeRequests[trackID] != read) return;
+        if (!metadata.picked && SGLyricsIsAnotherSong(trackID, metadata)) {
+            SGLog(@"lyrics: the saved lyrics of %@ are another song's, asking again", trackID);
+            offlineMiss(trackID, read);
+            return;
+        }
+        if (!metadata.picked) SGLyricsTakeClean(trackID, metadata);
+        [sg_storeRequests removeObjectForKey:trackID];
+        [sg_asking removeObject:trackID];
+        if (!sg_lyrics) sg_lyrics = [NSMutableDictionary dictionary];
+        if (!sg_sheetAuthorities) sg_sheetAuthorities = [NSMutableDictionary dictionary];
+        if (metadata.sourceChoice && !source) SGLyricsRestoreSourceChoice(trackID, metadata.sourceChoice);
+        SGLyricsNoteCredit(metadata);
+        SGLyricsSetCredit(trackID, credit);
+        setRequested(trackID, NO);
+        sg_sheetAuthorities[trackID] = metadata;
+        SGLyricsInterest *survivor = SGLyricsDeliverOfflineAnswer(trackID, metadata);
+        if (SGLyricsKeptAnswer(trackID) != metadata) return;
+        keep(trackID, metadata.karaokeLines, YES);
+        if (creditsTrimmed && !SGLocalFileIs(trackID) && SGFlag(SGKeyLyricsOffline, YES) && metadata.destination) {
+            if (!sg_storeWrites) sg_storeWrites = [NSHashTable weakObjectsHashTable];
+            SGKaraokeWrite *token = [SGKaraokeWrite new];
+            token.track = trackID;
+            [sg_storeWrites addObject:token];
+            SGLyricsPinStamp *generation = SGLyricsPinGeneration(trackID);
+            NSArray<SGKaraokeLine *> *trimmedLines = metadata.karaokeLines;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (![sg_storeWrites containsObject:token]) return;
+                if (![generation isEqual:SGLyricsPinGeneration(trackID)] || sg_sheetAuthorities[trackID] != metadata) return;
+                if (SGFlag(SGKeyLyricsOffline, YES))
+                    SGLyricsStoreSaveAnswer(trackID, trimmedLines, metadata.provider ?: credit, metadata, token, nil, nil);
+            });
+        }
+        SGKaraokeReconcile(trackID, SGLyricsInterestCurrent(read.keeper) ? read.keeper : survivor);
+    };
+    if (SGLyricsHasSpotifyWords(trackID)) {
+        SGLyricsPrepareWords(trackID, metadata, finishDelivery);
+    } else {
+        finishDelivery();
+        SGLyricsPrepareWords(trackID, metadata, ^{});
+    }
 }
 
 BOOL SGKaraokeReadingOffline(NSString *trackID) { return sg_storeRequests[trackID] != nil; }

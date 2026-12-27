@@ -27,6 +27,7 @@ int main(void) {
                                 @"vitrine.private.driver.token.rotated",
                                 @"spotifyglass.musixmatch.token", @"spotifyglass.motion.token",
                                 @"spotifyglass.vitrineDJ.memory", @"spotifyglass.vitrineDJ.queues",
+                                @"spotifyglass.pixieOfflineLyricsSources", @"spotifyglass.pixieOfflineLyricsRefresh",
                                 @"spotifyglass.redesign.lyrics.lineCorrections"])
             HARNESS_CHECK(SGPrivatePreferenceKey(key));
         HARNESS_CHECK(!SGPrivatePreferenceKey(@"spotifyglass.redesign"));

@@ -121,7 +121,7 @@ static void checkClippedAvatar(UIView *page, UIImage *portrait) {
 @property(nonatomic, readonly) UIImageView *bitmap;
 @end
 
-static uint8_t alphaAt(UIView *view, CGFloat x, CGFloat y) {
+static uint8_t channelAt(UIView *view, CGFloat x, CGFloat y, NSUInteger channel) {
     uint8_t pixel[4] = {};
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(pixel, 1, 1, 8, 4, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
@@ -129,7 +129,11 @@ static uint8_t alphaAt(UIView *view, CGFloat x, CGFloat y) {
     [view.layer renderInContext:context];
     CGContextRelease(context);
     CGColorSpaceRelease(rgb);
-    return pixel[3];
+    return pixel[channel];
+}
+
+static uint8_t alphaAt(UIView *view, CGFloat x, CGFloat y) {
+    return channelAt(view, x, y, 3);
 }
 
 @interface ProfileStats : NSObject
@@ -138,39 +142,114 @@ static uint8_t alphaAt(UIView *view, CGFloat x, CGFloat y) {
 + (void)configure:(UICollectionViewCell *)cell uri:(NSURL *)uri blurred:(BOOL)blurred;
 @end
 
+static UIImageView *statsPortrait(UICollectionViewCell *cell) {
+    for (UIView *view in cell.subviews)
+        if ([view isKindOfClass:UIImageView.class]) return (UIImageView *)view;
+    return nil;
+}
+
+@interface StatsRows : NSObject <UICollectionViewDataSource>
+@property(nonatomic, strong) NSURL *selected;
+@property(nonatomic, strong) NSHashTable *dequeued;
+@property(nonatomic) BOOL reused;
+@end
+
+@implementation StatsRows
+- (NSInteger)collectionView:(UICollectionView *)collection numberOfItemsInSection:(NSInteger)section {
+    return 10;
+}
+- (UICollectionViewCell *)collectionView:(UICollectionView *)collection cellForItemAtIndexPath:(NSIndexPath *)path {
+    UICollectionViewCell *cell = [collection dequeueReusableCellWithReuseIdentifier:@"artist" forIndexPath:path];
+    if ([self.dequeued containsObject:cell]) self.reused = YES;
+    [self.dequeued addObject:cell];
+    NSURL *uri = path.item == 0 ? self.selected : [NSURL URLWithString:@"spotify:artist:1123456789abcdefghijkl"];
+    [ProfileStats configure:cell uri:uri blurred:NO];
+    return cell;
+}
+@end
+
+static void checkStatsScroll(UIView *page, NSURL *selected) {
+    UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
+    layout.itemSize = CGSizeMake(320, 112);
+    layout.minimumLineSpacing = 0;
+    UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 320, 112) collectionViewLayout:layout];
+    list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    list.prefetchingEnabled = NO;
+    [list registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"artist"];
+    StatsRows *rows = [StatsRows new];
+    rows.selected = selected;
+    rows.dequeued = [NSHashTable weakObjectsHashTable];
+    list.dataSource = rows;
+    [page addSubview:list];
+    NSIndexPath *first = [NSIndexPath indexPathForItem:0 inSection:0];
+    HARNESS_AWAIT(statsPortrait([list cellForItemAtIndexPath:first]));
+    for (NSNumber *item in @[@4, @9]) {
+        NSIndexPath *path = [NSIndexPath indexPathForItem:item.integerValue inSection:0];
+        [list scrollToItemAtIndexPath:path atScrollPosition:UICollectionViewScrollPositionTop animated:NO];
+        HARNESS_AWAIT([list.indexPathsForVisibleItems containsObject:path]);
+        HARNESS_CHECK(!statsPortrait([list cellForItemAtIndexPath:path]));
+    }
+    [list scrollToItemAtIndexPath:first atScrollPosition:UICollectionViewScrollPositionTop animated:NO];
+    HARNESS_AWAIT(statsPortrait([list cellForItemAtIndexPath:first]));
+    HARNESS_CHECK(rows.reused);
+    [list removeFromSuperview];
+    puts("PASS Top artists collection scroll and same-size reuse");
+}
+
 static void checkTopArtists(UIView *page, NSString *artist) {
     UICollectionViewCell *cell = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(16, 0, 358, 112)];
     [page addSubview:cell];
     NSURL *selected = [NSURL URLWithString:artist];
+    checkStatsScroll(page, selected);
     [ProfileStats configure:cell uri:selected blurred:NO];
-    HARNESS_AWAIT([cell.contentView.subviews.lastObject isKindOfClass:UIImageView.class]);
-    UIImageView *overlay = (id)cell.contentView.subviews.lastObject;
+    HARNESS_AWAIT(statsPortrait(cell));
+    UIImageView *overlay = statsPortrait(cell);
     HARNESS_CHECK(CGRectEqualToRect(overlay.frame, CGRectMake(28, 12, 88, 88)));
     HARNESS_CHECK(CGSizeEqualToSize(overlay.image.size, CGSizeMake(320, 640)));
     HARNESS_CHECK(alphaAt(overlay, 1, 1) == 0 && alphaAt(overlay, 44, 44) == 255);
-    [ProfileStats configure:cell uri:[NSURL URLWithString:@"spotify:artist:1123456789abcdefghijkl"] blurred:NO];
-    HARNESS_CHECK(cell.contentView.subviews.count == 1);
-    [ProfileStats configure:cell uri:selected blurred:YES];
-    HARNESS_CHECK(cell.contentView.subviews.count == 1);
+    UIView *stock = [[UIView alloc] initWithFrame:cell.contentView.bounds];
+    stock.backgroundColor = UIColor.redColor;
+    [cell.contentView addSubview:stock];
+    HARNESS_CHECK(channelAt(cell, 72, 56, 2) > 0);
+    [overlay removeFromSuperview];
     [ProfileStats configure:cell uri:selected blurred:NO];
-    HARNESS_AWAIT(cell.contentView.subviews.count == 2);
+    HARNESS_CHECK(channelAt(cell, 72, 56, 2) > 0);
+    [cell removeFromSuperview];
+    HARNESS_CHECK(channelAt(cell, 72, 56, 2) == 0);
+    [page addSubview:cell];
+    HARNESS_AWAIT(channelAt(cell, 72, 56, 2) > 0);
+    [stock removeFromSuperview];
+    UIView *content = cell.contentView;
+    NSURL *other = [NSURL URLWithString:@"spotify:artist:1123456789abcdefghijkl"];
+    [ProfileStats configure:cell uri:other blurred:NO];
+    HARNESS_CHECK(cell.contentView == content && !statsPortrait(cell));
     [cell prepareForReuse];
-    HARNESS_CHECK(cell.contentView.subviews.count == 1);
+    [ProfileStats configure:cell uri:selected blurred:NO];
+    HARNESS_CHECK(cell.window && cell.contentView == content);
+    HARNESS_AWAIT(statsPortrait(cell));
+    [ProfileStats configure:cell uri:selected blurred:YES];
+    HARNESS_CHECK(!statsPortrait(cell));
+    [ProfileStats configure:cell uri:selected blurred:NO];
+    HARNESS_AWAIT(statsPortrait(cell));
+    [cell prepareForReuse];
+    HARNESS_CHECK(!statsPortrait(cell));
     [cell removeFromSuperview];
     NSArray<UICollectionViewCell *> *artists = [ProfileStats topArtistCells:cell.frame uri:selected];
     for (UICollectionViewCell *top in artists) {
         [page addSubview:top];
-        [top layoutIfNeeded];
-        HARNESS_AWAIT([top.contentView.subviews.lastObject isKindOfClass:UIImageView.class]);
+        HARNESS_AWAIT(statsPortrait(top));
         if (top == artists.lastObject) {
+            id<UIContentConfiguration> original = top.contentConfiguration;
             [ProfileStats configurePlaceholder:top uri:selected];
-            HARNESS_CHECK(top.contentView.subviews.count == 1);
+            HARNESS_CHECK(!statsPortrait(top));
+            top.contentConfiguration = original;
+            HARNESS_AWAIT(statsPortrait(top));
         }
         [top prepareForReuse];
-        HARNESS_CHECK(top.contentView.subviews.count == 1);
+        HARNESS_CHECK(!statsPortrait(top));
         [top removeFromSuperview];
     }
-    puts("PASS Top artists Element props without UIImageView, circular portrait, non-custom, blurred and reused rows");
+    puts("PASS Top artists circular portrait, late content, re-entry, non-custom, blurred and reused rows");
 }
 
 static void checkArtistCells(UIView *page, NSURL *portrait) {

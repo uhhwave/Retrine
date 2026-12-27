@@ -55,12 +55,14 @@ NSString *SGRSpotifyMenuKey(NSString *layoutKey, NSString *title, NSString *iden
     return [kTitlePrefix stringByAppendingString:title];
 }
 
+static SGRMenuLayout *savedLayout(NSString *layoutKey);
+
 static NSArray *mergeRows(NSString *layoutKey, NSArray *catalog, NSArray *groups, NSMutableDictionary *replacements) {
     NSMutableArray *incoming = [NSMutableArray array];
     NSCountedSet *titles = [NSCountedSet new];
     NSCountedSet *counts = storedIdentifiers(groups, catalog, titles);
     NSMutableSet *placed = [NSMutableSet set];
-    for (NSArray *items in SGRMenuLayoutForKey(layoutKey).allValues) [placed addObjectsFromArray:items];
+    for (NSArray *items in savedLayout(layoutKey).allValues) [placed addObjectsFromArray:items];
     for (NSArray *group in groups) {
         if (![group isKindOfClass:NSArray.class]) continue;
         for (NSDictionary *row in group) {
@@ -178,10 +180,11 @@ static NSArray *defaultOrder(NSString *layoutKey) {
     if (!SGMenuHasMore(layoutKey)) return @[@"spotify"];
     if (![layoutKey isEqual:SGRKeyPlayerMenuLayout]) return @[@"spotify", SGRMenuBulkTranslate];
     return @[@"save", @"hide", @"chapters", @"spotify", @"sound", @"audioEffects", @"songCard", SGMenuTrackReleases, SGMenuBlockSong,
-             @"lyricsPiP", @"queue", @"lyricsSearch", @"lyricsStyle", @"customVideo", @"background", @"lyricsSource", SGMenuTrackColors];
+             @"lyricsPiP", @"queue", @"lyricsSearch", @"lyricsStyle", @"customVideo", @"background", @"lyricsSource", SGMenuTrackColors, SGRMenuLyricsSwitch];
 }
 
-static SGRMenuLayout *normalizedLayout(NSString *layoutKey, NSDictionary *stored) {
+static SGRMenuLayout *savedLayout(NSString *layoutKey) {
+    NSDictionary *stored = [NSUserDefaults.standardUserDefaults dictionaryForKey:layoutKey];
     NSMutableArray *missing = [defaultOrder(layoutKey) mutableCopy];
     NSMutableSet *placed = [NSMutableSet set];
     NSMutableDictionary *layout = [NSMutableDictionary dictionary];
@@ -212,10 +215,6 @@ static SGRMenuLayout *normalizedLayout(NSString *layoutKey, NSDictionary *stored
     return layout;
 }
 
-SGRMenuLayout *SGRMenuLayoutForKey(NSString *layoutKey) {
-    return normalizedLayout(layoutKey, [NSUserDefaults.standardUserDefaults dictionaryForKey:layoutKey]);
-}
-
 BOOL SGRMenuLayoutValid(NSString *layoutKey, NSDictionary *layout) {
     if (!SGIsMenuLayoutKey(layoutKey) || ![layout isKindOfClass:NSDictionary.class]) return NO;
     BOOL legacyPlayer = [layoutKey isEqual:SGRKeyPlayerMenuLayout] && !layout[@"hidden"] && (layout[@"main"] || layout[@"more"]);
@@ -240,18 +239,17 @@ BOOL SGRMenuLayoutIsDefault(NSString *layoutKey, SGRMenuLayout *layout) {
     return !layout[@"hidden"].count && !layout[@"more"].count && [layout[@"main"] isEqualToArray:defaultOrder(layoutKey)];
 }
 
-SGRMenuLayout *SGRMenuEditorLayout(NSString *layoutKey, NSMutableDictionary<NSString *, NSString *> *spotifyTitles) {
-    SGRMenuLayout *layout = SGRMenuLayoutForKey(layoutKey);
+static SGRMenuLayout *withCatalog(NSString *layoutKey, SGRMenuLayout *layout, NSMutableDictionary *spotifyTitles) {
     NSString *section = [layout[@"more"] containsObject:@"spotify"] ? @"more" : @"main";
     NSMutableArray *items = [layout[section] mutableCopy];
     NSUInteger index = [items indexOfObject:@"spotify"];
     for (NSDictionary *entry in menuCatalog(layoutKey)) {
         NSString *key = entry[@"key"];
-        if (!spotifyTitles[key] && ![layout[@"main"] containsObject:key] && ![layout[@"more"] containsObject:key] && ![layout[@"hidden"] containsObject:key])
+        if (![items containsObject:key] && ![layout[@"main"] containsObject:key] && ![layout[@"more"] containsObject:key] && ![layout[@"hidden"] containsObject:key])
             [items insertObject:key atIndex:index++];
         spotifyTitles[key] = entry[@"title"];
     }
-    for (NSArray *saved in layout.allValues) {
+    if (spotifyTitles) for (NSArray *saved in layout.allValues) {
         for (NSString *key in saved) {
             if (spotifyTitles[key]) continue;
             if ([key hasPrefix:kTitlePrefix]) spotifyTitles[key] = [key substringFromIndex:kTitlePrefix.length];
@@ -265,7 +263,41 @@ SGRMenuLayout *SGRMenuEditorLayout(NSString *layoutKey, NSMutableDictionary<NSSt
     return editor;
 }
 
+SGRMenuLayout *SGRMenuLayoutForKey(NSString *layoutKey) {
+    SGRMenuLayout *layout = savedLayout(layoutKey);
+    // Customized track menus share the editor's order for options discovered after the last edit.
+    return [layoutKey isEqual:SGKeyTrackMenuLayout] && !SGRMenuLayoutIsDefault(layoutKey, layout)
+        ? withCatalog(layoutKey, layout, nil) : layout;
+}
+
+SGRMenuLayout *SGRMenuEditorLayout(NSString *layoutKey, NSMutableDictionary<NSString *, NSString *> *spotifyTitles) {
+    return withCatalog(layoutKey, savedLayout(layoutKey), spotifyTitles);
+}
+
 BOOL SGRShowMenuIcons(void) {
     id value = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeyMenuIcons];
     return ![value respondsToSelector:@selector(boolValue)] || [value boolValue];
+}
+
+BOOL SGRMenuHighlightValueValid(NSString *key, NSObject *value) {
+    NSInteger maximum = [key isEqual:SGRKeyMenuHighlight] ? SGRMenuHighlightCustom : [key isEqual:SGRKeyMenuHighlightRGB] ? 0xFFFFFF : -1;
+    if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return NO;
+    double number = ((NSNumber *)value).doubleValue;
+    return number >= 0 && number <= maximum && number == ((NSNumber *)value).integerValue;
+}
+
+NSInteger SGRMenuHighlightFrom(NSObject *mode, NSObject *rgb) {
+    if (!SGRMenuHighlightValueValid(SGRKeyMenuHighlight, mode)) return SGRMenuHighlightDefault;
+    NSInteger chosen = ((NSNumber *)mode).integerValue;
+    return chosen == SGRMenuHighlightCustom && !SGRMenuHighlightValueValid(SGRKeyMenuHighlightRGB, rgb) ? SGRMenuHighlightDefault : chosen;
+}
+
+NSInteger SGRMenuHighlightNow(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    return SGRMenuHighlightFrom([defaults objectForKey:SGRKeyMenuHighlight], [defaults objectForKey:SGRKeyMenuHighlightRGB]);
+}
+
+NSInteger SGRMenuHighlightCustomRGB(void) {
+    id rgb = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeyMenuHighlightRGB];
+    return SGRMenuHighlightValueValid(SGRKeyMenuHighlightRGB, rgb) ? [rgb integerValue] : -1;
 }

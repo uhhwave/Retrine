@@ -152,26 +152,40 @@ static NSDate *expiry(void) {
 
 // A free Apple ID's profile lasts seven days, a paid account's up to a year; a day over a week allows
 // for the clock the profile was cut by.
-BOOL SGSigningWeekLong(void) {
-    NSDate *created = dateIn(@"CreationDate"), *expires = expiry();
+static BOOL weekLong(NSDate *created, NSDate *expires) {
     return created && expires && [expires timeIntervalSinceDate:created] < 8 * 24 * 60 * 60;
+}
+
+BOOL SGSigningWeekLong(void) {
+    return weekLong(dateIn(@"CreationDate"), expiry());
 }
 
 // The row's value has little room, so it is the day; a week-long profile, which runs out at an hour of
 // a day this week, gives the hour under the title.
-SGModRow *SGSigningExpiryRow(void) {
-    NSDate *expires = expiry();
+static SGModRow *signingExpiryRow(NSDate *created, NSDate *expires, NSDate *now) {
     if (!expires) return nil;
-    BOOL week = SGSigningWeekLong();
+    NSString *title = SGL(@"settings.signing.signed_until.title", @"Signed until");
+    if ([expires compare:now] != NSOrderedDescending) {
+        SGModRow *row = SGStatRow(title, ^NSString *{
+            return SGL(@"settings.signing.signed_until.refreshed", @"Refreshed");
+        });
+        row.subtitle = SGL(@"settings.signing.signed_until.refreshed.subtitle", @"The embedded profile still shows the date from before the refresh. Check SideStore or AltStore for the current expiry.");
+        return row;
+    }
+    BOOL week = weekLong(created, expires);
     NSDateFormatter *day = [NSDateFormatter new];
     if (week) [day setLocalizedDateFormatFromTemplate:@"EEEMMMd"];   // "Mon, Oct 12"
     else day.dateStyle = NSDateFormatterMediumStyle;                 // "Oct 6, 2027"
     NSString *value = [day stringFromDate:expires];
-    SGModRow *row = SGStatRow(SGL(@"settings.signing.signed_until.title", @"Signed until"), ^NSString *{ return value; });
-    if (week) row.subtitle = [NSString stringWithFormat:SGL(@"settings.signing.signed_until.subtitle", @"At %@. A free Apple ID signs for 7 days."),
+    SGModRow *row = SGStatRow(title, ^NSString *{ return value; });
+    if (week) row.subtitle = [NSString stringWithFormat:SGL(@"settings.signing.signed_until.subtitle", @"At %@. Refreshing in SideStore or AltStore may not update this date."),
                               [NSDateFormatter localizedStringFromDate:expires dateStyle:NSDateFormatterNoStyle
                                                              timeStyle:NSDateFormatterShortStyle]];
     return row;
+}
+
+SGModRow *SGSigningExpiryRow(void) {
+    return signingExpiryRow(dateIn(@"CreationDate"), expiry(), NSDate.date);
 }
 
 void SGShowSigningFixIfPending(void) {

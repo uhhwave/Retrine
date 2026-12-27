@@ -1,6 +1,7 @@
 #import "RadioStream.h"
 #import "RadioPlacement.h"
 #import "Core/SGUIMode.h"
+#import "Core/SGLocalize.h"
 #import "Shared/Player/PlayerState.h"
 
 NSNotificationName const SGRRadioDidChange = @"SGRRadioDidChange";
@@ -37,6 +38,7 @@ static BOOL spotifyBusy(void) {
 
 @implementation SGRRadioPlayer {
     SGRRadioStream *_stream;
+    NSArray<SGRStation *> *_stations;
     NSUInteger _source;
     NSTimer *_deadline;
 }
@@ -58,6 +60,30 @@ static BOOL spotifyBusy(void) {
 
 - (BOOL)active {
     return _state == SGRRadioWaitingForSpotify || _state == SGRRadioBuffering || _state == SGRRadioPlaying;
+}
+
+- (NSString *)status {
+    switch (_state) {
+        case SGRRadioWaitingForSpotify: return SGL(@"radio.wait", @"Pausing Spotify…");
+        case SGRRadioBuffering: return SGL(@"radio.buffer", @"Connecting…");
+        case SGRRadioPlaying: return SGL(@"radio.live", @"Live");
+        case SGRRadioPaused: return SGL(@"radio.paused", @"Paused");
+        case SGRRadioFailed: return SGL(@"radio.failed", @"Unable to play. Tap to retry.");
+        case SGRRadioStopped: return nil;
+    }
+}
+
+- (NSString *)subtitle {
+    return _state == SGRRadioPlaying && _track.length ? _track : self.status;
+}
+
+- (NSString *)actionTitle {
+    if (_state == SGRRadioFailed) return SGL(@"radio.retry", @"Retry");
+    return self.active ? SGL(@"radio.pause", @"Pause") : SGL(@"radio.play", @"Play");
+}
+
+- (NSString *)actionSymbol {
+    return _state == SGRRadioFailed ? @"arrow.clockwise" : self.active ? @"pause.fill" : @"play.fill";
 }
 
 - (void)publish {
@@ -95,12 +121,17 @@ static BOOL spotifyBusy(void) {
     SGRRadioStream *stream = [SGRRadioStream new];
     _stream = stream;
     [self enter:SGRRadioBuffering];
-    if (stream == _stream && self.active) [stream start:_station.streams[_source] station:_station.name];
+    if (stream == _stream && self.active) [stream start:_station.streams[_source] station:_station];
 }
 
 - (void)play:(SGRStation *)station {
+    [self play:station inStations:SGRStations(SGRRadioAll)];
+}
+
+- (void)play:(SGRStation *)station inStations:(NSArray<SGRStation *> *)stations {
     if (!station || SGRRadioLocation() == SGRRadioDisabled) return;
     [self closeStream];
+    _stations = [stations containsObject:station] ? [stations copy] : @[station];
     _station = station;
     _source = 0;
     if (!spotifyBusy()) {
@@ -127,17 +158,30 @@ static BOOL spotifyBusy(void) {
     // Every publication is handled before change-only observers, including an unchanged pause reply.
 }
 
+- (BOOL)canSkip { return _stations.count > 1; }
+
+- (void)step:(NSInteger)direction {
+    if (!self.canSkip) return;
+    NSUInteger count = _stations.count;
+    NSUInteger index = ([_stations indexOfObject:_station] + count + direction) % count;
+    [self play:_stations[index] inStations:_stations];
+}
+
+- (void)previous { [self step:-1]; }
+- (void)next { [self step:1]; }
+
 - (void)toggle {
     if (self.active) {
         [_stream pause];
         [self enter:SGRRadioPaused];
-    } else [self play:_station];
+    } else [self play:_station inStations:_stations];
 }
 
 - (void)stop {
     if (!_station) return;
     [self closeStream];
     _station = nil;
+    _stations = nil;
     [self enter:SGRRadioStopped];
 }
 

@@ -1,4 +1,5 @@
 #import "Core/SGViewTree.h"
+#import "Core/SGRuntime.h"
 #import "NowPlaying.h"
 #import "Shared/CustomVideo/CustomVideo.h"
 
@@ -39,7 +40,7 @@ static char visibilityContext;
 
 static UIView *nativeCover(UIScrollView *list, CGFloat radius) {
     if (!list.window) return nil;
-    Class tiltClass = NSClassFromString(@"_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView");
+    Class tiltClass = SGClassOnce(NSClassFromString(@"_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView"));
     for (UIView *cell in list.subviews) {
         if (round(CGRectGetMidX(cell.frame)) != round(CGRectGetMidX(list.bounds))) continue;
         __block UIView *tilt;

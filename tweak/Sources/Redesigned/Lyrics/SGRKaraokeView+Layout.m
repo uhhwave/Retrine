@@ -128,8 +128,7 @@ static CGFloat backingSpaceBefore(NSUInteger index, NSIndexSet *active, NSArray<
     style.playerPalette = playerLyricsPalette(self);
     style.study = SGFlag(SGRKeyLyricsStudy, NO);
     NSString *language = [self songLanguage];
-    style.highlightRhymes = SGFlag(SGRKeyLyricsRhymes, NO) &&
-        ([language isEqual:@"en"] || [language hasPrefix:@"en-"]);
+    style.highlightRhymes = SGFlag(SGRKeyLyricsRhymes, NO);
     BOOL japanese = [language isEqual:@"ja"];
     style.japanese = japanese;
     style.hangul = SGFlag(SGKeyLyricsPronunciationHangul, NO);

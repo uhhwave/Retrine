@@ -1,5 +1,6 @@
 #import "SGRTheme.h"
 #import "Core/SGLocalize.h"
+#import "Core/SGVisualMode.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Redesigned/Navbar/BarTint.h"
@@ -23,14 +24,20 @@ static NSArray *pageTitles(void) {
         SGL(@"settings.player.title", @"Player")];
 }
 
-typedef NS_ENUM(NSInteger, ThemeSection) { Presets, Manage, Colors, Reset, SectionCount };
+typedef NS_ENUM(NSInteger, ThemeSection) { Automatic, Presets, Manage, Colors, Reset, SectionCount };
+
+static NSString *appearanceTitle(NSInteger row) {
+    return row == 1 ? SGL(@"settings.theme.when_light", @"When light") : SGL(@"settings.theme.when_dark", @"When dark");
+}
+
+static NSString *appearanceKey(NSInteger row) { return row == 1 ? SGRThemeLight : SGRThemeDark; }
 
 @interface SGRThemeSettings : SGPage
 @end
 
 @implementation SGRThemeSettings {
     NSArray<NSDictionary *> *_presets;
-    NSDictionary *_active;
+    NSDictionary *_active, *_pair;
     NSInteger _pageIndex;
     SGRThemePalette *_preview;
     UIView *_banner, *_card;
@@ -74,8 +81,10 @@ typedef NS_ENUM(NSInteger, ThemeSection) { Presets, Manage, Colors, Reset, Secti
     for (NSString *key in SGRThemeTemplates) [items addObject:SGRThemePreset(key)];
     [items addObjectsFromArray:document[@"custom"]];
     _presets = items;
-    if (![_active[@"id"] isEqual:document[@"active"]]) _pageIndex = 0;
-    _active = SGRThemePreset(document[@"active"]);
+    _pair = [document[@"active"] isEqual:SGRThemeAutomatic] ? document[@"pair"] : nil;
+    NSString *selection = SGRThemeSelection(document);
+    if (![_active[@"id"] isEqual:selection]) _pageIndex = 0;
+    _active = SGRThemePreset(selection);
     _preview = SGRThemePreview(self.pageKey);
     _banner.backgroundColor = _preview.canvas;
     _card.backgroundColor = _preview.card;
@@ -122,6 +131,7 @@ typedef NS_ENUM(NSInteger, ThemeSection) { Presets, Manage, Colors, Reset, Secti
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return SectionCount; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
     switch (section) {
+        case Automatic: return _pair ? 3 : 1;
         case Presets: return _presets.count;
         case Manage: return _active[@"name"] ? 3 : 1;
         case Colors: return _active[@"name"] ? SGRThemeRoles.count : 0;
@@ -131,6 +141,11 @@ typedef NS_ENUM(NSInteger, ThemeSection) { Presets, Manage, Colors, Reset, Secti
 }
 
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+    SGVisualMode mode = SGCurrentVisualMode();
+    if (section == Presets && mode != SGModeNormal) {
+        NSString *title = SGModeFilmStyle(mode) ? SGModeCinema(mode)->film : SGClassicModeTitles()[mode];
+        return [NSString stringWithFormat:SGL(@"settings.theme.mode_active", @"%@ is active. Switch to Normal and restart Spotify to use your saved theme."), title];
+    }
     if (section == Manage && _presets.count == SGRThemeLimit + SGRThemeTemplates.count)
         return SGL(@"settings.theme.limit", @"Delete a custom theme before creating another.");
     if (section == Colors && _active[@"name"])
@@ -142,10 +157,22 @@ typedef NS_ENUM(NSInteger, ThemeSection) { Presets, Manage, Colors, Reset, Secti
     UITableViewCell *cell = SGDequeueCell(table, @"theme");
     cell.accessoryType = UITableViewCellAccessoryNone;
     cell.userInteractionEnabled = YES;
-    if (path.section == Presets) {
+    if (path.section == Automatic) {
+        if (path.row) {
+            SGFillCell(cell, appearanceTitle(path.row), presetTitle(SGRThemePreset(_pair[appearanceKey(path.row)])),
+                       nil, path.row == 1 ? @"sun.max" : @"moon");
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            SGFillCell(cell, SGL(@"settings.theme.automatic", @"Automatic"), nil, nil, @"circle.lefthalf.filled");
+            if (_pair) {
+                cell.accessoryType = UITableViewCellAccessoryCheckmark;
+                cell.tintColor = SGAccentMark();
+            }
+        }
+    } else if (path.section == Presets) {
         NSDictionary *preset = _presets[path.row];
         SGFillCell(cell, presetTitle(preset), nil, nil, nil);
-        if ([preset[@"id"] isEqual:_active[@"id"]]) {
+        if (!_pair && [preset[@"id"] isEqual:_active[@"id"]]) {
             cell.accessoryType = UITableViewCellAccessoryCheckmark;
             cell.tintColor = SGAccentMark();
         }
@@ -204,10 +231,31 @@ typedef NS_ENUM(NSInteger, ThemeSection) { Presets, Manage, Colors, Reset, Secti
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+- (void)chooseAppearance:(NSIndexPath *)path {
+    NSString *key = appearanceKey(path.row);
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:appearanceTitle(path.row)
+        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSDictionary *preset in _presets) {
+        NSString *identifier = preset[@"id"];
+        UIAlertAction *action = [UIAlertAction actionWithTitle:presetTitle(preset) style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *choice) { SGRThemeSetChoice(key, identifier); }];
+        [sheet addAction:action];
+        if ([_pair[key] isEqual:identifier]) sheet.preferredAction = action;
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.tableView;
+    sheet.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:path];
+    SGPresentDark(sheet);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     [table deselectRowAtIndexPath:path animated:YES];
     NSString *identifier = _active[@"id"], *page = self.pageKey;
-    if (path.section == Presets) SGRThemeSelect(_presets[path.row][@"id"]);
+    if (path.section == Automatic) {
+        if (path.row) [self chooseAppearance:path];
+        else SGRThemeSelect(_pair ? identifier : SGRThemeAutomatic);
+    } else if (path.section == Presets) SGRThemeSelect(_presets[path.row][@"id"]);
     else if (path.section == Manage) [self manage:path.row];
     else if (path.section == Colors) {
         NSString *role = SGRThemeRoles[path.row];

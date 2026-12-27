@@ -36,7 +36,7 @@ static BOOL dressSelection(UIView *view, SGRProfileActionGlass *glass) {
     if (!owned) return NO;
     CGFloat reach = 0;
     UIView *fade = nil;
-    Class shape = NSClassFromString(@"_TtC7SwiftUIP33_A34643117F00277B93DEBAB70EC0697122_UIShapeHitTestingView");
+    Class shape = SGClassOnce(NSClassFromString(@"_TtC7SwiftUIP33_A34643117F00277B93DEBAB70EC0697122_UIShapeHitTestingView"));
     for (UIView *sibling in host.subviews) {
         CGRect part = sibling.frame;
         if (sibling == view || sibling == glass) continue;

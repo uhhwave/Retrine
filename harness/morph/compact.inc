@@ -331,7 +331,26 @@ static void afterFrames(void (^block)(void)) {
         pane.frame = card.bounds;
         [root insertSubview:pane belowSubview:card];
         sg_pane = pane;
-        card.backgroundColor = UIColor.greenColor;
+        if (!opening && !interactive) {
+            card.traitOverrides.displayScale = 1;
+            pane.contentView.backgroundColor = UIColor.blackColor;
+            UIView *cap = [[UIView alloc] initWithFrame:CGRectMake(0,0,60,56)];
+            cap.backgroundColor = UIColor.greenColor;
+            [card addSubview:cap];
+            UIView *row = [[UIView alloc] initWithFrame:CGRectMake(60,38,300,8)];
+            row.backgroundColor = UIColor.greenColor;
+            [card addSubview:row];
+            // Enlarge a partially covered glyph edge so it can be sampled through the arrival blur.
+            UIView *edge = [[UIView alloc] initWithFrame:CGRectMake(172,20,8,12)];
+            edge.backgroundColor = [UIColor colorWithWhite:1 alpha:.5];
+            [card addSubview:edge];
+            UIView *rail = [[UIView alloc] initWithFrame:CGRectMake(72,48,240,6)];
+            rail.backgroundColor = [UIColor colorWithWhite:1 alpha:.2];
+            UIView *played = [[UIView alloc] initWithFrame:CGRectMake(0,0,144,6)];
+            played.backgroundColor = UIColor.whiteColor;
+            [rail addSubview:played];
+            [card addSubview:rail];
+        } else card.backgroundColor = UIColor.greenColor;
         UIView *title = [[UIView alloc] initWithFrame:CGRectMake(72,20,100,12)];
         title.backgroundColor = UIColor.whiteColor;
         title.userInteractionEnabled = NO;
@@ -380,6 +399,7 @@ static void afterFrames(void (^block)(void)) {
     UIView *grabber = [[UIView alloc] initWithFrame:CGRectMake(165,52,60,6)];
     grabber.backgroundColor = UIColor.whiteColor;
     [player addSubview:grabber];
+    sg_header = grabber;
     UIView *topEdge = [[UIView alloc] initWithFrame:CGRectMake(165,0,60,4)];
     topEdge.backgroundColor = UIColor.whiteColor;
     [player addSubview:topEdge];
@@ -735,6 +755,19 @@ static void afterFrames(void (^block)(void)) {
             return self.face.layer.presentationLayer && self.face.layer.presentationLayer.bounds.size.height < 57;
         }, ^{
             [self checkLanding];
+            // renderInContext: alone omits the render server's filter on the controls.
+            UIView *landing = self.landingControls.superview;
+            HARNESS_CHECK(landing.window);
+            UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+            format.scale = 1;
+            UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:landing.bounds format:format];
+            UIImage *frame = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                HARNESS_CHECK([landing drawViewHierarchyInRect:landing.bounds afterScreenUpdates:YES]);
+            }];
+            UIImageView *picture = [[UIImageView alloc] initWithImage:frame];
+            checkCoverPixel(picture.layer, CGPointMake(176,26),128,128,128,@"title edge retains partial coverage");
+            checkCoverPixel(picture.layer, CGPointMake(120,51),255,255,255,@"played rail");
+            checkCoverPixel(picture.layer, CGPointMake(270,51),51,51,51,@"unplayed rail stays dim");
             [self checkTapFlight:music];
         });
     });
@@ -885,6 +918,7 @@ static void afterFrames(void (^block)(void)) {
         checkCoverPixel(scene, CGPointMake(195,452), 0,0,0, @"above open face");
         checkCoverPixel(scene, CGPointMake(195,785), 0,0,0, @"below open face");
         CGFloat artWidth = [self drawn:self.flyer].size.width;
+        HARNESS_CHECK(sg_header.layer.mask && CGRectGetMaxY(sg_header.layer.mask.frame) <= 0);
         [self checkDiscPrint];
         HARNESS_CHECK(artWidth > 40 && artWidth < 342 && sg_cover.alpha == 0);
         CAFrameRateRange range = self.observedLink.preferredFrameRateRange;
@@ -892,6 +926,7 @@ static void afterFrames(void (^block)(void)) {
         [self drag:.98 velocity:1];
         afterFrames(^{
             nearValue([self drawn:liveField].size.width, 389.68, @"held open face");
+            HARNESS_CHECK(CGRectContainsRect(sg_header.layer.mask.frame, sg_header.bounds));
             [self checkDiscPrint];
             UIImageView *oldArt = self.flyer;
             HARNESS_CHECK([self drawn:oldArt].size.width > artWidth);
@@ -913,7 +948,7 @@ static void afterFrames(void (^block)(void)) {
             self.coordinator.transition = self.transition;
             [self.transition startInteractiveTransition:close];
             UIImageView *closeArt = self.flyer;
-            HARNESS_CHECK(!oldArt.superview && closeArt && overlay.layer.mask && !overlay.layer.filters.count && sg_coverHeld);
+            HARNESS_CHECK(!oldArt.superview && closeArt && overlay.layer.mask && !overlay.layer.filters.count && sg_coverHeld && !sg_header.layer.mask);
             SEL tick = self.observedTick, finish = NSSelectorFromString(@"finish");
             ((void (*)(id,SEL,id))[self.observedTarget methodForSelector:tick])(self.observedTarget,tick,self.observedLink);
             ((void (*)(id,SEL))[self.observedTarget methodForSelector:finish])(self.observedTarget,finish);
@@ -1225,7 +1260,9 @@ static void afterFrames(void (^block)(void)) {
         if (SGIsGlassSurface(view.subviews.firstObject)) landing = view;
     HARNESS_CHECK(landing && overlay.layer.mask && self.flyer && !CGRectIsNull(SGRPlayerCoverFrameIn(overlay)));
     SEL tick = self.observedTick;
+    NSUInteger reads = sg_coverReads;
     ((void (*)(id,SEL,id))[self.observedTarget methodForSelector:tick])(self.observedTarget, tick, self.observedLink);
+    HARNESS_CHECK(sg_coverReads == reads && [sg_header.layer.mask animationForKey:@"sgr.morph.position"]);
     HARNESS_CHECK(self.flyer.layer.animationKeys.count > 0);
     self.observedLink.paused = YES;
     HarnessWhen(@"stalled warm tap open advances flyer in lockstep with overlay", ^BOOL {
@@ -1255,7 +1292,7 @@ static void afterFrames(void (^block)(void)) {
             if (settleDelay >= 0.45)
                 HARNESS_FAIL(@"stalled warm tap open hung %.2fs after resume", settleDelay);
             HARNESS_CHECK(self.context.result && !overlay.layer.backgroundColor && !overlay.layer.animationKeys.count);
-            HARNESS_CHECK(!landing.superview && !self.flyer && !sg_coverHeld && sg_cover.alpha == 1);
+            HARNESS_CHECK(!landing.superview && !self.flyer && !sg_coverHeld && sg_cover.alpha == 1 && !sg_header.layer.mask);
             [self tapOpen:4];
         });
     });
@@ -1289,6 +1326,8 @@ static void afterFrames(void (^block)(void)) {
     }, ^{
         CALayer *shown = landing.layer.presentationLayer;
         HARNESS_CHECK(shown.opacity > 0 && !shown.hidden && shown.masksToBounds && shown.cornerRadius == 24);
+        nearValue(self.context.to.view.layer.mask.bounds.size.height,
+                  56 * 390.0 / 374 * (1 - fraction) + 844 * fraction, @"paused tap keeps the primed mask height");
         HARNESS_CHECK(CGRectEqualToRect([self drawn:landing], card));
         CGRect native = [self drawn:thumb];
         HARNESS_CHECK(bar.layer.presentationLayer.opacity > 0 && !bar.hidden && !CGRectIsEmpty(native));

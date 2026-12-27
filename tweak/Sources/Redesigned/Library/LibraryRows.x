@@ -13,7 +13,9 @@
 // draws one -- a layer rather than a view, since the rows are reused as fast as the list scrolls, with its
 // actions off so a reused row does not slide its line into place.
 #import "Core/SGCore.h"
+#import "Redesigned/Kit/SGRModeFinish.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRFocus.h"
 #import "Library.h"
 #import "SGRLikedArtwork.h"
 #import "Redesigned/Theme/SGRTheme.h"
@@ -101,28 +103,135 @@ static void roundCorners(UIView *artwork, CGFloat radius) {
     if (!layer.masksToBounds) layer.masksToBounds = YES;
 }
 
-static char kDetailsKey, kGroupKey, kRowWatchKey, kPinWatchKey, kLikedImageKey;
+static char kDetailsKey, kGroupKey, kRowWatchKey, kPinWatchKey, kLikedImageKey, kCompactConstraintsKey;
 static const CGFloat kStatusSide = 12;
+static const CGFloat kCompactArtSide = 44;
+static const CGFloat kCompactPadY = 6;
+static const CGFloat kCompactRowHeight = 56;
+static NSHashTable<UIView *> *sg_liveCells;
 
 @interface SGRLibraryDetail : NSObject
 @property(nonatomic, strong) UIColor *color, *appliedColor;
 @property(nonatomic, strong) UIFont *font, *appliedFont;
+@property(nonatomic) NSInteger lines, appliedLines;
+@property(nonatomic) BOOL linesChanged;
 @property(nonatomic) CGAffineTransform scale;
+@property(nonatomic) BOOL transformChanged;
 @property(nonatomic, strong) UIImage *image, *appliedImage;
+@property(nonatomic, copy) NSString *originalText, *appliedText;
+@property(nonatomic, copy) NSAttributedString *originalAttributedText;
+@property(nonatomic) BOOL textChanged;
+@property(nonatomic) BOOL hiddenChanged;
+@property(nonatomic) CGFloat originalAlpha;
 @end
 @implementation SGRLibraryDetail
 @end
 
 static void restoreDetail(UIView *view, SGRLibraryDetail *detail) {
-    if (detail.appliedFont) {
+    if ([view isKindOfClass:UILabel.class]) {
         UILabel *label = (UILabel *)view;
-        if ([label.font isEqual:detail.appliedFont]) label.font = detail.font;
-        if ([label.textColor isEqual:detail.appliedColor]) label.textColor = detail.color;
+        if (detail.appliedFont && [label.font isEqual:detail.appliedFont]) label.font = detail.font;
+        if (detail.appliedColor && [label.textColor isEqual:detail.appliedColor]) label.textColor = detail.color;
+        if (detail.linesChanged && label.numberOfLines == detail.appliedLines) label.numberOfLines = detail.lines;
+        if (detail.textChanged && (!detail.appliedText || [label.text isEqualToString:detail.appliedText])) {
+            if (detail.originalAttributedText) label.attributedText = detail.originalAttributedText;
+            else label.text = detail.originalText;
+        }
+        if (detail.hiddenChanged) {
+            label.alpha = detail.originalAlpha;
+            label.accessibilityElementsHidden = NO;
+        }
+        if (detail.transformChanged && CGAffineTransformEqualToTransform(label.transform, detail.scale)) {
+            label.transform = CGAffineTransformIdentity;
+        }
     } else {
-        if ([view.tintColor isEqual:detail.appliedColor]) view.tintColor = detail.color;
+        if (detail.appliedColor && [view.tintColor isEqual:detail.appliedColor]) view.tintColor = detail.color;
         if (detail.appliedImage && ((UIImageView *)view).image == detail.appliedImage) ((UIImageView *)view).image = detail.image;
-        if (CGAffineTransformEqualToTransform(view.transform, detail.scale)) view.transform = CGAffineTransformIdentity;
+        if (detail.transformChanged && CGAffineTransformEqualToTransform(view.transform, detail.scale)) view.transform = CGAffineTransformIdentity;
     }
+}
+
+static void restoreCompactConstraints(UIView *cell) {
+    NSMapTable<NSLayoutConstraint *, NSNumber *> *saved = objc_getAssociatedObject(cell, &kCompactConstraintsKey);
+    if (!saved) return;
+    for (NSLayoutConstraint *constraint in saved.keyEnumerator.allObjects) {
+        NSNumber *original = [saved objectForKey:constraint];
+        if (original && fabs(constraint.constant - original.doubleValue) > 0.01) {
+            constraint.constant = original.doubleValue;
+        }
+    }
+    objc_setAssociatedObject(cell, &kCompactConstraintsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void setCompactConstant(NSMapTable<NSLayoutConstraint *, NSNumber *> *saved,
+                               NSMutableSet<NSLayoutConstraint *> *active,
+                               NSLayoutConstraint *constraint,
+                               CGFloat target) {
+    if (![saved objectForKey:constraint]) {
+        [saved setObject:@(constraint.constant) forKey:constraint];
+    }
+    [active addObject:constraint];
+    if (fabs(constraint.constant - target) > 0.01) {
+        constraint.constant = target;
+    }
+}
+
+static void applyCompactRow(UIView *cell, UIView *item, UIView *art, BOOL compact) {
+    if (!compact || !item || !art ||
+        UIContentSizeCategoryIsAccessibilityCategory(cell.traitCollection.preferredContentSizeCategory)) {
+        restoreCompactConstraints(cell);
+        return;
+    }
+    NSMapTable<NSLayoutConstraint *, NSNumber *> *saved = objc_getAssociatedObject(cell, &kCompactConstraintsKey);
+    if (!saved) {
+        saved = NSMapTable.weakToStrongObjectsMapTable;
+        objc_setAssociatedObject(cell, &kCompactConstraintsKey, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSMutableSet<NSLayoutConstraint *> *active = [NSMutableSet set];
+
+    // Shrink Spotify's 64x64 artwork constraints to 44x44.
+    for (NSLayoutConstraint *c in art.constraints) {
+        if (!c.active || c.secondItem != nil || c.firstItem != art) continue;
+        if (c.firstAttribute != NSLayoutAttributeWidth && c.firstAttribute != NSLayoutAttributeHeight) continue;
+        CGFloat orig = [saved objectForKey:c] ? [saved objectForKey:c].doubleValue : c.constant;
+        if (orig >= 56.0 && orig <= 72.0) {
+            setCompactConstant(saved, active, c, kCompactArtSide);
+        }
+    }
+
+    // Tighten 8pt vertical row padding (6pt top + 44pt artwork + 6pt bottom = 56pt row height).
+    NSMutableArray<UIView *> *holders = [NSMutableArray array];
+    [holders addObject:item];
+    if (art.superview && art.superview != item) [holders addObject:art.superview];
+    if (item.superview && item.superview != cell) [holders addObject:item.superview];
+    for (UIView *holder in holders) {
+        for (NSLayoutConstraint *c in holder.constraints) {
+            if (!c.active) continue;
+            if (c.secondItem == nil && c.firstAttribute == NSLayoutAttributeHeight) {
+                CGFloat orig = [saved objectForKey:c] ? [saved objectForKey:c].doubleValue : c.constant;
+                if (orig >= 76.0 && orig <= 84.0) {
+                    setCompactConstant(saved, active, c, kCompactRowHeight);
+                }
+                continue;
+            }
+            BOOL vertical = (c.firstAttribute == NSLayoutAttributeTop || c.firstAttribute == NSLayoutAttributeBottom) &&
+                            (c.secondAttribute == NSLayoutAttributeTop || c.secondAttribute == NSLayoutAttributeBottom);
+            if (!vertical) continue;
+            CGFloat orig = [saved objectForKey:c] ? [saved objectForKey:c].doubleValue : c.constant;
+            CGFloat mag = fabs(orig);
+            if (mag >= 7.5 && mag <= 10.5) {
+                setCompactConstant(saved, active, c, orig < 0 ? -kCompactPadY : kCompactPadY);
+            }
+        }
+    }
+
+    for (NSLayoutConstraint *c in saved.keyEnumerator.allObjects) {
+        if ([active containsObject:c]) continue;
+        NSNumber *orig = [saved objectForKey:c];
+        if (orig) c.constant = orig.doubleValue;
+        [saved removeObjectForKey:c];
+    }
+    if (!saved.count) objc_setAssociatedObject(cell, &kCompactConstraintsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static void themeRowWrapper(UIView *view, UIColor *content, BOOL leavingPlate) {
@@ -180,8 +289,29 @@ static BOOL pinnedListRow(UIView *item, UIView *pin, BOOL grid) {
     return !grid && pin.alpha > 0 && SGShownUnder(pin, item);
 }
 
+static void applyLabelText(UILabel *label, SGRLibraryDetail *detail, NSString *display) {
+    if (detail.originalAttributedText.length) {
+        NSDictionary<NSAttributedStringKey, id> *attrs = [detail.originalAttributedText attributesAtIndex:0 effectiveRange:NULL];
+        label.attributedText = [[NSAttributedString alloc] initWithString:display attributes:attrs];
+    } else {
+        label.text = display;
+    }
+    detail.appliedText = display;
+    detail.textChanged = YES;
+}
+
+static void restoreLabelText(UILabel *label, SGRLibraryDetail *detail) {
+    if (!detail.textChanged) return;
+    if (!detail.appliedText || [label.text isEqualToString:detail.appliedText]) {
+        if (detail.originalAttributedText) label.attributedText = detail.originalAttributedText;
+        else label.text = detail.originalText;
+    }
+    detail.appliedText = nil;
+    detail.textChanged = NO;
+}
+
 // The status stack carries the second Encore line, even when all its icons are hidden.
-static UIView *styleDetails(UIView *cell, UIView *item, BOOL grid) {
+static UIView *styleDetails(UIView *cell, UIView *item, UIView *art, BOOL grid) {
     NSMapTable<UIView *, SGRLibraryDetail *> *saved = objc_getAssociatedObject(cell, &kDetailsKey);
     NSMutableArray<UIView *> *details = [NSMutableArray array];
     __block UIView *pinIcon = nil;
@@ -202,7 +332,15 @@ static UIView *styleDetails(UIView *cell, UIView *item, BOOL grid) {
             v = v.subviews.firstObject;
         if (!CGRectIsEmpty(v.bounds)) [details addObject:v];
     });
+    BOOL hasStatusIcons = details.count > 0;
+    SGRLibraryLayout layout = SGRLibraryLayoutStored();
+    SGRLibraryUnderName underName = SGRLibraryUnderNameStored();
+    BOOL compactRow = !grid && layout == SGRLibraryLayoutCompact;
+    BOOL smallGrid = grid && layout == SGRLibraryLayoutSmallGrid;
+    BOOL styleTitle = title && (compactRow || smallGrid || (!grid && underName != SGRLibraryUnderNameTypeAndCreator));
+
     if (metadata) [details addObject:metadata];
+    if (styleTitle) [details addObject:title];
     for (UIView *view in saved.keyEnumerator.allObjects) {
         if ([details containsObject:view]) continue;
         restoreDetail(view, [saved objectForKey:view]);
@@ -217,6 +355,8 @@ static UIView *styleDetails(UIView *cell, UIView *item, BOOL grid) {
         saved = NSMapTable.weakToStrongObjectsMapTable;
         objc_setAssociatedObject(cell, &kDetailsKey, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+
+    BOOL metadataHidden = NO;
     for (UIView *view in details) {
         SGRLibraryDetail *detail = [saved objectForKey:view];
         if (!detail) {
@@ -224,12 +364,91 @@ static UIView *styleDetails(UIView *cell, UIView *item, BOOL grid) {
             [saved setObject:detail forKey:view];
         }
         if (view == metadata) {
+            if (!detail.textChanged || ![metadata.text isEqualToString:detail.appliedText]) {
+                detail.originalText = metadata.text;
+                detail.originalAttributedText = metadata.attributedText;
+            }
+            NSString *display = SGRLibraryMetadataText(detail.originalText, underName);
+            if (underName == SGRLibraryUnderNameTypeAndCreator) {
+                restoreLabelText(metadata, detail);
+                if (detail.hiddenChanged) {
+                    metadata.alpha = detail.originalAlpha;
+                    metadata.accessibilityElementsHidden = NO;
+                    detail.hiddenChanged = NO;
+                }
+            } else if (!display.length) {
+                restoreLabelText(metadata, detail);
+                if (!detail.hiddenChanged) {
+                    detail.originalAlpha = metadata.alpha > 0 ? metadata.alpha : 1.0;
+                    detail.hiddenChanged = YES;
+                }
+                if (metadata.alpha != 0) metadata.alpha = 0;
+                if (!metadata.accessibilityElementsHidden) metadata.accessibilityElementsHidden = YES;
+                metadataHidden = YES;
+            } else {
+                if (detail.hiddenChanged) {
+                    metadata.alpha = detail.originalAlpha;
+                    metadata.accessibilityElementsHidden = NO;
+                    detail.hiddenChanged = NO;
+                }
+                if (![display isEqualToString:detail.originalText]) {
+                    if (!detail.textChanged || ![metadata.text isEqualToString:display]) {
+                        applyLabelText(metadata, detail, display);
+                    }
+                } else {
+                    restoreLabelText(metadata, detail);
+                }
+            }
+
             if (![metadata.font isEqual:detail.appliedFont]) detail.font = metadata.font;
             if (![metadata.textColor isEqual:detail.appliedColor]) detail.color = metadata.textColor;
-            detail.appliedFont = SGCategoryCappedFont(UIFontTextStyleFootnote, UIFontWeightRegular, UIContentSizeCategoryExtraExtraExtraLarge);
+            UIFontTextStyle metaStyle = smallGrid ? UIFontTextStyleCaption2 : compactRow ? UIFontTextStyleCaption1 : UIFontTextStyleFootnote;
+            detail.appliedFont = SGCategoryCappedFont(metaStyle, UIFontWeightRegular, UIContentSizeCategoryExtraExtraExtraLarge);
             detail.appliedColor = SGRThemeEnabled() ? SGRThemeForPage(@"library").secondary : SGRSecondary();
             if (![metadata.font isEqual:detail.appliedFont]) metadata.font = detail.appliedFont;
             if (!SGRThemeEnabled() && ![metadata.textColor isEqual:detail.appliedColor]) metadata.textColor = detail.appliedColor;
+        } else if (view == title) {
+            if (compactRow || smallGrid) {
+                if (![title.font isEqual:detail.appliedFont]) detail.font = title.font;
+                UIFontTextStyle titleStyle = smallGrid ? UIFontTextStyleCaption1 : UIFontTextStyleSubheadline;
+                detail.appliedFont = SGCategoryCappedFont(titleStyle, UIFontWeightSemibold, UIContentSizeCategoryExtraExtraExtraLarge);
+                if (![title.font isEqual:detail.appliedFont]) title.font = detail.appliedFont;
+                if (smallGrid) {
+                    if (!detail.linesChanged) {
+                        detail.lines = title.numberOfLines;
+                        detail.linesChanged = YES;
+                    }
+                    detail.appliedLines = 2;
+                    if (title.numberOfLines != 2) title.numberOfLines = 2;
+                } else if (detail.linesChanged) {
+                    if (title.numberOfLines == detail.appliedLines) title.numberOfLines = detail.lines;
+                    detail.linesChanged = NO;
+                }
+            } else {
+                if (detail.appliedFont && [title.font isEqual:detail.appliedFont]) title.font = detail.font;
+                detail.appliedFont = nil;
+                if (detail.linesChanged) {
+                    if (title.numberOfLines == detail.appliedLines) title.numberOfLines = detail.lines;
+                    detail.linesChanged = NO;
+                }
+            }
+
+            BOOL centerTitle = !grid && (metadataHidden || (!metadata && underName == SGRLibraryUnderNameNothing)) &&
+                               !hasStatusIcons && art && !CGRectIsEmpty(art.bounds) && !CGRectIsEmpty(title.bounds);
+            if (centerTitle) {
+                CGRect titleFrame = SGFrameIn(title, item);
+                CGFloat priorTy = detail.transformChanged ? detail.scale.ty : 0;
+                CGFloat naturalMidY = CGRectGetMidY(titleFrame) - priorTy;
+                CGFloat targetMidY = CGRectGetMidY(SGFrameIn(art, item));
+                CGFloat dy = round(targetMidY - naturalMidY);
+                detail.scale = CGAffineTransformMakeTranslation(0, dy);
+                detail.transformChanged = YES;
+                if (!CGAffineTransformEqualToTransform(title.transform, detail.scale)) title.transform = detail.scale;
+            } else if (detail.transformChanged) {
+                if (CGAffineTransformEqualToTransform(title.transform, detail.scale)) title.transform = CGAffineTransformIdentity;
+                detail.transformChanged = NO;
+                detail.scale = CGAffineTransformIdentity;
+            }
         } else {
             if (![view.tintColor isEqual:detail.appliedColor]) detail.color = view.tintColor;
             detail.appliedColor = SGRAccent();
@@ -244,9 +463,11 @@ static UIView *styleDetails(UIView *cell, UIView *item, BOOL grid) {
                     icon.image = detail.appliedImage;
                 }
             }
-            if (CGAffineTransformIsIdentity(view.transform) || CGAffineTransformEqualToTransform(view.transform, detail.scale)) {
+            if (CGAffineTransformIsIdentity(view.transform) ||
+                (detail.transformChanged && CGAffineTransformEqualToTransform(view.transform, detail.scale))) {
                 CGFloat factor = kStatusSide / MAX(view.bounds.size.width, view.bounds.size.height);
                 detail.scale = CGAffineTransformMakeScale(factor, factor);
+                detail.transformChanged = YES;
                 if (!CGAffineTransformEqualToTransform(view.transform, detail.scale)) view.transform = detail.scale;
             }
         }
@@ -341,7 +562,7 @@ void SGRLibraryRefreshRowLayers(UIView *cell) {
         UIView *item = itemAround(cell, art);
         BOOL grid = libraryCard(item, art);
         if (actionRow(item.accessibilityIdentifier)) themeAction(cell, item, art);
-        else if (item) styleDetails(cell, item, grid);
+        else if (item) styleDetails(cell, item, art, grid);
         if (grid) {
             pinnedGroup(cell, nil);
             hairline(cell, nil);
@@ -419,7 +640,7 @@ static BOOL likedArtwork(UIView *cell, UIView *art, BOOL grid);
             native.alpha = 0;
         }
     } else [self revealImage];
-    UIView *pin = styleDetails(cell, attached && !navigation ? item : nil, grid);
+    UIView *pin = styleDetails(cell, attached && !navigation ? item : nil, art, grid);
     if (attached && action && SGRThemeStyle) themeAction(cell, item, art);
     if (pin != _pin) {
         if (_pin) SGRObserveVisibilityForKey(_pin, &kPinWatchKey, nil);
@@ -446,7 +667,7 @@ static void watchRow(UIView *cell, UIView *item, UIView *art) {
     if (!item) {
         BOOL grid = gridArtwork(art);
         likedArtwork(cell, art, grid);
-        styleDetails(cell, nil, grid);
+        styleDetails(cell, nil, art, grid);
         pinnedGroup(cell, nil);
         hairline(cell, grid ? nil : art);
         return;
@@ -492,7 +713,7 @@ static BOOL likedArtwork(UIView *cell, UIView *art, BOOL grid) {
     } else if (badge.image != SGRLikedArtwork()) SGRPaintLikedTarget(badge);
     badge.hidden = NO;
     badge.alpha = 1;
-    badge.layer.cornerRadius = grid ? SGRRadiusCover : SGRRadiusThumb;
+    badge.layer.cornerRadius = SGCurrentVisualMode() ? 0 : grid ? SGRRadiusCover : SGRRadiusThumb;
     if (!CGRectEqualToRect(badge.frame, art.bounds)) badge.frame = art.bounds;
     if (badge.superview != art) [art addSubview:badge];
     else if (art.subviews.lastObject != badge) [art bringSubviewToFront:badge];
@@ -500,11 +721,23 @@ static BOOL likedArtwork(UIView *cell, UIView *art, BOOL grid) {
 }
 
 static void style(UIView *cell) {
+    if (cell.window) [sg_liveCells addObject:cell];
     UIView *art = artworkIn(cell);
     UIView *thumb = gridArtwork(art) ? nil : art;
-    roundCorners(art, thumb ? SGRRadiusThumb : SGRRadiusCover);
     UIView *item = itemAround(cell, art);
     BOOL action = actionRow(item.accessibilityIdentifier);
+    SGRLibraryLayout layout = SGRLibraryLayoutStored();
+    BOOL compactRow = thumb && !action && layout == SGRLibraryLayoutCompact;
+    BOOL smallGrid = !thumb && art && layout == SGRLibraryLayoutSmallGrid;
+    applyCompactRow(cell, item, thumb, compactRow);
+
+    if (SGCurrentVisualMode() && !action) SGRModeFinishCover(art);
+    else {
+        SGRModeRemoveReflection(art);
+        CGFloat radius = SGRFocus() ? (thumb ? 5 : (smallGrid ? 6 : 8))
+                                    : (thumb || smallGrid ? SGRRadiusThumb : SGRRadiusCover);
+        roundCorners(art, radius);
+    }
     watchRow(cell, item, art);
     actionGlass(cell, action && CGSizeEqualToSize(thumb.bounds.size, CGSizeMake(kActionSide, kActionSide)) ? thumb : nil);
     [SGRExtraCovers() libraryRow:cell artwork:thumb];
@@ -520,7 +753,9 @@ static void style(UIView *cell) {
 
 %hook _TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer
 - (void)prepareForReuse {
+    if (SGCurrentVisualMode()) SGRModeRemoveReflection(artworkIn((UIView *)self));
     if (SGRThemeStyle) SGForEachView((UIView *)self, ^(UIView *v) { SGRThemeStyle(v, nil, nil); });
+    restoreCompactConstraints((UIView *)self);
     watchRow((UIView *)self, nil, nil);
     actionGlass((UIView *)self, nil);
     [SGRExtraCovers() forget:(UIView *)self];
@@ -530,8 +765,13 @@ static void style(UIView *cell) {
 - (void)didMoveToWindow {
     %orig;
     UIView *cell = (UIView *)self;
-    if (!cell.window) [SGRExtraCovers() forget:cell];
-    else [cell setNeedsLayout];
+    if (!cell.window) {
+        [sg_liveCells removeObject:cell];
+        [SGRExtraCovers() forget:cell];
+    } else {
+        [sg_liveCells addObject:cell];
+        [cell setNeedsLayout];
+    }
 }
 - (void)layoutSubviews {
     %orig;
@@ -541,6 +781,17 @@ static void style(UIView *cell) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    sg_liveCells = [NSHashTable weakObjectsHashTable];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRLibraryLayoutDidChangeNotification
+                                                    object:nil
+                                                     queue:nil
+                                                usingBlock:^(NSNotification *note) {
+        dispatch_block_t refresh = ^{
+            for (UIView *cell in sg_liveCells.allObjects) [cell setNeedsLayout];
+        };
+        if (NSThread.isMainThread) refresh();
+        else dispatch_async(dispatch_get_main_queue(), refresh);
+    }];
     %init;
     SGRequireClasses(@[@"_TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer"]);
 }

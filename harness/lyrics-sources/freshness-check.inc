@@ -164,7 +164,7 @@ static void checkOfflineFreshness(void) {
     SGSetInt(SGKeyLyricsAskMode, 0);
     SGSetEnabled(SGKeyLyricsPreferWordTiming, NO);
     SGLyricsSetOrder(@[@"musixmatch"]);
-    NSArray *standard = @[@[@"musixmatch"], @NO, @NO, @NO];
+    NSArray *standard = @[@[@"musixmatch"], @NO, @NO, @NO, @NO];
     NSDate *now = [NSDate dateWithTimeIntervalSince1970:1800000000];
     fetchClock = now;
     Method clock = class_getClassMethod(NSDate.class, @selector(date));
@@ -205,7 +205,7 @@ static void checkOfflineFreshness(void) {
         NSString *disabled = fixtureTrackID();
         SGLyricsResult *oldSource = linkedReply(@"NetEase");
         oldSource.lineSource = @"netease";
-        oldSource.selection = @[@[@"netease"], @NO, @NO, @NO];
+        oldSource.selection = @[@[@"netease"], @NO, @NO, @NO, @NO];
         oldSource.fetchedAt = now;
         if (automatic.boolValue) {
             __block BOOL saved = NO;
@@ -378,7 +378,7 @@ static void checkOfflineFreshness(void) {
     fetchClock = now;
     puts("Async sync: bounded final beat, stamped offline reload and 90-day refresh passed");
 
-    NSArray *oldOrder = @[@[@"musixmatch",@"netease"], @NO, @NO, @NO];
+    NSArray *oldOrder = @[@[@"musixmatch",@"netease"], @NO, @NO, @NO, @NO];
     selectionLogs = [NSMutableArray array];
     for (NSUInteger change = 0; change < 4; change++) {
         NSString *track = fixtureTrackID();
@@ -412,7 +412,7 @@ static void checkOfflineFreshness(void) {
             forgetKeeper(track); SGLyricsForgetAnswer(track);
             readOfflineTwice(track);
         } else {
-            NSArray *expected = @[@[@"musixmatch"], @NO, @(change == 2 ? YES : NO), @(change == 3 ? YES : NO)];
+            NSArray *expected = @[@[@"musixmatch"], @NO, @(change == 2 ? YES : NO), @(change == 3 ? YES : NO), @NO];
             HARNESS_CHECK([disk[@"selection"] isEqual:expected] && !disk[@"automatic"]);
             HARNESS_CHECK([disk[@"fetchedAt"] isEqual:[now dateByAddingTimeInterval:10]]);
             HARNESS_CHECK([disk[@"credit"] isEqual:@"Winner"] && [SGLyricsCreditFor(track) isEqual:@"Winner"]);
@@ -431,7 +431,7 @@ static void checkOfflineFreshness(void) {
     SGLyricsSetOrder(@[@"musixmatch"]);
     sg_virtualTimers = [NSMutableDictionary dictionary]; sg_virtualSeconds = 0;
     NSString *timeout = fixtureTrackID();
-    NSArray *mismatch = @[@[@"netease"], @NO, @NO, @NO];
+    NSArray *mismatch = @[@[@"netease"], @NO, @NO, @NO, @NO];
     seedOffline(timeout, 0, mismatch, now);
     [replies removeAllObjects];
     readOfflineTwice(timeout);
@@ -614,7 +614,7 @@ static void checkOfflineFreshness(void) {
         HARNESS_CHECK([disk[@"creditLinks"][0][@"title"] isEqual:@"CurrentVisit"] &&
                       [disk[@"lines"][0][@"words"][0][@"text"] isEqual:@"CurrentVisit"]);
         HARNESS_CHECK([disk[@"fetchedAt"] isEqual:[now dateByAddingTimeInterval:120]]);
-        HARNESS_CHECK(([disk[@"selection"] isEqual:@[@[@"musixmatch"], @(retirement == 1 ? YES : NO), @NO, @NO]]));
+        HARNESS_CHECK(([disk[@"selection"] isEqual:@[@[@"musixmatch"], @(retirement == 1 ? YES : NO), @NO, @NO, @NO]]));
         SGKaraokeForgetLyrics(track);
         SGSetEnabled(SGKeyLyricsPreferWordTiming, NO);
     }

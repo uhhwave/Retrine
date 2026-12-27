@@ -16,6 +16,7 @@
 #import "Redesigned/Player/Player.h"
 #import "App/About/About.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#import "Shared/AppBackground/SGParticles.h"
 #import "Shared/Gestures/TapActions.h"
 #import "Shared/Navigation/BarTabs.h"
 #import "Shared/Navigation/StartPage.h"
@@ -89,7 +90,9 @@ UIViewController *SGStageSettingsPage(BOOL linksToKaraoke) {
     SGModRow *venue = SGSearchIdentified(SGStatRow(SGL(@"settings.stage.venue", @"Venue"), nil), SGKeyStageVenue);
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.stage.title", @"Stage") intro:nil sections:@[SGSection(nil, @[venue])] footer:nil];
 }
-UIViewController *SGRPlayerSettingsPage(NSArray *more) { return blank(@"SGRPlayerSettingsPage"); }
+UIViewController *SGRPlayerSettingsPage(NSArray *more) {
+    return [[SGModPage alloc] initWithTitle:SGL(@"settings.player.title", @"Player") intro:nil sections:more footer:nil];
+}
 UIViewController *SGRLyricsSettingsPage(NSString *title, NSArray<SGModSection *> *sections) {
     return [[SGModPage alloc] initWithTitle:title intro:nil sections:sections footer:nil];
 }
@@ -104,6 +107,12 @@ NSString *SGUpdateVersion(void) { return nil; }
 BOOL SGBuildIsBeta(void) { return NO; }
 NSArray<SGUpdateChange *> *SGWhatsNewChanges(void) { return @[]; }
 void SGShowOnboarding(void) {}
+UIView *SGRHomePreviewFeed(void) { return nil; }
+UIButton *SGOnboardingButton(NSString *title) {
+    UIButton *button = [UIButton buttonWithConfiguration:UIButtonConfiguration.filledButtonConfiguration primaryAction:nil];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    return button;
+}
 void SGShowWhatsNew(void) {}
 void SGShowRedesignHelp(void) {}
 void SGExportSettings(void) {}
@@ -118,6 +127,7 @@ NSURL *SGHarnessStorageURI;
 BOOL SGOpenSpotifyURI(NSURL *uri) { SGHarnessStorageURI = uri; return YES; }
 SGModRow *SGNativeVideoSwitchRow(void) { return SGHideRow(@"Switch to video", nil, @"spotifyglass.hideVideoSwitch"); }
 BOOL SGOpenAIForgetKeys(void) { return YES; }
+BOOL SGDJElevenForget(void) { return YES; }
 BOOL SGDeepLForgetKey(void) { return YES; }
 BOOL SGSpicyLyricsForgetKey(void) { return YES; }
 BOOL SGDeezerForgetKey(void) { return YES; }
@@ -140,9 +150,11 @@ ROW(SGLyricsAlphabetRow)
 SGModRow *SGDeleteSavedLyricsRow(dispatch_block_t open) { return SGActionRow(@"Delete saved lyrics", nil, open); }
 ROW(SGLyricsPronunciationNotationRow) ROW(SGRAutoTranslationOrderRow) ROW(SGRAutoTranslationRow)
 ROW(SGRLyricsKeepAwakeRow) ROW(SGRLyricsFullRateRow) ROW(SGSavedTranslationsRow) ROW(SGSimplifyTitlesRow) ROW(SGTranslateEverySongRow)
-ROW(SGRLyricsHideRow) ROW(SGRLyricsKeepMicRow) ROW(SGRLyricsBehindMicRow)
+ROW(SGRLyricsHideRow) ROW(SGRLyricsKeepMicRow) ROW(SGRLyricsBehindMicRow) ROW(SGRLyricsBackgroundRow)
 ROW(SGTranslateTitlesRow) ROW(SGPlanLabelRow)
 ROW(SGAppBackgroundRow)
+ROW(SGParticleSettingsRow)
+void SGReconcileParticlePage(UIView *root) {}
 // Shared/LyricsTranslation/AIServices.m: API keys adds the shared timeout at its top level.
 SGModRow *SGLyricsAIThinkingRow(SGLyricsAI service) { return [SGModRow new]; }
 SGModRow *SGLyricsAITimeoutRow(void) { return [SGModRow new]; }
@@ -178,6 +190,10 @@ SGModSection *SGAppFontSection(UIView<SGFontPreview> *preview) { return SGSectio
 - (void)showFont:(UIFont *(^)(CGFloat size, BOOL bold))make {}
 @end
 @implementation SGTrackColorPage @end
+UIViewController *SGStudioAppearancePage(NSArray<SGModSection *> *sections, NSString *note, SGModRow *wash) {
+    return [[SGTrackColorPage alloc] initWithTitle:SGL(@"settings.appearance.title", @"Appearance")
+                                             intro:nil sections:sections footer:note];
+}
 NSArray<SGModSection *> *SGNativeAppearanceSections(void) { return @[]; }
 NSArray<SGModSection *> *SGRAppearanceSections(void) { return @[]; }
 NSArray<SGModSection *> *SGLyricsSourcesSections(BOOL namingSource) { return @[]; }

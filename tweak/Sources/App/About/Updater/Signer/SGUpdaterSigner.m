@@ -169,7 +169,7 @@ BOOL SGUpdaterSign(NSURL *app, NSData *p12, NSString *password, NSData *profile,
             if (![root.path isEqual:app.path]) return NO;
             __block NSDictionary *grants;
             __block SGZSign *signer;
-            NSDictionary *metadata = SGUpdaterValidateIdentity(p12, password, profile,
+            NSDictionary *metadata = SGUpdaterValidateIdentity(p12, password, profile, NULL,
                 ^BOOL(NSDictionary *verifiedProfile, SecIdentityRef identity, NSArray *chain) {
                     grants = verifiedProfile[@"Entitlements"];
                     signer = [[SGZSign alloc] initWithIdentity:identity certificates:chain

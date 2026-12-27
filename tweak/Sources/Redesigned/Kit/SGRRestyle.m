@@ -148,6 +148,7 @@ static char kVisibilityObserverKey, kVisibilitySubscribersKey;
 
 @interface SGRVisibilityObserver : NSObject
 @property (nonatomic, weak) UIView *view;
+@property (nonatomic, weak) UIWindow *window;
 @property (nonatomic, copy) dispatch_block_t changed;
 @property (nonatomic, strong) NSHashTable<UIView *> *ancestors;
 - (void)detach;
@@ -166,6 +167,7 @@ static char kVisibilityObserverKey, kVisibilitySubscribersKey;
 - (void)dealloc { [self detach]; }
 - (void)attach {
     [self detach];
+    self.window = self.view.window;
     self.ancestors = [NSHashTable weakObjectsHashTable];
     for (UIView *ancestor = self.view; ancestor; ancestor = ancestor.superview) {
         NSHashTable *subscribers = objc_getAssociatedObject(ancestor, &kVisibilitySubscribersKey);
@@ -179,11 +181,17 @@ static char kVisibilityObserverKey, kVisibilitySubscribersKey;
 }
 @end
 
-static void reportVisibility(UIView *view, BOOL hierarchyChanged) {
+static void reportVisibility(UIView *view, SEL change) {
     NSHashTable *subscribers = objc_getAssociatedObject(view, &kVisibilitySubscribersKey);
     if (!subscribers) return;
     for (SGRVisibilityObserver *observer in subscribers.allObjects) {
-        if (hierarchyChanged) [observer attach];
+        if (change == @selector(didMoveToSuperview)) [observer attach];
+        else if (change == @selector(didMoveToWindow)) {
+            // UIKit reports one window move on every ancestor. Only a reparent changes subscriptions.
+            UIWindow *window = observer.view.window;
+            if (window == observer.window) continue;
+            observer.window = window;
+        }
         if (observer.view && observer.changed) observer.changed();
     }
 }
@@ -209,7 +217,7 @@ void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t 
             IMP original = method_getImplementation(method);
             method_setImplementation(method, imp_implementationWithBlock(^(UIView *self) {
                 ((void (*)(id, SEL))original)(self, selector);
-                reportVisibility(self, YES);
+                reportVisibility(self, selector);
             }));
         }
         Method hidden = class_getInstanceMethod(UIView.class, @selector(setHidden:));
@@ -218,7 +226,7 @@ void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t 
             BOOL observed = objc_getAssociatedObject(self, &kVisibilitySubscribersKey) != nil;
             BOOL before = observed && self.hidden;
             ((void (*)(id, SEL, BOOL))setHidden)(self, @selector(setHidden:), value);
-            if (observed && before != self.hidden) reportVisibility(self, NO);
+            if (observed && before != self.hidden) reportVisibility(self, @selector(setHidden:));
         }));
         Method alpha = class_getInstanceMethod(UIView.class, @selector(setAlpha:));
         IMP setAlpha = method_getImplementation(alpha);
@@ -226,7 +234,7 @@ void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t 
             BOOL observed = objc_getAssociatedObject(self, &kVisibilitySubscribersKey) != nil;
             CGFloat before = observed ? self.alpha : 0;
             ((void (*)(id, SEL, CGFloat))setAlpha)(self, @selector(setAlpha:), value);
-            if (observed && before != self.alpha) reportVisibility(self, NO);
+            if (observed && before != self.alpha) reportVisibility(self, @selector(setAlpha:));
         }));
     });
     if (!observer) {
@@ -464,10 +472,11 @@ static BOOL hiddenPillHost(UIView *view) {
 }
 
 static void restHiddenPills(UIView *host) {
-    Class rowClass = objc_lookUpClass("_TtC14Home_PillUIKit14PillScrollView");
+    Class rowClass = SGClassOnce(objc_lookUpClass("_TtC14Home_PillUIKit14PillScrollView"));
+    if (!rowClass) return;
     UIView *row = SGFirstView(host, ^BOOL(UIView *v) { return [v isKindOfClass:rowClass]; });
     if (!row) return;
-    Class picture = NSClassFromString(@"RiveRuntime.RiveView");
+    Class picture = SGClassOnce(NSClassFromString(@"RiveRuntime.RiveView"));
     SGForEachView(row, ^(UIView *v) {
         if (![v isKindOfClass:picture]) return;
         id<SGRChipPicture> chip = (id)v;
@@ -482,7 +491,7 @@ static void restHiddenPills(UIView *host) {
 // again inside that mask without another layout, and reports the start before it has finished.
 static void watchHiddenPills(UIView *host) {
     if ([sg_hiddenPillHosts containsObject:host] || !hiddenPillHost(host)) return;
-    Class model = objc_lookUpClass("_TtC11RiveRuntime13RiveViewModel");
+    Class model = SGClassOnce(objc_lookUpClass("_TtC11RiveRuntime13RiveViewModel"));
     if (!model) return;
     if (!sg_hiddenPillHosts) {
         sg_hiddenPillHosts = [NSHashTable weakObjectsHashTable];
@@ -809,8 +818,7 @@ BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *view)) {
 }
 
 BOOL SGRIsAvatar(UIView *view) {
-    static Class faceClass;
-    if (!faceClass) faceClass = NSClassFromString(@"_TtC29ListeningActivity_ElementsKit21AdaptiveFaceContainer");
+    Class faceClass = SGClassOnce(NSClassFromString(@"_TtC29ListeningActivity_ElementsKit21AdaptiveFaceContainer"));
     return [view.accessibilityIdentifier isEqualToString:@"Components.UI.SideDrawerButton"]
         || (faceClass && [view isKindOfClass:faceClass]);
 }

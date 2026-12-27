@@ -25,8 +25,7 @@ static NSString *const kDownloadID = @"spotifyglass.albumDownload";
 
 static SGAlbumMenuSource *albumSource(UIView *view) {
     // The page model is the authority; a track's own ⋯ shares the page but has another identifier.
-    static Class pageClass;
-    if (!pageClass) pageClass = NSClassFromString(kPageClass);
+    Class pageClass = SGClassOnce(NSClassFromString(kPageClass));
     UIView *page = view;
     while (page && ![page isKindOfClass:pageClass]) page = page.superview;
     if (!page) return nil;

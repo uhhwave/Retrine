@@ -7,6 +7,7 @@
 @end
 
 typedef NSDictionary<NSIndexPath *, NSString *> SGLikedRows;
+static NSString *const SGLikedSearchListID = @"SPTFreeTierPlaylistSearchTableView";
 
 NSString *SGLikedValidTrack(NSString *uri);
 BOOL SGLikedPlaylist(UIViewController *controller);

@@ -31,7 +31,7 @@ static NSDictionary *sg_spotifyInfo;
 // from the dictionary the Spotify-facing getter must return unchanged.
 typedef struct { double seconds, rate; CFAbsoluteTime at; } SGRowClock;
 static SGRowClock sg_clock;
-static NSUInteger sg_infoRevision; // under sg_lock; incremented on every genuine Spotify setter
+static NSUInteger sg_infoRevision; // under sg_lock; incremented on each snapshot replacement
 static BOOL sg_refreshPending; // under sg_lock; a background setter burst needs one main refresh
 static NSString *sg_shownLine;
 static _Thread_local BOOL sg_resending;
@@ -46,6 +46,10 @@ static NSInteger sg_armedDelayMs;
 static NSInteger sg_armedStartMs = NSIntegerMin;
 static NSInteger sg_armedEndMs = NSIntegerMax;
 static void tick(BOOL force);
+
+NSUInteger SGNowPlayingInfoRevision(void) {
+    @synchronized (sg_lock) { return sg_infoRevision; }
+}
 
 // Main-thread publication cache, separate from Romanise's worker-only preparation cache.
 static SGKaraokeLine *preparedReading(NSString *track, NSArray<SGKaraokeLine *> *lines, NSInteger index) {
@@ -438,6 +442,7 @@ static void lookNow(void) {
     BOOL needsRefresh = !NSThread.isMainThread || !info[MPNowPlayingInfoPropertyElapsedPlaybackTime];
     NSUInteger infoRevision;
     @synchronized (sg_lock) {
+        if (!SGNowPlayingResendMatchesRevision(sg_infoRevision)) return;
         sg_spotifyInfo = info;
         sg_clock = clock;
         infoRevision = ++sg_infoRevision;

@@ -90,12 +90,14 @@ static void load(NSString *uri) {
 static CGRect avatarFrame(UIView *host, BOOL stats) {
     CGRect frame = host.bounds;
     if (stats) {
+        UIView *content = ((UICollectionViewCell *)host).contentView;
+        frame = content.bounds;
         // StatsDetailsArtistSwiftUIView draws the 88pt avatar after the rank, centered in a 112pt row.
         const CGFloat side = 88, rankWidth = 28;
-        CGFloat x = host.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ?
+        CGFloat x = content.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ?
             CGRectGetMaxX(frame) - rankWidth - side : CGRectGetMinX(frame) + rankWidth;
         CGRect portrait = CGRectMake(x, CGRectGetMidY(frame) - side / 2, side, side);
-        return CGRectContainsRect(frame, portrait) ? portrait : CGRectZero;
+        return CGRectContainsRect(frame, portrait) ? [content convertRect:portrait toView:host] : CGRectZero;
     }
     UIView *holder = host.superview;
     UIView *outer = [holder.accessibilityIdentifier isEqual:@"Encore.ImageView"] ? holder.superview : nil;
@@ -129,12 +131,14 @@ static void refresh(UIView *host, SGArtistAvatar *binding, UIImage *loaded) {
         overlay.clipsToBounds = YES;
         overlay.accessibilityElementsHidden = YES;
         binding.overlay = overlay;
-        [host addSubview:overlay];
     }
+    if (binding.overlay.superview != host) [host addSubview:binding.overlay];
     binding.artist = uri;
     if (binding.overlay.image != image) binding.overlay.image = image;
     if (!CGRectEqualToRect(binding.overlay.frame, frame)) binding.overlay.frame = frame;
     if (binding.statsURI) {
+        // Keep the portrait outside the subtree rebuilt by the SwiftUI content configuration.
+        if (host.subviews.lastObject != binding.overlay) [host bringSubviewToFront:binding.overlay];
         binding.overlay.layer.cornerRadius = CGRectGetWidth(frame) / 2;
         return;
     }
@@ -169,6 +173,7 @@ static void bindHost(UIView *host, NSString *key, NSString *statsURI) {
             }
     }
     if ((!key && !statsURI) || !host.window) {
+        if (!binding) return;
         [binding.overlay removeFromSuperview];
         [hosts removeObjectForKey:host];
         return;
@@ -182,8 +187,8 @@ static void bindHost(UIView *host, NSString *key, NSString *statsURI) {
     refresh(host, binding, nil);
 }
 
-void SGBindStatsArtist(UIView *content, NSString *uri) {
-    bindHost(content, nil, SGSpotifyValidURI(uri, @"artist") ? uri : nil);
+void SGBindStatsArtist(UICollectionViewCell *cell, NSString *uri) {
+    bindHost(cell, nil, SGSpotifyValidURI(uri, @"artist") ? uri : nil);
 }
 
 static void publish(NSArray<NSString *> *uris) {

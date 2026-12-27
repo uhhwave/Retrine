@@ -1,8 +1,13 @@
 #import "SGMarquee.h"
+#import "Core/SGPowerMode.h"
 
 static const CGFloat kSpeed = 30, kFade = 16, kGap = 40;
 static const CFTimeInterval kRest = 3, kStartFade = 0.25;
 static NSString *const kScroll = @"sg.marquee";
+
+BOOL SGPlayerMarqueeLoops(void) {
+    return SGFlag(SGKeyPlayerMarqueeLoop, NO);
+}
 
 // A neutral mark takes the paragraph's direction even before a number, which itself reads left to right.
 static BOOL readsRightToLeft(NSString *text) {
@@ -89,6 +94,24 @@ static void ensureMarqueeActivityObserver(void) {
     BOOL _layerPaused;
 }
 
++ (instancetype)playerLabel {
+    SGMarqueeLabel *label = [self new];
+    [label readPlayerStyle];
+    [NSNotificationCenter.defaultCenter addObserver:label selector:@selector(readPlayerStyle)
+                                               name:SGPlayerMarqueeDidChange object:nil];
+    return label;
+}
+
+- (void)readPlayerStyle {
+    self.bounces = !SGPlayerMarqueeLoops();
+}
+
+- (void)setBounces:(BOOL)bounces {
+    if (_bounces == bounces) return;
+    _bounces = bounces;
+    [self startOver];
+}
+
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     ensureMarqueeActivityObserver();
@@ -110,6 +133,8 @@ static void ensureMarqueeActivityObserver(void) {
     [self applyPauseState];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(setNeedsLayout)
                                                name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(setNeedsLayout)
+                                               name:SGOptimizedModeDidChange object:nil];
     return self;
 }
 
@@ -214,17 +239,17 @@ static void ensureMarqueeActivityObserver(void) {
         _measuredWidth = ceil([_label sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)].width);
         _rightToLeft = readsRightToLeft(_label.text);
     }
-    BOOL scrolls = size.width > 0 && _measuredWidth - size.width > 0.5 && !UIAccessibilityIsReduceMotionEnabled() && self.window;
+    BOOL scrolls = size.width > 0 && _measuredWidth - size.width > 0.5 && !UIAccessibilityIsReduceMotionEnabled() && self.window && !SGOptimizedModeActive();
     NSLineBreakMode breaks = scrolls ? NSLineBreakByClipping : NSLineBreakByTruncatingTail;
     if (_label.lineBreakMode != breaks) _label.lineBreakMode = _copy.lineBreakMode = breaks;
     CGFloat width = scrolls ? _measuredWidth : size.width;
-    CGFloat travel = scrolls ? (_rightToLeft ? 1 : -1) * (width + kGap) : 0;
+    CGFloat travel = scrolls ? (_rightToLeft ? 1 : -1) * (_bounces ? width - size.width : width + kGap) : 0;
     CGRect frame = CGRectMake(scrolls && _rightToLeft ? size.width - width : 0, 0, width, size.height);
     if (!CGRectEqualToRect(_strip.frame, self.bounds)) _strip.frame = self.bounds;
     if (!CGRectEqualToRect(_label.frame, frame)) _label.frame = frame;
     CGRect after = CGRectOffset(frame, -travel, 0);
     if (!CGRectEqualToRect(_copy.frame, after)) _copy.frame = after;
-    _copy.hidden = !scrolls;
+    _copy.hidden = !scrolls || _bounces;
 
     CALayer *mask = scrolls ? _fade : nil;
     if (self.layer.mask != mask) self.layer.mask = mask;
@@ -247,19 +272,35 @@ static void ensureMarqueeActivityObserver(void) {
     }
     _fade.frame = self.bounds;
     CGFloat edge = MIN(kFade / size.width, 0.2);
-    NSArray *atStart = _rightToLeft ? @[@0, @(edge), @1, @1] : @[@0, @0, @(1 - edge), @1];
+    NSArray *left = @[@0, @(edge), @1, @1], *right = @[@0, @0, @(1 - edge), @1];
+    NSArray *atStart = _rightToLeft ? left : right;
     NSArray *away = @[@0, @(edge), @(1 - edge), @1];
     _fade.locations = atStart;
     [CATransaction commit];
     if (_layerPaused) return;
 
     CFTimeInterval glide = fabs(travel) / kSpeed;
-    CABasicAnimation *scroll = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
-    scroll.fromValue = @0;
-    scroll.toValue = @(travel);
+    CAAnimation *scroll;
     CAKeyframeAnimation *start = [CAKeyframeAnimation animationWithKeyPath:@"locations"];
-    start.values = @[atStart, away, away, atStart];
-    start.keyTimes = @[@0, @(kStartFade / glide), @(1 - kStartFade / glide), @1];
+    CFTimeInterval duration = glide;
+    if (_bounces) {
+        duration = 2 * glide + kRest;
+        CGFloat end = glide / duration, fade = MIN(kStartFade, glide / 3) / duration;
+        CAKeyframeAnimation *bounce = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
+        bounce.values = @[@0, @(travel), @(travel), @0];
+        bounce.keyTimes = @[@0, @(end), @(1 - end), @1];
+        scroll = bounce;
+        NSArray *atEnd = _rightToLeft ? right : left;
+        start.values = @[atStart, away, away, atEnd, atEnd, away, away, atStart];
+        start.keyTimes = @[@0, @(fade), @(end - fade), @(end), @(1 - end), @(1 - end + fade), @(1 - fade), @1];
+    } else {
+        CABasicAnimation *loop = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+        loop.fromValue = @0;
+        loop.toValue = @(travel);
+        scroll = loop;
+        start.values = @[atStart, away, away, atStart];
+        start.keyTimes = @[@0, @(kStartFade / glide), @(1 - kStartFade / glide), @1];
+    }
     // Separate turns leave the compositor idle during the rest.
     __weak SGMarqueeLabel *weakSelf = self;
     [CATransaction begin];
@@ -270,7 +311,7 @@ static void ensureMarqueeActivityObserver(void) {
     CFTimeInterval begin = [layer convertTime:CACurrentMediaTime() fromLayer:nil] + kRest;
     for (CAAnimation *animation in @[scroll, start]) {
         animation.beginTime = begin;
-        animation.duration = glide;
+        animation.duration = duration;
         animation.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
     }
     [layer addAnimation:scroll forKey:kScroll];

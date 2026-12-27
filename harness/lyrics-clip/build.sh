@@ -12,6 +12,11 @@ drawing="$SRC/Shared/LockScreenLyrics/SGLyricsClipDrawing.m"
 if [ -f "$drawing" ]; then
     set -- "$@" "$drawing"
 fi
+# The Lock screen page's preview (lockscreen.m), in a tree that has it.
+look="$SRC/Shared/AnimatedArtwork/SGLockScreenLook.m"
+if [ -f "$look" ]; then
+    set -- "$@" -DLYRICS_CLIP_LOCKSCREEN=1 lockscreen.m "$look"
+fi
 xcrun --sdk macosx clang -fobjc-arc -O2 -Wno-deprecated-declarations -I "$SRC" \
     -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage \
     -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework Accelerate \

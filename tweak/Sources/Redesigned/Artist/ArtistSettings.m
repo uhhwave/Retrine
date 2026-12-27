@@ -6,6 +6,8 @@
 #import "Settings/SGPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/AnimatedArtwork/SGFanart.h"
+#import "Shared/ArtistProfile/SGArtistAIBadge.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Redesigned/Kit/SGRActionRow.h"
@@ -24,7 +26,7 @@
 @end
 
 @implementation SGRHiddenReleasesPage {
-    NSArray<NSArray<NSString *> *> *_rows;   // artist URI, album URI, title, artist name
+    NSArray<NSArray<NSString *> *> *_rows;   // artist URI (empty for Following), album URI, title, artist name
 }
 
 - (instancetype)init {
@@ -49,6 +51,11 @@
         [releases enumerateKeysAndObjectsUsingBlock:^(NSString *album, NSArray<NSString *> *names, BOOL *stop) {
             [rows addObject:@[artist, album, names[0].length ? names[0] : album, names[1]]];
         }];
+    }];
+    [SGRFollowingHiddenReleases() enumerateKeysAndObjectsUsingBlock:^(NSString *album, NSArray<NSString *> *names, BOOL *stop) {
+        NSString *source = SGL(@"settings.home.following", @"Following");
+        NSString *detail = names[1].length ? [NSString stringWithFormat:@"%@ · %@", source, names[1]] : source;
+        [rows addObject:@[@"", album, names[0].length ? names[0] : album, detail]];
     }];
     [rows sortUsingComparator:^NSComparisonResult(NSArray<NSString *> *a, NSArray<NSString *> *b) {
         NSComparisonResult byArtist = [a[3] localizedCaseInsensitiveCompare:b[3]];
@@ -88,7 +95,8 @@
 - (void)tableView:(UITableView *)table commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)path {
     if (style != UITableViewCellEditingStyleDelete || !_rows.count) return;
     NSArray<NSString *> *row = _rows[(NSUInteger)path.row];
-    SGRArtistSetReleaseHidden(row[0], row[1], nil, nil, NO);
+    if (row[0].length) SGRArtistSetReleaseHidden(row[0], row[1], nil, nil, NO);
+    else SGRFollowingSetReleaseHidden(row[1], nil, nil, NO);
     [self reload];
 }
 @end
@@ -345,18 +353,100 @@ static SGRPagePreview *artistPreview(NSDictionary<NSString *, NSString *> *names
     return card;
 }
 
+static void fanartPrompt(void) {
+    NSString *title = SGL(@"settings.artist.fanart.title", @"Fanart.tv logos");
+    NSString *message = SGFanartProjectKey()
+        ? SGL(@"settings.artist.fanart.project_message", @"Retrine includes a project key. You can add your own personal key here. Remove it to go back to the project key.")
+        : SGL(@"settings.artist.fanart.message", @"Add your personal key to check MusicBrainz for the artist’s Spotify link and fanart.tv for a logo. Remove the key to turn this off.");
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    __weak UIAlertController *weak = alert;
+    NSString *(^input)(void) = ^{ return [weak.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; };
+    UIViewController *presenter = SGTopController();
+    void (^store)(NSString *) = ^(NSString *key) {
+        if (!SGFanartSaveKey(key)) {
+            SGPresentInformation(presenter, title, SGL(@"settings.artist.fanart.error", @"Couldn’t update the key in Keychain. Try again."));
+        }
+    };
+    UIAlertAction *save = [UIAlertAction actionWithTitle:SGL(@"common.save", @"Save") style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { store(input()); }];
+    save.enabled = NO;
+    __weak UIAlertAction *weakSave = save;
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = SGL(@"settings.artist.fanart.placeholder", @"Personal API key");
+        field.secureTextEntry = YES;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        [field addAction:[UIAction actionWithHandler:^(UIAction *action) {
+            weakSave.enabled = SGFanartValidKey(input());
+        }] forControlEvents:UIControlEventEditingChanged];
+    }];
+    [alert addAction:save];
+    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.artist.fanart.get", @"Get a personal key")
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { SGOpenURL(@"https://fanart.tv/get-an-api-key/"); }]];
+    if (SGFanartHasPersonalKey()) [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.remove", @"Remove")
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) { store(nil); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    SGPresentDark(alert);
+    [presenter presentViewController:alert animated:YES completion:nil];
+}
+
 UIViewController *SGRArtistSettingsPage(void) {
     NSArray<SGModRow *> *appleMusic = @[
         SGRWithLooks(SGAppliesAtOnce(SGSwitchRow(SGL(@"settings.artist.logos.title", @"Use Apple Music logos"), SGL(@"settings.artist.logos.subtitle", @"Touch and hold an artist’s name or logo to choose your own."), SGRKeyArtistLogo)), SGRMiniatureArtistName, SGRMiniatureArtistLogo),
         SGAppliesAtOnce(SGSwitchRow(SGL(@"settings.artist.motion.title", @"Animated artist artwork"), nil, SGRKeyArtistMotion)),
     ];
+    void (^applyLook)(NSInteger) = ^(NSInteger index) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRArtistLookDidChange object:nil];
+    };
+    void (^applyLookSwitch)(BOOL) = ^(BOOL on) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRArtistLookDidChange object:nil];
+    };
+    SGModRow *hideLikedPill = SGAppliesAtOnce(SGShownRow(SGL(@"settings.artist.hide.liked_pill.title", @"Liked songs"),
+        SGL(@"settings.artist.hide.liked_pill.subtitle", @"Songs you liked by this artist"), SGRKeyArtistHideLikedPill));
+    hideLikedPill.changed = applyLookSwitch;
+    SGModRow *hideListeners = SGAppliesAtOnce(SGShownRow(SGL(@"settings.artist.hide.listeners.title", @"Monthly listeners"),
+        nil, SGRKeyArtistHideListeners));
+    hideListeners.changed = applyLookSwitch;
+    SGModRow *hideLatest = SGAppliesAtOnce(SGShownRow(SGL(@"settings.artist.hide.latest.title", @"Latest release"),
+        nil, SGRKeyArtistHideLatest));
+    hideLatest.changed = applyLookSwitch;
+    SGModRow *hidePopular = SGAppliesAtOnce(SGShownRow(SGL(@"settings.artist.hide.popular.title", @"Popular"),
+        nil, SGRKeyArtistHidePopular));
+    hidePopular.changed = applyLookSwitch;
+    SGModRow *hideAlbums = SGAppliesAtOnce(SGShownRow(SGL(@"settings.artist.hide.albums.title", @"Albums"),
+        nil, SGRKeyArtistHideAlbums));
+    hideAlbums.changed = applyLookSwitch;
+    SGModRow *hideSingles = SGAppliesAtOnce(SGShownRow(SGL(@"settings.artist.hide.singles.title", @"Singles and EPs"),
+        nil, SGRKeyArtistHideSingles));
+    hideSingles.changed = applyLookSwitch;
+    SGModRow *hideCompilations = SGAppliesAtOnce(SGShownRow(SGL(@"settings.artist.hide.compilations.title", @"Compilations"),
+        nil, SGRKeyArtistHideCompilations));
+    hideCompilations.changed = applyLookSwitch;
+    SGModRow *hideAppears = SGAppliesAtOnce(SGShownRow(SGL(@"settings.artist.hide.appears.title", @"Appears on"),
+        nil, SGRKeyArtistHideAppears));
+    hideAppears.changed = applyLookSwitch;
     NSArray<SGModRow *> *hide = @[
+        hideLikedPill,
+        hideListeners,
+        hideLatest,
+        hidePopular,
+        hideAlbums,
+        hideSingles,
+        hideCompilations,
+        hideAppears,
         SGHiddenAtFirstRow(SGL(@"settings.artist.hide.videos.title", @"Videos"), SGL(@"settings.artist.hide.videos.subtitle", @"In the Music list, and in the Video tab"), SGRKeyArtistHideVideos),
         SGHiddenAtFirstRow(SGL(@"settings.artist.hide.tabs.title", @"Music, Video and Merch tabs"), SGL(@"settings.artist.hide.tabs.subtitle", @"Without them the Music list is the page"), SGRKeyArtistHideTabs),
         SGShownRow(SGL(@"settings.artist.hide.pick.title", @"Artist pick"), nil, SGRKeyArtistHidePick),
         SGShownRow(SGL(@"settings.artist.hide.countdown.title", @"Release countdown"), SGL(@"settings.artist.hide.countdown.subtitle", @"The pre-save of an upcoming release"), SGRKeyArtistHideCountdown),
         SGShownRow(SGL(@"settings.artist.hide.about.title", @"About"), nil, SGRKeyArtistHideAbout),
     ];
+    SGModRow *likedStyle = SGAppliesAtOnce(SGSearchIdentified(SGChoiceRow(SGL(@"settings.artist.liked_style.title", @"Liked songs style"), nil, SGRKeyArtistLikedStyle,
+        @[SGL(@"settings.artist.liked_style.card", @"Card"),
+          SGL(@"settings.artist.liked_style.header", @"Under the name"),
+          SGL(@"settings.artist.liked_style.covers", @"Card with covers"),
+          SGL(@"settings.artist.liked_style.popular", @"Beside Popular")], SGRArtistLikedStyleNow()), SGRKeyArtistLikedStyle));
+    likedStyle.chosen = applyLook;
+    likedStyle.visible = ^BOOL { return !SGHidden(SGRKeyArtistHideLikedPill); };
     // Round Play's only row; the cut-out waits on it.
     SGModRow *roundPlay = SGOptionRow(SGL(@"settings.appearance.round_artist_play.title", @"Round artist Play"),
         SGL(@"settings.appearance.round_artist_play.subtitle", @"On artist pages, Play is a round button with its symbol alone"),
@@ -368,9 +458,6 @@ UIViewController *SGRArtistSettingsPage(void) {
     accentPlay.visible = ^BOOL { return SGFlag(SGRKeyArtistRoundPlay, NO) && SGFlag(SGRKeyArtistCutOutPlay, NO); };
     NSArray<SGModRow *> *play = @[roundPlay, cutOut, accentPlay];
     SGModRow *follow = SGOptionRow(SGL(@"settings.artist.follow_heart.title", @"Heart icon for Follow"), nil, SGKeyArtistFollowHeart);
-    void (^applyLook)(NSInteger) = ^(NSInteger index) {
-        [NSNotificationCenter.defaultCenter postNotificationName:SGRArtistLookDidChange object:nil];
-    };
     SGModRow *style = SGSearchIdentified(SGChoiceRow(SGL(@"settings.artist.header_style.title", @"Header style"), nil, SGRKeyArtistPhotoStyle,
         @[SGL(@"settings.artist.header_style.classic", @"Classic"), SGL(@"settings.artist.header_style.portrait", @"Portrait"),
           SGL(@"settings.artist.header_style.circle", @"Circle")], SGRArtistPhotoClassic), SGRKeyArtistPhotoStyle);
@@ -378,33 +465,37 @@ UIViewController *SGRArtistSettingsPage(void) {
                           SGL(@"settings.artist.header_style.portrait.note", @"The photo as a tall card over a blur of itself"),
                           SGL(@"settings.artist.header_style.circle.note", @"The photo in a circle over a blur of itself")];
     style.chosen = applyLook;
-    // In SGRLogoEffect's order.
     SGModRow *effect = SGSearchIdentified(SGChoiceRow(SGL(@"settings.artist.logo_effect.title", @"Logo effect"),
-        SGL(@"settings.artist.logo_effect.subtitle", @"On artist logos, yours too"), SGRKeyArtistLogoEffect, @[
-        SGL(@"common.off", @"Off"),
-        SGL(@"settings.artist.logo_effect.sheen", @"Sheen"),
-        SGL(@"settings.artist.logo_effect.chrome", @"Chrome"),
-        SGL(@"settings.artist.logo_effect.gold", @"Gold foil"),
-        SGL(@"settings.artist.logo_effect.holographic", @"Holographic"),
-        SGL(@"settings.artist.logo_effect.neon", @"Neon glow"),
-        SGL(@"settings.artist.logo_effect.glass", @"Frosted glass"),
-        SGL(@"settings.artist.logo_effect.emboss", @"Emboss"),
-        SGL(@"settings.artist.logo_effect.rainbow", @"Rainbow"),
-        SGL(@"settings.artist.logo_effect.sparkle", @"Sparkle"),
-        SGL(@"settings.artist.logo_effect.pearl", @"Mother-of-pearl"),
-    ], SGRLogoEffectOff), SGRKeyArtistLogoEffect);
+        SGL(@"settings.artist.logo_effect.subtitle", @"On artist logos, yours too"), SGRKeyArtistLogoEffect,
+        SGRLogoEffectNames(), SGRLogoEffectOff), SGRKeyArtistLogoEffect);
     effect.chosen = applyLook;
     SGModRow *tilt = SGSwitchRow(SGL(@"settings.artist.logo_tilt.title", @"Reacts to tilt"),
         SGL(@"settings.artist.logo_tilt.subtitle", @"The logo effect’s light moves as you tilt the phone"), SGRKeyArtistLogoTilt);
     tilt.visible = ^BOOL { return SGRArtistLogoEffect() != SGRLogoEffectOff; };
     tilt.changed = ^(BOOL on) { applyLook(on); };
+    SGModRow *logos = SGAppliesAtOnce(SGSwitchRow(SGL(@"settings.artist.fanart.title", @"Fanart.tv logos"),
+        SGL(@"settings.artist.fanart.lookup", @"Find missing logos using the artist’s public Spotify link, MusicBrainz and fanart.tv."), SGKeyFanartLogos));
+    logos.changed = ^(BOOL on) { [NSNotificationCenter.defaultCenter postNotificationName:SGFanartKeyDidChange object:nil]; };
+    SGModRow *keyRow = SGStatActionRow(SGL(@"settings.artist.fanart.placeholder", @"Personal API key"),
+        SGL(@"settings.artist.fanart.subtitle", @"Find a logo when there’s no custom or Apple Music logo."),
+        ^NSString *{
+            if (SGFanartHasPersonalKey()) return SGL(@"common.on", @"On");
+            return SGFanartProjectKey() ? SGL(@"settings.artist.fanart.optional", @"Optional") : SGL(@"common.off", @"Off");
+        }, ^{ fanartPrompt(); });
+    keyRow.waitsOn = SGKeyFanartLogos;
+    SGModRow *listenersInAbout = SGOptionRow(SGL(@"settings.artist.listeners_in_about.title", @"Monthly listeners in About"),
+        SGL(@"settings.artist.listeners_in_about.subtitle", @"Spotify’s About shows the count. Hide About to keep it under the artist’s name."), SGRKeyArtistListenersInAbout);
+    listenersInAbout.visible = ^BOOL { return !SGHidden(SGRKeyArtistHideListeners); };
+    SGModRow *aiBadge = SGAppliesAtOnce(SGSwitchRow(SGL(@"settings.artist.ai_badge.title", @"AI artist badge"),
+        SGL(@"settings.artist.ai_badge.subtitle", @"Use Spotify’s badge or the artist’s bio. Touch and hold the name or logo to change the label."), SGKeyArtistAIBadge));
+    aiBadge.changed = applyLookSwitch;
     NSArray<SGModRow *> *header = @[
-        SGAppliesAtOnce(style), SGAppliesAtOnce(effect), SGAppliesAtOnce(tilt),
+        SGAppliesAtOnce(style), likedStyle, SGAppliesAtOnce(effect), SGAppliesAtOnce(tilt),
+        logos, keyRow,
         SGSearchIdentified(SGArtistSourcesRow(), SGKeyArtistPhotoSources),
         SGOptionRow(SGL(@"settings.artist.adaptive_photo.title", @"Picture-aware photo"),
             SGL(@"settings.artist.adaptive_photo.subtitle", @"Picks the page colour from the photo, leaving faces out"), SGRKeyArtistAdaptivePhoto),
-        SGOptionRow(SGL(@"settings.artist.listeners_in_about.title", @"Monthly listeners in About"),
-            SGL(@"settings.artist.listeners_in_about.subtitle", @"Spotify’s About shows the count. Hide About to keep it under the artist’s name."), SGRKeyArtistListenersInAbout),
+        listenersInAbout, aiBadge,
         SGAppliesAtOnce(follow),
     ];
     // The card names what it shows by the rows' own titles, by their keys.
@@ -414,10 +505,26 @@ UIViewController *SGRArtistSettingsPage(void) {
     names[SGRKeyArtistLogoEffect] = effect.title;
     names[SGRKeyArtistApplePhoto] = SGL(@"settings.artist.apple_photo.title", @"Apple Music artist photo");
     for (NSArray<SGModRow *> *rows in @[appleMusic, play, hide]) for (SGModRow *row in rows) names[row.key] = row.title;
+    SGModRow *layout = SGChoiceRow(SGL(@"settings.artist.releases.layout", @"Releases list layout"), nil, SGRKeyReleaseLayout,
+        @[SGL(@"settings.appearance.motion.standard", @"Standard"),
+          SGL(@"settings.artist.releases.selecting", @"Compact when selecting"),
+          SGL(@"settings.artist.releases.compact", @"Compact")], SGRReleaseCompactSelecting);
+    SGModRow *details = SGChoiceRow(SGL(@"settings.artist.releases.details", @"Release details"), nil, SGRKeyReleaseDetails,
+        @[SGL(@"settings.artist.disc.date", @"Release date"),
+          SGL(@"settings.artist.disc.type", @"Release type"),
+          SGL(@"settings.artist.releases.both", @"Date and type")], SGRReleaseDate);
+    layout.chosen = details.chosen = ^(NSInteger index) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRReleasePresentationDidChange object:nil];
+    };
+    SGModRow *onlyReleases = SGAppliesAtOnce(SGOptionRow(SGL(@"settings.artist.releases.only.title", @"Hide non-releases in Following"),
+        SGL(@"settings.artist.releases.only.subtitle", @"Skip podcasts, promotions, compilations and releases hidden on artist pages."), SGRKeyFollowingHideNonReleases));
+    onlyReleases.changed = ^(BOOL on) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRFollowingFilterDidChange object:nil];
+    };
     SGModRow *hiddenReleases = SGPageRow(SGL(@"settings.artist.hidden_releases.title", @"Hidden releases"),
                                          ^UIViewController *{ return [SGRHiddenReleasesPage new]; });
     hiddenReleases.value = ^NSString *{
-        NSUInteger count = 0;
+        NSUInteger count = SGRFollowingHiddenReleases().count;
         for (NSDictionary *releases in SGRArtistHiddenReleases().allValues) count += releases.count;
         return @(count).stringValue;
     };
@@ -431,9 +538,10 @@ UIViewController *SGRArtistSettingsPage(void) {
         SGPopularSettings(),
         SGSection(SGL(@"settings.visibility.on_page", @"On the page"), hide),
         SGNotedSection(SGL(@"settings.artist.releases.header", @"Releases"), @[
+            SGAppliesAtOnce(layout), SGAppliesAtOnce(details),
             SGAppliesAtOnce(SGOptionRow(SGL(@"settings.artist.releases.featured.title", @"Include featured releases"),
                 SGL(@"settings.artist.releases.featured.subtitle", @"Show guest appearances in Latest releases on artist pages and in Home › Following."), SGRKeyFeaturedReleases)),
-            hiddenReleases],
+            onlyReleases, hiddenReleases],
                        SGL(@"settings.artist.hidden_releases.note", @"Touch and hold a release on an artist’s page to hide it from that artist’s page and Show all list. Spotify itself is not changed.")),
     ]);
 }

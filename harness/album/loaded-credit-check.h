@@ -90,6 +90,7 @@ static void checkDetailStyle(UIWindow *window) {
 static void verifyLoadedCredit(UICollectionViewCell *cell) {
     checkDetailStyle(cell.window);
     UIView *row = cell.contentView.subviews.firstObject.subviews.firstObject;
+    cell.traitOverrides.displayScale = 3;
     [cell layoutIfNeeded];
     [byIdentifier(row, @"EncoreConsumerMobile.View.Granular.Title") removeFromSuperview];
     [byIdentifier(row, @"EncoreConsumerMobile.View.Granular.Subtitle") removeFromSuperview];
@@ -143,13 +144,37 @@ static void verifyLoadedCredit(UICollectionViewCell *cell) {
     [badges addArrangedSubview:e];
     HARNESS_CHECK(layout().image && e.alpha == 0 && age.alpha == 1);
     UIImageView *download = (id)box(badges, UIImageView.class, slot, @"Components.UI.DownloadIcon");
-    download.image = [UIImage systemImageNamed:@"arrow.down.circle"];
+    UIView *menu = byIdentifier(row, @"Components.UI.ContextMenuButton-5673WA8EEUSPx1ir26lhGW");
+    UIView *menuSlot = menu.superview;
+    CGRect nativeMenu = menuSlot.frame;
+    CGRect nativeTitle = top.frame;
+    void (^trailing)(UIView *) = ^(UIView *icon) {
+        CGRect box = [icon convertRect:icon.bounds toView:row];
+        CGRect button = [menu convertRect:menu.bounds toView:row];
+        CGRect song = [title convertRect:title.bounds toView:row];
+        BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+        CGFloat gap = rtl ? CGRectGetMinX(box) - CGRectGetMaxX(button) : CGRectGetMinX(button) - CGRectGetMaxX(box);
+        HARNESS_CHECK(CGRectContainsRect(row.bounds, box) && CGRectContainsRect(row.bounds, button));
+        HARNESS_CHECK(menu.userInteractionEnabled && !CGRectIsEmpty(box) && fabs(gap - 4) < 1);
+        HARNESS_CHECK(fabs(CGRectGetMidY(box) - CGRectGetMidY(row.bounds)) < 1 && !CGRectIntersectsRect(song, box));
+    };
     [badges addArrangedSubview:download];
-    HARNESS_CHECK(settle().image && wrapper.alpha == 0 && sub.alpha == 1 && download.alpha == 1 && e.alpha == 0 && !centered() && title.frame.size.width < original.size.width);
-    download.hidden = YES;
     HARNESS_CHECK(settle().image && centered());
+    download.image = [UIImage systemImageNamed:@"arrow.down.circle"];
+    HARNESS_CHECK(settle().image && wrapper.alpha == 0 && sub.alpha == 1 && download.alpha == 1 && e.alpha == 0 && centered() && onTitle(indicator));
+    trailing(download);
+    download.alpha = 0;
+    HARNESS_CHECK(settle().image && centered() && CGAffineTransformIsIdentity(download.transform));
+    download.alpha = .7;
+    settle();
+    trailing(download);
+    download.hidden = YES;
+    HARNESS_CHECK(settle().image && centered() && CGAffineTransformIsIdentity(download.transform));
     download.hidden = NO;
-    HARNESS_CHECK(settle().image && e.alpha == 0 && !centered() && title.frame.size.width < original.size.width);
+    HARNESS_CHECK(settle().image && e.alpha == 0 && centered() && title.frame.size.width < original.size.width);
+    trailing(download);
+    [cell prepareForReuse];
+    HARNESS_CHECK(fabs(download.alpha - .7) < .001 && CGAffineTransformIsIdentity(download.transform));
     download.hidden = YES;
     HARNESS_CHECK(settle().image && centered());
     e.hidden = YES;
@@ -191,7 +216,8 @@ static void verifyLoadedCredit(UICollectionViewCell *cell) {
             [inner layoutIfNeeded];
             CGRect name = [artist convertRect:artist.bounds toView:row];
             CGRect song = [title convertRect:title.bounds toView:row];
-            HARNESS_CHECK(fabs(CGRectGetMinX(name) - CGRectGetMinX(song) - (downloaded ? 16 : 0)) < 1);
+            HARNESS_CHECK(fabs(CGRectGetMinX(name) - CGRectGetMinX(song)) < 1);
+            if (downloaded) trailing(icon);
         }
         [cell prepareForReuse];
     }
@@ -206,12 +232,22 @@ static void verifyLoadedCredit(UICollectionViewCell *cell) {
     for (int rtl = 0; rtl <= 1; rtl++) {
         for (UIView *view in @[row, sub, badges, artist, title])
             view.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
-        strip.frame = CGRectMake(rtl ? 16 : 176, 30, 40, 16);
-        download.hidden = NO;
+        CGRect (^mirror)(CGRect) = ^CGRect(CGRect frame) {
+            if (rtl) frame.origin.x = CGRectGetWidth(row.bounds) - CGRectGetMaxX(frame);
+            return frame;
+        };
+        menuSlot.frame = mirror(nativeMenu);
+        top.frame = mirror(nativeTitle);
+        sub.frame = CGRectMake(top.frame.origin.x, 30, 200, 16);
+        strip.frame = mirror(CGRectMake(176, 30, 40, 16));
+        download.hidden = YES;
         e.hidden = YES;
         badges.frame = CGRectMake(rtl ? 184 : 0, 0, 16, 16);
         wrapper.frame = CGRectMake(rtl ? 60 : 20, 0, 120, 16);
         HARNESS_CHECK(!layout());
+        download.hidden = NO;
+        HARNESS_CHECK(!settle());
+        trailing(download);
         CGRect plainName = [artist convertRect:artist.bounds toView:row];
         [cell prepareForReuse];
         e.hidden = NO;
@@ -228,21 +264,22 @@ static void verifyLoadedCredit(UICollectionViewCell *cell) {
                 CGRect name = [artist convertRect:artist.bounds toView:row];
                 CGRect info = [metadata convertRect:metadata.bounds toView:row];
                 HARNESS_CHECK(!strip.hidden && (rtl ? CGRectGetMaxX(info) <= CGRectGetMinX(name) : CGRectGetMinX(info) >= CGRectGetMaxX(name)));
+                CGRect song = [title convertRect:title.bounds toView:row];
+                CGFloat delta = rtl ? CGRectGetMaxX(name) - CGRectGetMaxX(song) : CGRectGetMinX(name) - CGRectGetMinX(song);
+                HARNESS_CHECK(fabs(delta) < 1);
                 if (downloaded) {
                     HARNESS_CHECK(CGRectEqualToRect(name, plainName));
-                    CGRect icon = [download convertRect:download.bounds toView:row];
-                    CGFloat gap = rtl ? CGRectGetMinX(icon) - CGRectGetMaxX(name) : CGRectGetMinX(name) - CGRectGetMaxX(icon);
-                    HARNESS_CHECK(fabs(gap - 4) < 1);
-                } else {
-                    CGRect song = [title convertRect:title.bounds toView:row];
-                    CGFloat delta = rtl ? CGRectGetMaxX(name) - CGRectGetMaxX(song) : CGRectGetMinX(name) - CGRectGetMinX(song);
-                    HARNESS_CHECK(fabs(delta) < 1);
+                    trailing(download);
                 }
                 [cell prepareForReuse];
+                HARNESS_CHECK(CGAffineTransformIsIdentity(download.transform) && CGAffineTransformIsIdentity(wrapper.transform));
             }
         }
     }
     strip.hidden = YES;
+    menuSlot.frame = nativeMenu;
+    top.frame = nativeTitle;
+    sub.frame = CGRectMake(16, 30, 200, 16);
     badges.frame = CGRectMake(0, 0, 32, 16);
     wrapper.frame = CGRectMake(32, 0, 168, 16);
     row.semanticContentAttribute = UISemanticContentAttributeUnspecified;
@@ -254,15 +291,25 @@ static void verifyLoadedCredit(UICollectionViewCell *cell) {
     e.layer.mask = nil;
     artist.text = @"The Weeknd";
     [badges addSubview:age];
+    download.hidden = NO;
     e.layer.mask = [CALayer layer];
     age.layer.mask = [CALayer layer];
     SGSetInt(SGRKeyExplicitBadgeStyle, SGRExplicitBadgeHidden);
     HARNESS_CHECK(!layout() && wrapper.alpha == 0 && centered() && title.frame.size.width == original.size.width);
+    trailing(download);
     SGSetInt(SGRKeyExplicitBadgeStyle, SGRExplicitBadgeSpotify);
     e.layer.mask = age.layer.mask = nil;
     drawn = layout();
     HARNESS_CHECK(drawn.image && e.alpha == 0 && age.alpha == 0);
+    trailing(download);
+    e.hidden = YES;
+    artist.text = @"The Weeknd, Justice";
+    HARNESS_CHECK(layout().image && age.alpha == 0 && wrapper.alpha == 1);
+    trailing(download);
+    HARNESS_CHECK(fabs(CGRectGetMinX([artist convertRect:artist.bounds toView:row]) - CGRectGetMinX([title convertRect:title.bounds toView:row])) < 1);
     [cell prepareForReuse];
+    download.hidden = YES;
+    e.hidden = NO;
     HARNESS_CHECK(CGAffineTransformIsIdentity(indicator.transform));
     HARNESS_CHECK(!drawn.superview && wrapper.alpha == 1 && e.alpha == 1 && age.alpha == 1 && CGRectEqualToRect(title.frame, original));
     [age removeFromSuperview];
@@ -339,7 +386,11 @@ static void checkTrackDensity(UIWindow *window) {
         [list layoutIfNeeded];
         return numberShown(row) != nil;
     }, ^{
-        scrollExpect(list, 0, @[@52, @64, @64, @64, @64], YES);
+        scrollExpect(list, 0, @[@52, @64, @52, @64, @64], YES);
+        UICollectionViewCell *solo = [list cellForItemAtIndexPath:[NSIndexPath indexPathForItem:2 inSection:0]];
+        UIView *download = byIdentifier(solo, @"Components.UI.DownloadIcon");
+        CGRect icon = [download convertRect:download.bounds toView:solo];
+        HARNESS_CHECK(fabs(CGRectGetMidY(icon) - 26) < 1 && fabs(CGRectGetMaxX(icon) - 322) < 1);
         HARNESS_CHECK(artist.alpha == 0 && cell.contentView.bounds.size.height == 64);
         UIView *menu = byIdentifier(row, @"Components.UI.ContextMenuButton-5673WA8EEUSPx1ir26lhGW");
         UIView *badge = nil;

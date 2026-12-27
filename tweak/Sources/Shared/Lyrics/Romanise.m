@@ -320,6 +320,10 @@ NSString *SGLyricsRomanised(NSString *text, BOOL japanese) {
         [NSUserDefaults.standardUserDefaults boolForKey:SGKeyLyricsJapaneseKana]);
 }
 
+NSString *SGLyricsRomanisedLatin(NSString *text, BOOL japanese) {
+    return romanisedWith(text, japanese, NO, NO);
+}
+
 @implementation SGLyricsRuby
 @end
 

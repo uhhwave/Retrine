@@ -7,10 +7,10 @@
 
 static char kToolbarFade;
 static Class toolbarClass(void) {
-    return NSClassFromString(@"Toolbar_Core.ToolbarBarView") ?: NSClassFromString(@"Reprise_ActionsBarKit.ActionsBarView");
+    return SGClassOnce(NSClassFromString(@"Toolbar_Core.ToolbarBarView") ?: NSClassFromString(@"Reprise_ActionsBarKit.ActionsBarView"));
 }
 static Class toolbarChipsClass(void) {
-    return NSClassFromString(@"Toolbar_Core.ToolbarChipCollectionView") ?: NSClassFromString(@"Reprise_ActionsBarKit.ActionsBarChipCollectionView");
+    return SGClassOnce(NSClassFromString(@"Toolbar_Core.ToolbarChipCollectionView") ?: NSClassFromString(@"Reprise_ActionsBarKit.ActionsBarChipCollectionView"));
 }
 @interface SGRToolbarFade : NSObject
 @property(nonatomic, weak) UICollectionView *list;

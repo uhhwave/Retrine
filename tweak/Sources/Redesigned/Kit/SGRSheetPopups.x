@@ -28,7 +28,7 @@ static void shareAction(UIView *image, Class nativeShare) {
     if (small) {
         [plate removeFromSuperview];
         for (UIView *circle in row.subviews) {
-            if (![circle isKindOfClass:NSClassFromString(@"_TtC7SwiftUIP33_A34643117F00277B93DEBAB70EC0697122_UIShapeHitTestingView")] ||
+            if (![circle isKindOfClass:SGClassOnce(NSClassFromString(@"_TtC7SwiftUIP33_A34643117F00277B93DEBAB70EC0697122_UIShapeHitTestingView"))] ||
                 !CGSizeEqualToSize(circle.bounds.size, CGSizeMake(56, 56)) || !CGRectContainsRect(circle.frame, frame)) continue;
             SGRSurfaceIn(circle, 28);
             return;

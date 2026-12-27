@@ -1,5 +1,8 @@
 #import "LocalMusicIndex.h"
 
+// Relative paths for browsing and matching Spotify playback, never import ownership.
+NSArray<NSString *> *SGLocalMusicFileNames(NSURL *folder);
+
 // Import/delete callers post on main after the existing operation completes.
 extern NSNotificationName const SGLocalMusicFilesDidChangeNotification;
 extern NSNotificationName const SGLocalMusicIndexDidChangeNotification;

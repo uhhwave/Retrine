@@ -984,7 +984,15 @@ static void checkTTMLVariants(void) {
         "<p key='a' begin='1' end='3'>Hello <span begin='1.5' end='2'>world</span>!"
         "<span role='x-bg'><span>Oh </span><span begin='2' end='3'>yeah</span>!</span></p></tt>";
     SGKaraokeLine *line = SGTTMLLines(xml).firstObject;
-    CHECK([line.translationLanguage isEqual:@"zh-HK"]);
+    // With Any (nil), SGTTML picks a translation in one of the device's preferred languages, or nil if none matches.
+    NSString *expectedAny = nil;
+    for (NSString *lang in NSLocale.preferredLanguages) {
+        NSString *base = SGLanguageBase(lang);
+        if ([base isEqualToString:@"zh-hant"]) { expectedAny = @"zh-HK"; break; }
+        if ([base isEqualToString:@"zh-hans"] || [base isEqualToString:@"zh"]) { expectedAny = @"zh-CN"; break; }
+        if ([base isEqualToString:@"en"]) { expectedAny = @"en-US"; break; }
+    }
+    CHECK(expectedAny ? [line.translationLanguage isEqual:expectedAny] : line.translationLanguage == nil);
     CHECK([SGKaraokeLineText(line) isEqual:@"Hello world!"] && line.words.firstObject.start == 1500);
     CHECK([SGKaraokeLineText(line.backing) isEqual:@"Oh yeah!"]);
     for (NSArray *pair in @[@[@"zh-Hans", @"zh-CN"], @[@"zh-TW", @"zh-HK"], @[@"en", @"en-US"]]) {

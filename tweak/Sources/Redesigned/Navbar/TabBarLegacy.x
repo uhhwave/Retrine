@@ -82,6 +82,7 @@
 @implementation SGRLegacyPlatterView {
     __weak UITabBar *_bar;
     UIView *_white, *_accent;
+    SGRModeTabSurface *_surface;
     SGRLegacyLens *_lens;
     UIView *_roll;
     NSMapTable<UIView *,SGRRollInk *> *_ink;
@@ -92,6 +93,11 @@
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
+    if (SGRUsesCustomTabSurface()) {
+        _surface = [SGRModeTabSurface new];
+        _surface.userInteractionEnabled = NO;
+        [self addSubview:_surface];
+    }
     _lens = [SGRLegacyLens new];
     _white = [UIView new]; [self addSubview:_white];
     [self addGestureRecognizer:[[SGRLegacyTabDrag alloc] initWithTarget:self action:@selector(drag:)]];
@@ -210,7 +216,7 @@
         UIButton *button = (id)_white.subviews[i];
         [button layoutIfNeeded];
         SGRRollInk *ink = [self copyInk:button];
-        if (_bar.selectedItem == _bar.items[i] && SGHidden(SGRKeyNavbarLensAccent))
+        if (_bar.selectedItem == _bar.items[i] && (SGCurrentVisualMode() || SGHidden(SGRKeyNavbarLensAccent)))
             ink.glyph.tintColor = ink.name.textColor = _bar.tintColor;
         [_ink setObject:ink forKey:sources[i]];
     }
@@ -220,11 +226,11 @@
     SGRRollInk *ink = [SGRRollInk new];
     ink.glyph = [[UIImageView alloc] initWithImage:button.configuration.image];
     ink.glyph.contentMode = UIViewContentModeScaleAspectFit;
-    ink.glyph.tintColor = SGRBarTextInk(NO);
+    ink.glyph.tintColor = SGCurrentVisualMode() ? SGRTabIdleInk() : SGRBarTextInk(NO);
     ink.glyph.frame = [button.imageView convertRect:button.imageView.bounds toView:_roll];
     ink.name = [UILabel new];
     ink.name.attributedText = button.configuration.attributedTitle;
-    ink.name.textColor = SGRBarTextInk(NO);
+    ink.name.textColor = SGCurrentVisualMode() ? SGRTabIdleInk() : SGRBarTextInk(NO);
     ink.name.textAlignment = NSTextAlignmentCenter;
     ink.name.frame = [button.titleLabel convertRect:button.titleLabel.bounds toView:_roll];
     [_roll addSubview:ink.glyph];
@@ -239,25 +245,30 @@
     CGRect full = shrinking ? previous : target, circle = shrinking ? target : previous;
     CGFloat shift = SGRTabRollShift(full.origin.x, full.size.height, CGRectGetMidX(circle));
     UIView *pane = self.subviews.firstObject;
-    CGFloat from = CGRectGetMidX(previous)-target.origin.x;
+    CGRect local = [self convertRect:previous fromView:host];
+    CGFloat from = CGRectGetMidX(local);
+    CGFloat step = (shrinking ? shift : -shift) * self.bounds.size.width / target.size.width;
     CAKeyframeAnimation *slide = [CAKeyframeAnimation animationWithKeyPath:@"position.x"];
-    slide.values = @[@(from), @(from+(shrinking ? shift : -shift)), @(CGRectGetMidX(self.bounds))];
+    slide.values = @[@(from), @(from+step), @(CGRectGetMidX(self.bounds))];
     slide.keyTimes = @[@0,@.25,@1];
     CABasicAnimation *width = [CABasicAnimation animationWithKeyPath:@"bounds.size.width"];
-    width.fromValue = @(previous.size.width);
-    width.toValue = @(target.size.width);
+    width.fromValue = @(local.size.width);
+    width.toValue = @(self.bounds.size.width);
+    CABasicAnimation *height = [CABasicAnimation animationWithKeyPath:@"transform.scale.y"];
+    height.fromValue = @(local.size.height / self.bounds.size.height);
+    height.toValue = @1;
     CAAnimationGroup *roll = [CAAnimationGroup animation];
     roll.duration = SGRTimingFor(SGRCurrentMotion(), .34, 0).duration;
-    slide.duration = width.duration = roll.duration;
-    roll.animations = @[slide,width];
+    slide.duration = width.duration = height.duration = roll.duration;
+    roll.animations = @[slide,width,height];
     roll.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     [pane.layer addAnimation:roll forKey:@"roll"];
 #if SG_CLOVER
     for (UIView *plate in self.subviews) if ([plate conformsToProtocol:@protocol(SGPortRailHost)]) {
         [plate.layer addAnimation:roll forKey:@"roll"];
         CABasicAnimation *center = [CABasicAnimation animationWithKeyPath:@"position.x"];
-        center.fromValue = @(previous.size.width/2);
-        center.toValue = @(target.size.width/2);
+        center.fromValue = @(local.size.width/2);
+        center.toValue = @(self.bounds.size.width/2);
         center.duration = roll.duration;
         CAAnimationGroup *content = [roll copy];
         content.animations = @[center,width];
@@ -281,12 +292,15 @@
     }
     UIView *clip = [[UIView alloc] initWithFrame:target];
     clip.backgroundColor = UIColor.blackColor;
-    clip.layer.cornerRadius = previous.size.height/2;
+    clip.layer.cornerRadius = _surface ? _surface.layer.cornerRadius : target.size.height/2;
     _roll.maskView = clip;
     CAKeyframeAnimation *clipSlide = [slide copy];
     clipSlide.values = @[@(CGRectGetMidX(previous)),@(CGRectGetMidX(previous)+(shrinking ? shift : -shift)),@(CGRectGetMidX(target))];
     CAAnimationGroup *clipRoll = [roll copy];
-    clipRoll.animations = @[clipSlide,width];
+    CABasicAnimation *clipWidth = [width copy];
+    clipWidth.fromValue = @(previous.size.width);
+    clipWidth.toValue = @(target.size.width);
+    clipRoll.animations = @[clipSlide,clipWidth,height];
     [clip.layer addAnimation:clipRoll forKey:@"roll"];
     NSUInteger generation = _generation;
     [UIView animateWithDuration:roll.duration delay:0 options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionAllowUserInteraction animations:^{
@@ -318,14 +332,20 @@
     if (self.hidden) { [self stop]; return; }
     CGRect frame = CGRectMake((available-width)/2,0,width,SGRBarApartItemWidthPt);
     if (!CGRectEqualToRect(self.frame,frame)) self.frame = frame;
-    static char key;
-    UIView *pane = SGRGlassCapsuleInside(self,&key,self.bounds.size,NO);
-    if (SGRReduceTransparency()) pane.backgroundColor = [UIColor colorWithWhite:.16 alpha:1];
-    SGRDarkenLegacyBarGlass(pane);
-    SGRTintTabPane(pane, NO);
+    if (_surface) {
+        _surface.frame = self.bounds;
+        _surface.layer.cornerRadius = SGRModeSurfaceRadius(SGRModeTabs, MIN(width, self.bounds.size.height));
+    } else {
+        static char key;
+        UIView *pane = SGRGlassCapsuleInside(self,&key,self.bounds.size,NO);
+        if (SGRReduceTransparency()) pane.backgroundColor = [UIColor colorWithWhite:.16 alpha:1];
+        SGRDarkenLegacyBarGlass(pane);
+        SGRTintTabPane(pane, NO);
+    }
     _accent.superview.frame = self.bounds;
     for (UIView *group in @[_white,_accent]) {
-        UIColor *color = group == _accent && SGHidden(SGRKeyNavbarLensAccent) ? bar.tintColor : SGRBarTextInk(NO);
+        UIColor *color = group == _accent && (SGCurrentVisualMode() || SGHidden(SGRKeyNavbarLensAccent)) ? bar.tintColor :
+                         SGCurrentVisualMode() ? SGRTabIdleInk() : SGRBarTextInk(NO);
         group.frame = self.bounds;
         while (group.subviews.count > count) [group.subviews.lastObject removeFromSuperview];
         for (NSUInteger i=0; i<count; i++) {
@@ -345,7 +365,11 @@
                 config.image = image;
                 config.imagePlacement = NSDirectionalRectEdgeTop;
                 config.baseForegroundColor = color;
-                if (item.title.length) config.attributedTitle = [[NSAttributedString alloc] initWithString:item.title attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:10 weight:UIFontWeightSemibold]}];
+                if (item.title.length) {
+                    UIFont *font = [UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];
+                    if (!SGModeCinema(SGCurrentVisualMode())) font = SGRModeLabelFont(font, UIFontWeightSemibold);
+                    config.attributedTitle = [[NSAttributedString alloc] initWithString:item.title attributes:@{NSFontAttributeName:font}];
+                }
                 config.contentInsets = NSDirectionalEdgeInsetsZero;
                 button.configuration = config;
             }

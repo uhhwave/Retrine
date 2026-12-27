@@ -8,6 +8,7 @@
 #define SGKeyPlanLabelText @"spotifyglass.planLabel.text"
 #define SGKeyPlanLabelColor @"spotifyglass.planLabel.color"
 #define SGKeyPlanLabelBackgroundColor @"spotifyglass.planLabel.backgroundColor"
+static NSString *const kSideDrawerBadgeID = @"Components.UI.SideDrawer.BadgeLabel";
 
 typedef NS_ENUM(NSInteger, SGPlanLabelMode) {
     SGPlanLabelModeDefault = 0,

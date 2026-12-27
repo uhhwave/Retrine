@@ -1,6 +1,7 @@
 #import "SGUpdaterArchive.h"
 #import "SGUpdaterKit.h"
 #import "Core/SGFileHash.h"
+#import "Core/SGLocalize.h"
 #import <fcntl.h>
 #import <sys/stat.h>
 #import <unistd.h>
@@ -381,7 +382,7 @@ static BOOL writeEntry(FILE *zip, NSMutableData *directory, NSString *path, NSUR
 }
 
 NSURL *SGUpdaterPackage(NSURL *app, NSURL *work, NSProgress *progress) {
-    progress.localizedAdditionalDescription = @"Could not package the signed Payload.";
+    progress.localizedAdditionalDescription = SGL(@"updater.stage.package", @"Could not package the signed Payload.");
     if (progress.cancelled || !work.isFileURL || !app.isFileURL ||
         ![app.path isEqual:[work URLByAppendingPathComponent:@"Payload/Spotify.app"].path]) return nil;
     NSURL *ipa = [work URLByAppendingPathComponent:@"Retrine.ipa"];

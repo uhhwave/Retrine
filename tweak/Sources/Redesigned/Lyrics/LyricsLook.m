@@ -3,6 +3,7 @@
 #import "LyricsLook.h"
 
 NSNotificationName const SGRLyricsLookDidChangeNotification = @"spotifyglass.redesign.lyricsLookDidChange";
+NSNotificationName const SGRLyricsRhymesDidChangeNotification = @"spotifyglass.redesign.lyrics.rhymesDidChange";
 
 // The sliders' ranges, which a stored look is held to as well.
 const SGRLyricsLook SGRLyricsLookMin = {22, 12, 0, 0, 0, 0.3, 0.1, 0, 0.6, 0, 0.8, 0.6};
@@ -90,6 +91,15 @@ void SGRSetLyricsLook(SGRLyricsLook look, id changer) {
         @"context": @(validChoice(@(look.context), SGRLyricsContextBalanced)),
     } forKey:SGRKeyLyricsLook];
     [NSNotificationCenter.defaultCenter postNotificationName:SGRLyricsLookDidChangeNotification object:changer];
+}
+
+void SGRResetLyricsLook(id changer) {
+    SGRLyricsLook current = SGRLyricsLookNow();
+    SGRLyricsLook reset = SGRLyricsLookPreset(0);
+    reset.motion = current.motion;
+    reset.anchor = current.anchor;
+    reset.context = current.context;
+    SGRSetLyricsLook(reset, changer);
 }
 
 // Equal to the slider's step, so a look slid back onto a preset's values reads as that preset again.

@@ -1,5 +1,9 @@
+static const CGFloat kCompactDisclosure = 16;
+
 @interface SGRLyricLineView : UIView
 @property (nonatomic, readonly) BOOL running;
+@property (nonatomic, readonly) BOOL aboveBar;
+@property (nonatomic) CGFloat seekTop;
 @property (nonatomic, readonly) BOOL playerCovered;
 @property (nonatomic) BOOL obscured;
 @property (nonatomic) BOOL fits;   // set by the layout: there is room for it
@@ -10,7 +14,7 @@
 @property (nonatomic, weak) UIView *ownedTilt;
 @property (nonatomic) CGFloat normalSide;
 - (void)setRightToLeft:(BOOL)rtl;
-@property (nonatomic) CGRect room; // set by the layout: the gap under the cover, CGRectNull without one
+@property (nonatomic) CGRect room; // compact slot or gap under the cover, CGRectNull without one
 - (void)tick;
 - (void)setPlayerCovered:(BOOL)covered;
 - (BOOL)place;
@@ -22,6 +26,7 @@
 
 @implementation SGRLyricLineView {
     UILabel *_label;
+    UIImageView *_chevron;
     NSTimer *_timer;   // one-shot, armed again after every update
     BOOL _running;     // in a foreground-active window: the timer runs
     BOOL _covered, _underQueue, _refreshAfterQueue, _pendingRestyle, _pendingLayout;
@@ -43,6 +48,7 @@
     // Where the timer was armed, to tell a seek, a pause or resume and a speed change from the report that follows.
     BOOL _armed;
     double _armedMs, _armedRate;
+    NSInteger _compactUntilMs;
     CFAbsoluteTime _armedAt;
 }
 
@@ -58,10 +64,7 @@
     self.accessibilityTraits = UIAccessibilityTraitButton | UIAccessibilityTraitUpdatesFrequently;
     self.accessibilityHint = SGL(@"settings.player.lyric_line.hint", @"Opens the lyrics.");
     _label = [[UILabel alloc] initWithFrame:self.bounds];
-    _label.numberOfLines = 2;
-    _label.lineBreakMode = NSLineBreakByWordWrapping;
     _label.textColor = UIColor.whiteColor;
-    _label.font = [self font];
     [self addSubview:_label];
     _translationLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _translationLabel.numberOfLines = 1;
@@ -69,8 +72,8 @@
     _translationLabel.adjustsFontSizeToFitWidth = YES;
     _translationLabel.minimumScaleFactor = SGRLyricMinScale;
     _translationLabel.alpha = 0;
-    [self styleTranslation];
     [self addSubview:_translationLabel];
+    [self applyLineSize];
     [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(queuePlaced:) name:SGRQueueSheetPlacedNotification object:nil];
@@ -94,7 +97,36 @@
 }
 
 - (UIFont *)font {
+    if (_aboveBar) return [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
     return [UIFont systemFontOfSize:SGRPlayerLineSmall() ? 17 : kPreviewPoints weight:UIFontWeightBold];
+}
+
+- (void)applyLineSize {
+    BOOL compact = SGRPlayerLineCompact();
+    if (compact != _aboveBar) {
+        _aboveBar = compact;
+        _index = NSNotFound;
+        _text = nil;
+        self.accessibilityLabel = nil;
+    }
+    _label.font = [self font];
+    _label.numberOfLines = _aboveBar ? 1 : 2;
+    _label.lineBreakMode = _aboveBar ? NSLineBreakByTruncatingTail : NSLineBreakByWordWrapping;
+    _portions = nil;
+    if (_aboveBar) {
+        if (!_chevron) {
+            UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightBold];
+            _chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.forward" withConfiguration:config]];
+            _chevron.tintColor = [UIColor.whiteColor colorWithAlphaComponent:0.8];
+            _chevron.contentMode = UIViewContentModeScaleAspectFit;
+            [self addSubview:_chevron];
+        }
+        _translationShown = NO;
+        _translationLabel.alpha = 0;
+        _translation = nil;
+        self.accessibilityValue = nil;
+    } else [self styleTranslation];
+    _chevron.hidden = !_aboveBar;
 }
 
 - (void)styleTranslation {
@@ -117,6 +149,7 @@
 
 - (void)lyricsTextChanged {
     _restored = nil;
+    if (_aboveBar) return;
     if (!SGViewForegroundActive(self)) {
         _pendingRestyle = YES;
         return;
@@ -129,7 +162,7 @@
 
 - (void)translationsChanged {
     _restored = nil;
-    if (_running) [self tick];
+    if (_running && !_aboveBar) [self tick];
 }
 
 // The saved translations of the playing track's kept lines read onto them, once for the lines and language: what
@@ -152,7 +185,10 @@
 }
 
 - (void)setRightToLeft:(BOOL)rtl {
-    _label.textAlignment = _translationLabel.textAlignment = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
+    NSTextAlignment alignment = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
+    if (_label.textAlignment == alignment) return;
+    _label.textAlignment = _translationLabel.textAlignment = alignment;
+    [self setNeedsLayout];
 }
 
 - (BOOL)placeWithChipTop:(CGFloat)top {
@@ -169,6 +205,14 @@
 
 - (BOOL)place {
     if (CGRectIsNull(_room)) return NO;
+    if (_aboveBar) {
+        _slot = _room;
+        if (!CGRectEqualToRect(self.frame, _slot)) {
+            self.frame = _slot;
+            if (_overClip && _shown) SGRPlayerMotionLineMoved();
+        }
+        return YES;
+    }
     // On the fallback path the room already starts below the unreserved artwork;
     // the same row budget applies, with no additional cover floor to subtract.
     CGFloat bottom = MIN(CGRectGetMaxY(_room), _chipTop) - SGRGrid;
@@ -177,7 +221,7 @@
     CGFloat floor = ceil(_normalSide * 2 / 3);
     CGFloat available = bottom - CGRectGetMinY(_room) - (_overClip ? 0 : SGRGrid + floor);
     NSInteger rows = SGRPlayerCompactRows(available, row, &tr);
-    if (!rows) { SGRPlayerReserveCover(nil, 0); return NO; }
+    if (!rows) { SGRPlayerReserveCover(nil, 0, YES); return NO; }
     CGRect slot = CGRectMake(_room.origin.x, bottom - rows * row - tr, _room.size.width, rows * row + tr);
     if (!CGRectEqualToRect(slot, _slot) || _label.numberOfLines != rows) {
         _slot = slot;
@@ -186,7 +230,7 @@
         [self setNeedsLayout];
     }
     CGFloat side = MIN(_normalSide, CGRectGetMinY(slot) - SGRGrid - CGRectGetMinY(_room));
-    SGRPlayerReserveCover(_overClip ? nil : _ownedTilt, _overClip ? 0 : side);
+    SGRPlayerReserveCover(_overClip ? nil : _ownedTilt, _overClip ? 0 : side, YES);
     BOOL pair = tr > 0 && _translation.length;
     if (pair != _translationShown) {
         _translationShown = pair;
@@ -210,6 +254,14 @@
     }
     _pendingLayout = NO;
     CGRect bounds = self.bounds;
+    if (_aboveBar) {
+        BOOL rtl = _label.textAlignment == NSTextAlignmentRight;
+        CGFloat width = MAX(0, bounds.size.width - kCompactDisclosure);
+        _label.frame = CGRectMake(rtl ? kCompactDisclosure : 0, 0, width, bounds.size.height);
+        CGFloat text = MIN(width, ceil([_label sizeThatFits:_label.bounds.size].width));
+        _chevron.frame = CGRectMake(rtl ? bounds.size.width - text - 14 : text + 5, 0, 9, bounds.size.height);
+        return;
+    }
     _label.frame = CGRectMake(0, 0, bounds.size.width,
         bounds.size.height - (_translationShown ? [self translationHeight] : 0));
     CGFloat width = MIN(bounds.size.width, ceil([_translationLabel sizeThatFits:CGSizeMake(bounds.size.width, CGFLOAT_MAX)].width));
@@ -237,9 +289,7 @@
         return;
     }
     _pendingRestyle = NO;
-    _label.font = [self font];
-    [self styleTranslation];
-    _portions = nil;
+    [self applyLineSize];
     // Over a clip the labels are sized to their text here, and the view's frame may not change with the font.
     [self setNeedsLayout];
     [self.superview setNeedsLayout];
@@ -258,6 +308,7 @@
 
 // Touches only over the words, a tap's height tall, so a swipe across the rest of the gap still reaches the covers.
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    if (_aboveBar && point.y + CGRectGetMinY(self.frame) >= _seekTop) return NO;
     CGFloat text = [_label sizeThatFits:self.bounds.size].width;
     if (_translationShown) text = MAX(text, [_translationLabel sizeThatFits:self.bounds.size].width);
     CGFloat width = MIN(self.bounds.size.width, text + 2 * SGRSideMargin);
@@ -268,7 +319,7 @@
 
 - (void)tapped {
     if (!_shown || SGRPlayerPageOpen()) return;
-    SGLog(@"redesign player: the line under the cover opens the lyrics");
+    SGLog(@"redesign player: the current line opens the lyrics");
     SGRPlayerToggleLyrics();
 }
 
@@ -369,18 +420,12 @@
     BOOL needsPlace = NO;
     if (_pendingRestyle) {
         _pendingRestyle = NO;
-        _label.font = [self font];
-        [self styleTranslation];
-        _portions = nil;
+        [self applyLineSize];
         _pendingLayout = YES;
         needsPlace = YES;
     }
-    if (becameRunning) {
-        [self tick];
-    } else if (needsPlace) {
-        placeLine();
-        [self tick];
-    }
+    if (needsPlace || (becameRunning && _aboveBar)) placeLine();
+    if (becameRunning || needsPlace) [self tick];
     if (_pendingLayout) {
         _pendingLayout = NO;
         [self setNeedsLayout];
@@ -428,7 +473,10 @@
     }
     // Whole milliseconds, as SGKaraokePositionMs counts the position the timer was armed at.
     double position = (state.isPaused ? state.positionAsOfTimestamp : state.position) * 1000;
-    if (SGRLyricRearmNeeded((NSInteger)_armedMs, _armedRate, (NSInteger)position, [self rate],
+    // Even a short seek can cross a line break. A long one-shot wait would otherwise
+    // keep the wrong words on screen until the next boundary.
+    if ((_aboveBar && ((NSInteger)position < (NSInteger)_armedMs || (NSInteger)position >= _compactUntilMs)) ||
+        SGRLyricRearmNeeded((NSInteger)_armedMs, _armedRate, (NSInteger)position, [self rate],
                             CFAbsoluteTimeGetCurrent() - _armedAt)) {
         [self tick];
     }
@@ -441,23 +489,38 @@
 }
 
 // The playing track's synced lines in time order, and the one being sung; NSNotFound when there is none to show.
-- (NSInteger)currentIndex {
+- (NSInteger)currentIndexWithBoundary:(NSInteger *)boundary {
     NSArray<SGKaraokeLine *> *lines = SGKaraokeLinesForTrack(SGKaraokePlayingTrack());
     if (lines != _source) {
         _source = lines;
         _hasReadings = NO;
         _ordered = lines ? SGKaraokeInTimeOrder(lines) : nil;
-        _timed = lines && SGKaraokeLinesTiming(lines) != SGKaraokeTimingNone;
+        _timed = SGKaraokePublishedTiming(lines) != SGKaraokeTimingNone;
     }
     if (!_timed) return NSNotFound;
     NSInteger ms = SGKaraokePositionMs();
     if (ms < 0) return NSNotFound;
-    NSInteger index = SGKaraokeLeadLine(_ordered, ms - SGKaraokeDelayMs());
+    ms -= SGKaraokeDelayMs();
+    NSInteger index = SGKaraokeLeadLine(_ordered, ms);
+    if (_aboveBar) {
+        // The lead may be held past its end during a break. Clear it until the next start,
+        // including after the final word. A line with no usable end lasts until its successor.
+        if (index + 1 < (NSInteger)_ordered.count) *boundary = _ordered[(NSUInteger)(index + 1)].start;
+        if (index >= 0) {
+            SGKaraokeLine *lead = _ordered[(NSUInteger)index];
+            NSInteger end = SGKaraokeSungEnd(lead);
+            if (end > lead.start) {
+                if (end <= ms) return NSNotFound;
+                // When lines overlap, the earlier line keeps the lead until its sung end.
+                *boundary = end;
+            }
+        }
+    }
     return index < 0 ? NSNotFound : index;
 }
 
 - (CGFloat)textWidth {
-    return CGRectGetWidth(self.slot);
+    return MAX(0, CGRectGetWidth(self.slot) - (_aboveBar ? kCompactDisclosure : 0));
 }
 
 - (void)showLine:(BOOL)shown {
@@ -481,18 +544,27 @@
         return;
     }
     NSArray<SGKaraokeLine *> *before = _source;
-    NSInteger index = [self currentIndex];
+    NSInteger boundary = NSIntegerMax;
+    NSInteger index = [self currentIndexWithBoundary:&boundary];
     if (index != _index || _source != before) {
         _index = index;
         NSString *text = index == NSNotFound ? nil
             : [SGKaraokeLineText(_ordered[(NSUInteger)index]) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        _text = text.length ? text : nil;
+        _text = text.length && (!_aboveBar || !SGKaraokeIsBreak(text)) ? text : nil;
         _portions = nil;
         self.accessibilityLabel = _text;
+        if (_aboveBar && before != _source) {
+            [_label.layer removeAllAnimations];
+            _label.attributedText = nil;
+            _refreshAfterQueue = YES;
+            // A late sheet can create the first slot. Get its width before measuring
+            // the first portion and choosing the deadline, even without a host layout.
+            if (objc_getAssociatedObject(self.superview, &kLineKey) == self) placeLine();
+        }
     }
     // The portion of the line the label has room for, measured once for the line, the width and the font.
     SGKaraokeLine *line = _index == NSNotFound ? nil : _ordered[(NSUInteger)_index];
-    if (line && (!_portions || _portionWidth != [self textWidth])) {
+    if (line && _text && (!_portions || _portionWidth != [self textWidth])) {
         _portionWidth = [self textWidth];
         _portions = SGRLyricPortionsInRows(line, _portionWidth, [self font], _label.numberOfLines);
     }
@@ -506,9 +578,9 @@
     } else if (line && _text) [self showText:_text scale:1];
     // Its translation, read again every update, so one that arrives mid-line shows at once. With no line the last one
     // stays, as the line's own text does, for the fade out.
-    BOOL translations = SGFlag(SGRKeyLyricsTranslation, NO);
+    BOOL translations = !_aboveBar && SGFlag(SGRKeyLyricsTranslation, NO);
     if (translations && _source) [self restoreTranslations];
-    if (line) {
+    if (line && !_aboveBar) {
         NSString *translation = SGRPlayerLineTranslation(line, translations);
         BOOL generated = SGFlag(SGKeyLyricsRomanised, NO);
         BOOL enabled = generated || SGFlag(SGRKeyLyricsPronunciation, NO);
@@ -524,17 +596,22 @@
         NSString *subtitle = SGRPlayerLineSubtitle(translation, reading, [self textWidth], _translationLabel.font);
         if (subtitle != _translation && ![subtitle isEqualToString:_translation]) [self showTranslation:subtitle];
     }
-    // Spotify's own preview can come up with no pass of a view this file hooks (its cover cell unhidden as the song
-    // changes), so every update looks again: while the line takes its place it is hidden again, else the line stands
-    // down by its next portion at the latest. The layout gives the room back once the preview goes.
-    if (objc_getAssociatedObject(self.superview, &kLineKey) == self) placeLine();
+    // The larger sizes share the cover's space with Spotify's changing native preview.
+    if (!_aboveBar && objc_getAssociatedObject(self.superview, &kLineKey) == self) placeLine();
     [self showLine:_fits && _text];
     _refreshAfterQueue = NO;
     NSInteger position = SGKaraokePositionMs(), delay = SGKaraokeDelayMs();
     double rate = [self rate];
     // A hidden slot has no deadline. A visible slot before the first line does, even though its label is clear.
     BOOL future = _index == NSNotFound || _index + 1 < (NSInteger)_ordered.count || following != nil;
-    if (_fits && _timed && position >= 0 && rate > 0 && future) {
+    BOOL playing = _fits && _timed && position >= 0 && rate > 0;
+    if (_aboveBar && following) boundary = MIN(boundary, following.start);
+    _compactUntilMs = boundary == NSIntegerMax ? NSIntegerMax : boundary + delay;
+    if (_aboveBar && playing && boundary != NSIntegerMax) {
+        // Seek, pause and speed reports re-arm this one shot. No polling through long gaps.
+        NSTimeInterval wait = (_compactUntilMs - position) / (1000.0 * rate);
+        [self armTimer:(SGRLyricWait){MAX(wait, SGRLyricMinWait), 0}];
+    } else if (!_aboveBar && playing && future) {
         // Placement can straddle the boundary. Catch up to words not yet drawn instead of waiting past them.
         SGRLyricWait next = following && following.start <= position - delay ? (SGRLyricWait){SGRLyricMinWait, 0}
             : SGRLyricLineWaitInRows(_ordered, position, delay, [self textWidth], [self font], rate, _label.numberOfLines);
@@ -554,19 +631,29 @@
 - (void)showText:(NSString *)text scale:(CGFloat)scale {
     UIFont *font = SGRLyricFontAtScale([self font], scale);
     if (!text) return;
-    NSDictionary *attributes = @{NSFontAttributeName:font};
     if (text.length && [text isEqual:_label.text] && _label.attributedText.length &&
         [[_label.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:nil] isEqual:font] &&
         [_label.font isEqual:font]) return;
     _label.font = font;
     UILabel *label = _label;
     [self setNeedsLayout];
+    NSDictionary *attributes = @{NSFontAttributeName:font};
+    if (_aboveBar) {
+        // Draw contrast into the glyphs once per portion, independent of the moving image behind them.
+        NSShadow *shadow = [NSShadow new];
+        shadow.shadowColor = [UIColor.blackColor colorWithAlphaComponent:0.95];
+        shadow.shadowOffset = CGSizeMake(0, 1);
+        shadow.shadowBlurRadius = 2;
+        attributes = @{NSFontAttributeName:font, NSForegroundColorAttributeName:UIColor.whiteColor, NSShadowAttributeName:shadow,
+                       NSStrokeColorAttributeName:[UIColor.blackColor colorWithAlphaComponent:0.6],
+                       NSStrokeWidthAttributeName:@(-2)};
+    }
     NSAttributedString *styled = [[NSAttributedString alloc] initWithString:text attributes:attributes];
     if (!_shown || _refreshAfterQueue || [label.text isEqual:text]) label.attributedText = styled;
     else [UIView transitionWithView:label duration:SGRCrossfade
                        options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
                     animations:^{ label.attributedText = styled; } completion:nil];
-    _fits = [self place];
+    if (!_aboveBar) _fits = [self place];
 }
 
 // A new translation crosses over the one under the line, or comes in with its place; none fades the last one out.

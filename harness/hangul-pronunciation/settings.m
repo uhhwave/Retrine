@@ -8,6 +8,7 @@
 
 NSDictionary<NSString *, NSNumber *> *SGPixieLyricsCounts(void) { return @{}; }
 UIViewController *SGTopController(void) { return nil; }
+void SGLyricsWordTimingChanged(void) {}
 
 @implementation SGModRow
 @end

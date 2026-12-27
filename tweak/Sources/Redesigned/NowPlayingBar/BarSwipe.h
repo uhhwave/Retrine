@@ -6,11 +6,12 @@ static inline CGFloat SGRBarDisplayedRadius(UIView *artwork) {
     return artwork.layer.cornerRadius * fabs(artwork.transform.a);
 }
 UIView *SGRBarPreviewText(SPTPlayerTrack *track, UIScrollView *pager, CGFloat pageX);
+CGRect SGRBarTextFrame(UIScrollView *pager, CGFloat pageX);
+BOOL SGRBarSyncPreview(UIView *preview, UIScrollView *pager, CGFloat pageX, SPTPlayerTrack *track);
 typedef struct { NSString *title, *artists; } SGRBarLabels;
-SGRBarLabels SGRBarRenderedLabels(UIScrollView *pager);
+SGRBarLabels SGRBarRenderedLabels(UIScrollView *pager, SPTPlayerTrack *track);
 SGRBarLabels SGRBarTrackLabels(SPTPlayerTrack *track);
 UIView *SGRBarLeavingText(UIScrollView *pager, SGRBarLabels labels);
-BOOL SGRBarShowsPreview(UIScrollView *pager, UIView *preview);
 
 @interface SGRBarSwipe : NSObject
 @property(nonatomic, readonly) UIView *preview;

@@ -6,18 +6,30 @@
 
 // { artist URI: { album URI: [release title, artist name] } }, the names only to list them by.
 #define SGRKeyArtistHiddenReleases @"spotifyglass.redesign.artist.hiddenReleases"
+#define SGRKeyFollowingHiddenReleases @"retrine.following.hiddenReleases"
+#define SGRKeyFollowingHideNonReleases @"retrine.following.hideNonReleases"
+#define SGRFollowingFilterDidChange @"app.retrine.following.filter"
+#define SGRFollowingHiddenReleasesDidChange @"app.retrine.following.hiddenReleases"
+
+static inline BOOL SGRFollowingHiddenReleasesValid(id releases) {
+    if (![releases isKindOfClass:NSDictionary.class]) return NO;
+    for (id album in releases) {
+        NSArray *names = releases[album];
+        if (!SGSpotifyValidURI(album, @"album") || ![names isKindOfClass:NSArray.class] || names.count != 2 ||
+            ![names[0] isKindOfClass:NSString.class] || ![names[1] isKindOfClass:NSString.class]) return NO;
+    }
+    return YES;
+}
+
+NSDictionary<NSString *, NSArray<NSString *> *> *SGRFollowingHiddenReleases(void);
+void SGRFollowingSetReleaseHidden(NSString *album, NSString *title, NSString *artist, BOOL hidden);
 
 // Whether `value` is that shape, for a settings file before it is imported.
 static inline BOOL SGRArtistHiddenReleasesValid(id value) {
     if (![value isKindOfClass:NSDictionary.class]) return NO;
     for (id artist in value) {
         NSDictionary *releases = value[artist];
-        if (!SGSpotifyValidURI(artist, @"artist") || ![releases isKindOfClass:NSDictionary.class] || !releases.count) return NO;
-        for (id album in releases) {
-            NSArray *names = releases[album];
-            if (!SGSpotifyValidURI(album, @"album") || ![names isKindOfClass:NSArray.class] || names.count != 2 ||
-                ![names[0] isKindOfClass:NSString.class] || ![names[1] isKindOfClass:NSString.class]) return NO;
-        }
+        if (!SGSpotifyValidURI(artist, @"artist") || !SGRFollowingHiddenReleasesValid(releases) || !releases.count) return NO;
     }
     return YES;
 }

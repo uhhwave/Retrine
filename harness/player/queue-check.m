@@ -10,6 +10,7 @@ void SGFixtureTag(UIImage *, NSString *);
 #endif
 #import "Core/SGCore.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/LyricsPiP/LyricsPiPOverlay.h"
 #import "Shared/Player/DJQueue.h"
 #import "Shared/Player/SleepTimer.h"
 #import "Redesigned/Player/PlayerMix.h"
@@ -292,6 +293,44 @@ static QueueTrack *song(NSString *uid, NSString *title) {
 #ifdef QUEUE_TOUCH_APP
 #import "queue-touch/App.inc"
 #else
+#import <UIKit/UIGestureRecognizerSubclass.h>
+
+@interface SGRQueuePlayerPanBoundary : UIGestureRecognizer
+@end
+
+static BOOL holdsPlayerPan(UIView *start, UIPanGestureRecognizer *pan) {
+    // The separate reorder grip blocks all ancestor pans, but only for touches on a grip.
+    for (UIView *v = start; v; v = v.superview)
+        for (UIGestureRecognizer *gesture in v.gestureRecognizers)
+            if ([gesture isKindOfClass:SGRQueuePlayerPanBoundary.class] &&
+                [gesture shouldBeRequiredToFailByGestureRecognizer:pan]) return YES;
+    return NO;
+}
+
+static void checkPlayerPans(UITableView *table, UIView *host) {
+    UIView *header = [UIView new];
+    [host addSubview:header];
+    NSDictionary *pans = @{@"MainUI_TabBarUIImpl.CompactGestureCoordinator": @"dismissPanGesture",
+                           @"MainUI_TabBarUIImpl.DuoDismissGestureCoordinator": @"dismissPanGesture",
+                           @"MainUI_TabBarUIImpl.GestureCoordinator": @"collapsePanGesture"};
+    for (NSString *name in pans) {
+        __attribute__((objc_precise_lifetime)) NSObject<UIGestureRecognizerDelegate> *coordinator = [NSClassFromString(name) new];
+        HARNESS_CHECK(coordinator && !strcmp(class_getName(object_getClass(coordinator)), name.UTF8String));
+        UIPanGestureRecognizer *dismiss = [coordinator valueForKey:pans[name]];
+        UIPanGestureRecognizer *present = [UIPanGestureRecognizer new];
+        dismiss.delegate = present.delegate = coordinator;
+        [host addGestureRecognizer:dismiss];
+        [host addGestureRecognizer:present];
+        check(table.alwaysBounceVertical && holdsPlayerPan(table, dismiss),
+              [name stringByAppendingString:@": queue bounce takes priority over dismissal"]);
+        check(!holdsPlayerPan(header, dismiss), @"a pull on the player header can still dismiss");
+        check(!holdsPlayerPan(table, present), @"the same delegate's presentation pan remains available");
+        [host removeGestureRecognizer:dismiss];
+        [host removeGestureRecognizer:present];
+    }
+    [header removeFromSuperview];
+}
+
 static NSIndexPath *row(NSInteger section, NSInteger index) {
     return [NSIndexPath indexPathForRow:index inSection:section];
 }
@@ -1012,6 +1051,7 @@ static void checkSleepMenu(UIControl *toggle) {
 
 static void checkSearch(UIView *host) {
     UIViewController *page = SGRPlayerQueuePage();
+    check([page.view conformsToProtocol:@protocol(SGLyricsPiPPinchExcluded)], @"embedded queue page excludes player pinch");
     page.view.frame = host.bounds;
     [host addSubview:page.view];
     SGRPlayerQueuePageConfigure(page, queueHeadHeight, nil);
@@ -1031,6 +1071,7 @@ static void checkSearch(UIView *host) {
     [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillHideNotification object:page.view.window.screen];
     check(CGRectGetMaxY(bar.frame) == fullHeight, @"keyboard dismissal restores the full page");
     SGRPlayerQueueController *side = (id)SGRPlayerQueueList();
+    check([side.view conformsToProtocol:@protocol(SGLyricsPiPPinchExcluded)], @"side queue list excludes player pinch");
     side.view.frame = CGRectMake(0, 0, 320, 360);
     side.traitOverrides.displayScale = 2;
     [host addSubview:side.view];
@@ -2167,6 +2208,7 @@ static void run(void) {
            (long)upcomingSection, canMove, firstCell != nil, reorderGrip, musicTable.delaysContentTouches]);
     check(!outer.delaysContentTouches && outer.panGestureRecognizer.enabled,
           @"Music queue clears outer scroll view touch delay while mounted");
+    checkPlayerPans(musicTable, outer.superview);
     NSIndexPath *first = row(upcomingSection,0), *second = row(upcomingSection,1);
     QueuePlayer *bPlayer = [QueuePlayer new];
     bPlayer.currentQueue = [player.currentQueue copy];

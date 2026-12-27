@@ -14,6 +14,7 @@
 #define SGKeyTrackMenuCatalog @"spotifyglass.track.menuCatalog"
 #define SGRSpotifyIDPrefix @"spotify.id:"
 #define SGRMenuBulkTranslate @"bulkTranslate"
+#define SGRMenuLyricsSwitch @"retrine.player.lyricsSwitch"
 #define SGMenuTrackColors @"trackColors"
 #define SGMenuTrackReleases @"trackReleases"
 #define SGMenuBlockSong @"blockSong"
@@ -30,3 +31,16 @@ NSString *SGRSpotifyMenuKey(NSString *layoutKey, NSString *title, NSString *iden
 void SGRRecordMenuRows(NSString *layoutKey, NSArray *groups);
 SGRMenuLayout *SGRMenuEditorLayout(NSString *layoutKey, NSMutableDictionary<NSString *, NSString *> *spotifyTitles);
 BOOL SGRShowMenuIcons(void);
+
+// The lit box behind the track whose menu is open (Redesigned/ContextMenu/ContextMenu.x). The custom color stays stored
+// while another mode is chosen, so Custom brings it back.
+#define SGRKeyMenuHighlight @"spotifyglass.redesign.menuHighlight"
+#define SGRKeyMenuHighlightRGB @"spotifyglass.redesign.menuHighlight.rgb"
+typedef NS_ENUM(NSInteger, SGRMenuHighlight) { SGRMenuHighlightDefault, SGRMenuHighlightAccent, SGRMenuHighlightCustom };
+// A whole number in range for either key: a mode up to SGRMenuHighlightCustom, a color up to 0xFFFFFF.
+BOOL SGRMenuHighlightValueValid(NSString *key, NSObject *value);
+// The SGRMenuHighlight in effect: anything invalid, or Custom without a valid color, reads as Default.
+NSInteger SGRMenuHighlightFrom(NSObject *mode, NSObject *rgb);
+NSInteger SGRMenuHighlightNow(void);
+// The stored custom color as 0xRRGGBB, -1 when none is.
+NSInteger SGRMenuHighlightCustomRGB(void);

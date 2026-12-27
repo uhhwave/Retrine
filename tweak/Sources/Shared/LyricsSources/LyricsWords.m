@@ -15,6 +15,7 @@
 @property (nonatomic, copy) NSArray<NSString *> *order;
 @property (nonatomic) NSUInteger index;
 @property (nonatomic) BOOL unsure;
+@property (nonatomic) BOOL clean;   // from Spotify's words alone (SGLyricsSpotifyCleanWords)
 @property (nonatomic, strong) NSMutableArray<dispatch_block_t> *waiting;
 @end
 
@@ -82,6 +83,8 @@ static void takeReply(SGWordFill *fill, SGLyricsResult *reply, BOOL failed) {
     BOOL ownPage = [result.pageSource isEqual:SGImportedLRCKey];
     SGLyricsMatchWords(lines, from, ownPage ? nil : texts, starts, ^(NSArray *full, NSArray *page) {
         if (!wanted(fill)) { endFill(fill); return; }
+        // Their lost spaces were put back meanwhile.
+        if (result.karaokeLines != lines) { takeReply(fill, reply, failed); return; }
         if (!ownPage && (page != texts || (full != lines && texts))) {
             if (!result.sourceTexts) result.sourceTexts = texts;
             result.texts = result.filledTexts = page;
@@ -111,7 +114,8 @@ static void nextSource(SGWordFill *fill) {
         SGLyricsProvider *provider = SGLyricsProviderFor(key);
         if ([key isEqual:SGImportedLRCKey]) continue;
         BOOL own = [key isEqual:fill.result.lineSource] || [key isEqual:fill.result.sourceChoice] ||
-            [provider.name isEqual:fill.result.provider];
+            [provider.name isEqual:fill.result.provider] ||
+            [fill.result.provider hasSuffix:[@" + " stringByAppendingString:provider.name ?: @""]];
         if (own) {
             if (![key isEqual:@"lrclib"]) continue;
             provider = SGLyricsProvider.new;
@@ -174,7 +178,42 @@ void SGLyricsFillWords(NSString *track, SGLyricsResult *result, SGLyricsWalk *wa
     fill.waiting = [NSMutableArray array];
     if (!sg_fills) sg_fills = [NSMutableDictionary dictionary];
     sg_fills[track] = fill;
+    SGLyricsResult *spotify = SGLyricsSpotifyCleanWords(track);
+    if (spotify) {
+        fill.order = @[];
+        fill.clean = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{ takeReply(fill, spotify, NO); });
+        return;
+    }
     dispatch_async(dispatch_get_main_queue(), ^{ nextSource(fill); });
+}
+
+BOOL SGLyricsTakeClean(NSString *trackID, SGLyricsResult *result) {
+    SGLyricsResult *clean = result.clean;
+    NSArray<SGKaraokeLine *> *shown = result.karaokeLines;
+    NSArray<SGKaraokeLine *> *given = SGLyricsSelectWords(shown, NO);
+    NSArray<SGKaraokeLine *> *filled = SGLyricsSelectWords(shown, YES);
+    NSArray<NSString *> *texts = result.sourceTexts ?: result.texts;
+    SGWordFill *fill = sg_fills[trackID];
+    BOOL filling = fill.result == result && !fill.clean;   // from the other sources, which can have the strong word
+    BOOL hasFilled = filled != given || result.filledTexts != nil;
+    BOOL refill = !clean && (filling || hasFilled) && SGLyricsSpotifyCleanWords(trackID)
+        && (filling || SGLyricsStrongWords(SGLyricsTextsOf(filled)) > SGLyricsStrongWords(SGLyricsTextsOf(given))
+            || SGLyricsStrongWords(result.filledTexts) > SGLyricsStrongWords(texts));
+    if (!clean && !refill) return NO;
+    result.karaokeLines = clean ? clean.karaokeLines : given;
+    result.texts = clean ? clean.texts : texts;
+    if (clean) {
+        result.starts = clean.starts;
+        result.wordSets = clean.wordSets;
+    }
+    result.clean = nil;
+    result.sourceTexts = result.filledTexts = nil;
+    result.starsAskAgain = nil;
+    if (result.karaokeLines != shown) SGKaraokeTakeWords(trackID, shown, result, NO);
+    SGKaraokeTakeWords(trackID, result.karaokeLines, result, YES);
+    if (fill.result == result) endFill(fill);
+    return YES;
 }
 
 void SGLyricsWaitForWords(NSString *track, SGLyricsResult *result, NSTimeInterval seconds, dispatch_block_t done) {

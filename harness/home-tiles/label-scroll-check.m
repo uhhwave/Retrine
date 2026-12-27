@@ -1,6 +1,23 @@
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+static NSUInteger missingSwiftLookups;
+static Class observeLookup(const char *name) {
+    Class cls = objc_lookUpClass(name);
+    if (!cls && !strncmp(name, "_Tt", 3)) missingSwiftLookups++;
+    return cls;
+}
+#define objc_lookUpClass(name) observeLookup(name)
+#import "Shared/AppBackground/SGAppBackground.h"
+#undef objc_lookUpClass
 #import "Redesigned/Home/Home.h"
+#import "Redesigned/Home/HomeCinema.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Core/SGPrefs.h"
+#import "Core/SGCore.h"
+#import "Headers/SPTEncoreIconView.h"
+#import "Shared/Navigation/TabIcons.h"
+#import "Shared/Navigation/TabItems.h"
+#import <objc/message.h>
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Theme/SGRTheme.h"
 atomic_bool SGRThemeActive;
@@ -13,6 +30,7 @@ static NSUInteger labels;
 static BOOL minimized;
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGRHomeLook(void) { return YES; }
+BOOL SGRHomeShowcase(void) { return NO; }
 BOOL SGRSideways(UIView *view) { return NO; }
 BOOL SGRHomeShortcutGlass(void) { return YES; }
 void SGRequireClasses(NSArray *names) {}
@@ -27,12 +45,100 @@ BOOL SGRHomeStyleLargeCard(UIView *card) { return NO; }
 void SGRHomeNoteMovingCard(UIView *card, BOOL entered) {}
 void SGRHomeStyleTile(UIView *tile) {}
 void SGRHomeUnstyleTile(UIView *tile) {}
+void SGRHomeCinemaShelf(UIView *card, UIView *art) {}
+void SGRHomeCinemaClear(UIView *card) {}
 void SGRHomeContentChanged(UIView *view) {}
 NSString *const SGPlayerTransitionNotification = @"transition";
 BOOL SGRedesignAvailable(void) { return ![NSProcessInfo.processInfo.arguments containsObject:@"legacy"]; }
 BOOL SGRLegacyNowPlayingHeld(void) { return NO; }
 BOOL SGRTabBarMinimized(void) { return minimized; }
 void SGRSetTabBarMinimized(BOOL on, BOOL animated) { minimized = on; }
+
+NSString *const SGRNavbarIcon = @"icon", *const SGRNavbarIconSet = @"set";
+NSString *SGL(NSString *key, NSString *english) { return english; }
+NSDictionary *SGRTabPresentation(UIView *source) { return nil; }
+UIImage *SGRNavbarGlyph(NSDictionary *entry, BOOL active) { return nil; }
+NSString *SGTabIconSymbolName(UIView *icon) { return nil; }
+static NSString *sourceStockID(UIView *view, UILabel *label) { return label.text; }
+static NSString *stockSymbol(NSString *title, UIView *icon) { return nil; }
+static UIImage *symbolGlyph(NSString *symbol, BOOL active) { return nil; }
+static UIImage *stockGlyph(NSString *symbol, BOOL active) { return nil; }
+static NSString *tabTitle(UIView *view, UILabel *label) { return label.text; }
+static UIColor *SGRBarSelectedInk(void) { return UIColor.whiteColor; }
+
+@interface SGRSystemTabBar : UITabBar
+@property (nonatomic, weak) UIView *stockBar;
+@property (nonatomic, copy) NSArray *sources;
+@property (nonatomic) BOOL buttonsHiddenForHandoff;
+@end
+@implementation SGRSystemTabBar
+- (void)setItems:(NSArray<UITabBarItem *> *)items animated:(BOOL)animated {
+    for (UITabBarItem *item in items)
+        HARNESS_CHECK(item.image && item.selectedImage && item.accessibilityLabel.length);
+    [super setItems:items animated:animated];
+}
+@end
+
+@interface SPTEncoreIcon : UIView {
+@public uintptr_t icon;
+}
+@property (nonatomic) BOOL isActive;
+@end
+@implementation SPTEncoreIcon
+@end
+@interface FixtureIconView : SPTEncoreIcon
+@end
+@implementation FixtureIconView
+@end
+#include "items.inc"
+
+static UIView *circleButton(UITabBar *circle) {
+    [circle layoutIfNeeded];
+    return SGFirstView(circle, ^BOOL(UIView *v) { return [v isKindOfClass:UIControl.class]; });
+}
+
+static void checkBarItems(void) {
+    SGRSystemTabBar *bar = [SGRSystemTabBar new];
+    bar.traitOverrides.displayScale = 2;
+    UIView *home = [UIView new], *search = [UIView new];
+    for (UIView *source in @[home, search]) {
+        FixtureIconView *glyph = [[FixtureIconView alloc] initWithFrame:CGRectMake(0, 0, 24, 24)];
+        glyph->icon = 1;
+        glyph.backgroundColor = UIColor.whiteColor;
+        [source addSubview:glyph];
+        UILabel *label = [UILabel new];
+        label.text = source == home ? @"Home" : @"Search";
+        [source addSubview:label];
+    }
+    HARNESS_CHECK(!fillBar(bar, @[home, search], NO, ++sg_syncGeneration, nil));
+    UIImage *image = bar.items.firstObject.image;
+    HARNESS_CHECK(!fillBar(bar, @[home], YES, ++sg_syncGeneration, nil));
+    HARNESS_CHECK(!bar.items.firstObject.title && bar.items.firstObject.image == image);
+    HARNESS_CHECK(!fillBar(bar, @[home, search], NO, ++sg_syncGeneration, nil));
+    HARNESS_CHECK([bar.items.firstObject.title isEqual:@"Home"] && bar.items.firstObject.image == image);
+    SGRSystemTabBar *circle = [[SGRSystemTabBar alloc] initWithFrame:CGRectMake(0, 0, 104, 80)];
+    circle.traitOverrides.displayScale = 2;
+    HARNESS_CHECK(!fillBar(circle, @[search], YES, ++sg_syncGeneration, nil));
+    UITabBarItem *returning = circle.items.firstObject;
+    circle.selectedItem = returning;
+    UIImage *searchImage = returning.image;
+    UIView *button = circleButton(circle);
+    HARNESS_CHECK(button && !button.hidden);
+    button.hidden = YES;
+    circle.buttonsHiddenForHandoff = YES;
+    HARNESS_CHECK(!fillBar(circle, @[search], YES, ++sg_syncGeneration, nil));
+    UIView *restored = circleButton(circle);
+    HARNESS_CHECK(restored && !restored.hidden);
+    HARNESS_CHECK(circle.selectedItem == returning && returning.image == searchImage && circle.sources.firstObject == search);
+    ((UILabel *)search.subviews.lastObject).text = @"Your Library";
+    HARNESS_CHECK(!fillBar(circle, @[search], NO, ++sg_syncGeneration, nil));
+    remeasureBar(circle, sg_syncGeneration);
+    HARNESS_CHECK([circle.items.firstObject.title isEqual:@"Your Library"] && circle.items.firstObject.image == searchImage);
+    FixtureIconView *glyph = (id)home.subviews.firstObject;
+    glyph->icon = 2;
+    HARNESS_CHECK(!fillBar(bar, @[home, search], NO, ++sg_syncGeneration, nil));
+    HARNESS_CHECK(bar.items.firstObject.image != image && !glyph.isActive);
+}
 
 @interface _TtC19LegacyUI_ECMCoreKit31InteractableLayoutBackingButton : UIButton
 @property NSUInteger marks;
@@ -120,6 +226,24 @@ static void checkSlowDrag(UIView *page) {
     HARNESS_CHECK(!minimized);
 }
 
+static void checkFeedClasses(BOOL alternate) {
+    const char *original = "_TtC16Home_EvoPageImpl33EvoLoadableResourceViewController";
+    const char *sibling = "_TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController";
+    Class feedClass = objc_allocateClassPair(UIViewController.class, alternate ? sibling : original, 0);
+    HARNESS_CHECK(feedClass);
+    objc_registerClassPair(feedClass);
+    UIViewController *home = [feedClass new], *other = [UIViewController new];
+    HARNESS_CHECK([SGBrowsingPage(home.view) isEqual:@"home"] && !SGBrowsingPage(other.view));
+    HARNESS_CHECK(SGHomeIAFeedClass() == (alternate ? feedClass : Nil));
+    HARNESS_CHECK(!objc_lookUpClass(alternate ? original : sibling) && missingSwiftLookups);
+    missingSwiftLookups = 0;
+    for (NSUInteger i = 0; i < 100; i++) {
+        HARNESS_CHECK(!SGHomeFeedController(other) && !SGHomeFeedController(other.view));
+        HARNESS_CHECK(!SGBrowsingPage(other.view) && SGHomeFeedController(home));
+    }
+    HARNESS_CHECK(!missingSwiftLookups);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (!strcmp(argv[1], "labels")) {
@@ -141,6 +265,8 @@ int main(int argc, char **argv) {
             label.text = @"player";
             HARNESS_CHECK(!labels);
         } else {
+            checkFeedClasses(!SGRedesignAvailable());
+            if (SGRedesignAvailable()) checkBarItems();
             UIViewController *page = [_TtC23NavigationUI_TabBarImpl19TabBarContainerImpl new];
             PlayerScroll *scroll = [[PlayerScroll alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
             scroll.contentSize = CGSizeMake(100, 1000);

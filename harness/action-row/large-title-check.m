@@ -13,6 +13,7 @@ BOOL SGRLayoutNavigationTitle(UINavigationController *navigation, UIView *contro
 void SGRRefreshPinnedTitles(void) {}
 void SGRedesignForceFlags(NSString *owner, NSDictionary *flags) {}
 __weak UIView *sgr_albumRoot;
+__weak UIView *sgr_artistRoot;
 NSNotificationName const SGRFieldColorDidChangeNotification = @"field";
 SGRArtworkField *SGRPageFieldIn(UIView *page, const void *key, NSString *name) { return nil; }
 SGRArtworkField *SGRPageFieldOn(UIView *view, const void *key) { return nil; }
@@ -29,6 +30,8 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cach
 @end
 @interface _TtC18Profile_CommonImpl11ProfileView : UIView @end
 @implementation _TtC18Profile_CommonImpl11ProfileView @end
+@interface _TtC32CreativeWorkPlatform_TemplateKit12TemplateView : UIView @end
+@implementation _TtC32CreativeWorkPlatform_TemplateKit12TemplateView @end
 @interface FTPViewController : UIViewController @end
 @implementation FTPViewController @end
 @interface CollectionArtistViewController : UIViewController @end
@@ -105,6 +108,54 @@ static void swipe(Navigation *nav, UIView *title, UILabel *label, UIViewControll
     CHECK(swipe.finish);
     swipe.finish(swipe);
     checkMask(title, finalHidden);
+}
+
+static void artistBarTransitions(void) {
+    UIViewController *search = [UIViewController new];
+    Navigation *nav = [[Navigation alloc] initWithRootViewController:search];
+    nav.traitOverrides.displayScale = 2;
+    UIViewController *album = [UIViewController new];
+    album.navigationItem.leftItemsSupplementBackButton = YES;
+    album.navigationItem.leftBarButtonItems = @[
+        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSearch target:nil action:nil],
+        [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.circle"]
+                                         style:UIBarButtonItemStylePlain target:nil action:nil]
+    ];
+    Page *artist = [Page new];
+    artist.replacement = [[Item alloc] initWithTitle:@"Artist"];
+    [nav setViewControllers:@[search, album, artist] animated:NO];
+    Swipe *push = [Swipe new];
+    push.from = album;
+    push.to = artist;
+    nav.swipe = push;
+    SGRClearPageNavigationBar(artist.view);
+    CHECK(!artist.navigationItem.standardAppearance);
+    nav.swipe = nil;
+    CHECK(push.finish);
+    push.finish(push);
+    CHECK(artist.navigationItem.standardAppearance);
+    SGRClearPageNavigationBar(album.view);
+    CHECK(!album.navigationItem.standardAppearance);
+
+    [nav setViewControllers:@[search, artist] animated:NO];
+    UINavigationBarAppearance *opaque = [UINavigationBarAppearance new];
+    opaque.backgroundColor = UIColor.blackColor;
+    for (NSNumber *cancel in @[@YES, @NO]) {
+        artist.navigationItem.standardAppearance = opaque;
+        Swipe *pop = [Swipe new];
+        pop.from = artist;
+        pop.to = search;
+        pop.isCancelled = cancel.boolValue;
+        nav.swipe = pop;
+        SGRClearPageNavigationBar(artist.view);
+        CHECK([artist.navigationItem.standardAppearance.backgroundColor isEqual:UIColor.blackColor]);
+        nav.swipe = nil;
+        if (!pop.isCancelled) [nav popViewControllerAnimated:NO];
+        CHECK(pop.finish);
+        pop.finish(pop);
+        CHECK([artist.navigationItem.standardAppearance.backgroundColor isEqual:UIColor.blackColor] == !pop.isCancelled);
+    }
+    puts("PASS glass bar appearance ownership during Album to Artist and cancelled/completed Artist to Search");
 }
 
 static void toggle(BOOL show) {
@@ -200,6 +251,7 @@ int main(void) {
         album.restorationIdentifier = @"spotify:album:fixture";
         album.view.accessibilityIdentifier = @"CreativeWorkPlatform.CreativeWorkTemplateView";
         Page *artist = [Page new];
+        artist.view = [[_TtC32CreativeWorkPlatform_TemplateKit12TemplateView alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
         artist.view.accessibilityIdentifier = @"creator-page";
         Page *profile = [Page new];
         [profile.view addSubview:[_TtC18Profile_CommonImpl11ProfileView new]];
@@ -209,6 +261,18 @@ int main(void) {
             [nav pushViewController:page animated:NO];
             [page loadViewIfNeeded];
             [page viewWillAppear:NO];
+            if (page == artist) {
+                [artist.view layoutIfNeeded];
+                UINavigationItem *loading = artist.navigationItem;
+                CHECK(loading.standardAppearance && loading.scrollEdgeAppearance && !loading.hidesBackButton);
+                UIColor *fill = loading.scrollEdgeAppearance.backgroundColor;
+                CHECK(!loading.scrollEdgeAppearance.backgroundEffect && (!fill || CGColorGetAlpha(fill.CGColor) == 0));
+                UINavigationBarAppearance *initial = loading.standardAppearance;
+                [artist.view setNeedsLayout];
+                [artist.view layoutIfNeeded];
+                CHECK(loading.standardAppearance == initial);
+                puts("PASS artist uses stable transparent navigation before the image header arrives");
+            }
             CHECK(page.navigationItem.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeNever);
             [large layoutSubviews];
             checkMask(large, YES);
@@ -240,6 +304,7 @@ int main(void) {
         SGRClearPageNavigationBar(album.view);
         CHECK(item.writes && ![item.scrollEdgeAppearance.backgroundColor isEqual:UIColor.blackColor]);
         puts("PASS replacement item, mode reset and appearance idempotency");
+        artistBarTransitions();
         artist.title = @"Artist";
         swipe(nav, large, label, home, album, NO, YES);
         swipe(nav, large, label, album, artist, NO, YES);

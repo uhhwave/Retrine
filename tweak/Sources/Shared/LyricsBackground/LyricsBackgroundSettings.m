@@ -10,12 +10,16 @@ NSArray<SGModRow *> *SGLyricsBackgroundRows(NSString *prefix) {
             SGL(@"settings.background.mode.monochrome", @"Monochrome album cover"),
             SGL(@"settings.background.mode.blur", @"Blurred album cover"),
             SGL(@"settings.background.mode.gradient", @"Album-color gradient"),
-            SGL(@"settings.background.mode.solid", @"Solid color")], SGLyricsBackgroundDefault(prefix).mode);
+            SGL(@"settings.background.mode.solid", @"Solid color"),
+            SGL(@"settings.background.mode.mesh", @"Album color mesh"),
+            SGL(@"settings.background.mode.vignette", @"Cinematic vignette"),
+            SGL(@"settings.background.mode.black", @"Pure black (OLED)")], SGLyricsBackgroundDefault(prefix).mode);
     SGModRow *darkness = SGSliderRow(SGL(@"settings.background.darkness.title", @"Darken background"),
         SGL(@"settings.background.darkness.subtitle", @"Keeps lyrics readable without hiding album details."),
         0, 85, 1, ^double { return SGLyricsBackgroundRead(prefix).darkness * 100; },
         ^(double value) { [NSUserDefaults.standardUserDefaults setDouble:value forKey:[prefix stringByAppendingString:@".darkness"]]; },
         ^NSString *(double value) { return [NSString stringWithFormat:@"%.0f%%", value]; });
+    darkness.visible = ^BOOL { return SGLyricsBackgroundRead(prefix).mode != SGLyricsBackgroundPureBlack; };
     SGModRow *blur = SGSliderRow(SGL(@"settings.background.blur.title", @"Blur strength"),
         SGL(@"settings.background.blur.subtitle", @"Only applies to the blurred album cover."),
         0, SGLyricsBackgroundMaxBlur, 1, ^double { return SGLyricsBackgroundRead(prefix).blur; },

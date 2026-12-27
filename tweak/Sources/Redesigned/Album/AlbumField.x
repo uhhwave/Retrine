@@ -131,10 +131,8 @@ SGRArtworkField *SGRAlbumField(UIView *view) {
 }
 %end
 
-void SGRClearPageNavigationBar(UIView *view) {
+static void clearBarAppearance(UIViewController *page, UIView *view) {
     static char kInstalledKey;
-    UIViewController *page = SGRNavigationPage(view);
-    if (!page) return;
     UINavigationItem *item = page.navigationItem;
     // Episodes share the album template's paint, but not its replacement title.
     if (item.largeTitleDisplayMode != UINavigationItemLargeTitleDisplayModeNever &&
@@ -151,6 +149,41 @@ void SGRClearPageNavigationBar(UIView *view) {
     item.compactScrollEdgeAppearance = clear;
     objc_setAssociatedObject(item, &kInstalledKey, @[item.standardAppearance, item.scrollEdgeAppearance,
         item.compactAppearance, item.compactScrollEdgeAppearance], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+void SGRClearPageNavigationBar(UIView *view) {
+    static char transitionKey;
+    UIViewController *page = SGRNavigationPage(view);
+    if (!page) return;
+    UINavigationController *nav = page.navigationController;
+    if (!SGBelowiOS26()) {
+        // Both headers can lay out while UIKit is morphing the shared glass platters.
+        // Change only the winning item's appearance, once UIKit has finished the transition.
+        id<UIViewControllerTransitionCoordinator> transition = nav.transitionCoordinator;
+        if (transition && ([transition viewControllerForKey:UITransitionContextFromViewControllerKey] == page ||
+                           [transition viewControllerForKey:UITransitionContextToViewControllerKey] == page)) {
+            if (objc_getAssociatedObject(view, &transitionKey) == transition) return;
+            objc_setAssociatedObject(view, &transitionKey, transition, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            __weak UIView *weakView = view;
+            __weak id weakTransition = transition;
+            BOOL registered = [transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                UIView *live = weakView;
+                id current = weakTransition;
+                if (!live || !current || objc_getAssociatedObject(live, &transitionKey) != current) return;
+                objc_setAssociatedObject(live, &transitionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                UIViewController *winner = [context viewControllerForKey:context.isCancelled ?
+                    UITransitionContextFromViewControllerKey : UITransitionContextToViewControllerKey];
+                UINavigationController *navigation = winner.navigationController;
+                if (winner && navigation.topViewController == winner && SGRNavigationPage(live) == winner &&
+                    (!navigation.transitionCoordinator || navigation.transitionCoordinator == current))
+                    clearBarAppearance(winner, live);
+            }];
+            if (registered) return;
+            objc_setAssociatedObject(view, &transitionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (nav.topViewController != page) return;
+    }
+    clearBarAppearance(page, view);
 }
 
 // The list paints itself the base surface from its own pass. Its collection view is a private class whose

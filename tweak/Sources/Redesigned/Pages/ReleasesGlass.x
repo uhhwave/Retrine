@@ -16,7 +16,7 @@ static CGFloat searchStripHeight(UIView *chip) {
             strip = (UICollectionView *)v;
         }
         if (![v.accessibilityIdentifier isEqual:@"Components.UI.FiltersView"]) continue;
-        Class header = NSClassFromString(@"_TtC18Search_FeatureImpl20HeaderViewController");
+        Class header = SGClassOnce(NSClassFromString(@"_TtC18Search_FeatureImpl20HeaderViewController"));
         for (UIResponder *r = v.nextResponder; r; r = r.nextResponder)
             if ([r isKindOfClass:header]) return CGRectGetHeight(strip.bounds);
         break;
@@ -67,7 +67,7 @@ static void fitSearchChip(UIView *chip) {
             for (UIView *up = v.superview; up; up = up.superview) {
                 NSString *identifier = up.accessibilityIdentifier;
                 if (![identifier isEqual:@"Components.UI.FilterChips"] && ![identifier isEqual:@"Components.UI.FiltersView"] &&
-                    ![up isKindOfClass:NSClassFromString(@"_TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView")]) continue;
+                    ![up isKindOfClass:SGClassOnce(NSClassFromString(@"_TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView"))]) continue;
                 static char key;
                 UIView *pane = SGRGlassCapsuleInside(v, &key, v.bounds.size, NO);
                 for (UIView *fill in v.subviews) {

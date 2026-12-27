@@ -24,6 +24,14 @@ PAGE_HEADERS = {Path("NativeDownloads/src/UI") / name for name in
 SOURCE_SUFFIXES = {".h", ".hpp", ".m", ".mm", ".x", ".xm", ".inc", ".c", ".cpp", ".swift"}
 KEY_EXCEPTIONS = {
     "Core/SGPrefs.h": {"SGKeyDriverTokenRotated": "vitrine.private.driver.token.rotated"},
+    "Redesigned/Artist/ArtistHiddenReleases.h": {
+        "SGRKeyFollowingHiddenReleases": "retrine.following.hiddenReleases",
+        "SGRKeyFollowingHideNonReleases": "retrine.following.hideNonReleases",
+    },
+    "Shared/ArtistProfile/SGArtistAIBadge.h": {
+        "SGKeyArtistAIBadge": "retrine.artist.aiBadge",
+        "SGKeyArtistAIOverrides": "retrine.artist.aiOverrides",
+    },
     "Redesigned/Player/Player.h": {
         "SGRKeyVisualiserStyle": "spotifyglass.visualizer.shader",
         "SGRKeyVisualiserShuffle": "spotifyglass.visualizer.shuffle",

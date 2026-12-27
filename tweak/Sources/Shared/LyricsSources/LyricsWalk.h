@@ -47,7 +47,16 @@
 @property (nonatomic) BOOL pickedAnswered;
 // Doubtful answers by source, out of the ranking until the walk ends with nothing else.
 @property (nonatomic, strong) NSMutableDictionary<NSString *, SGLyricsResult *> *doubtfulReplies;
+// Any answer was turned down as another song's words or unusable explicit version, so an empty walk is no "no lyrics" to save.
+@property (nonatomic) BOOL turnedDown;
+// SGLyricsJoinsPair() as the walk began, and neither of the two is the pick. `partnerOut` and `partnerFailed`: of the two, the
+// first has lines to join and the other is still out or failed. `joined`: the two as one answer once worked out.
+@property (nonatomic) BOOL joins, joining, partnerOut, partnerFailed;
+@property (nonatomic, strong) SGLyricsResult *joined;
 @end
+
+BOOL SGLyricsWalkIsAnotherSong(SGLyricsWalk *walk, NSString *key, SGLyricsResult *result);
+BOOL SGLyricsWalkCanJoin(SGLyricsWalk *walk, NSString *key);
 
 BOOL SGLyricsCurrentWalk(SGLyricsWalk *walk);
 SGLyricsResult *SGLyricsFetchedSnapshot(SGLyricsResult *fresh);

@@ -263,7 +263,7 @@ static SGModRow *thumbed(SGModRow *row) {
     HARNESS_CHECK(table.editing);
     HARNESS_CHECK(page.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
     HARNESS_CHECK(table.numberOfSections == 3);
-    NSIndexPath *colors = [NSIndexPath indexPathForRow:[table numberOfRowsInSection:0] - 1 inSection:0];
+    NSIndexPath *colors = [NSIndexPath indexPathForRow:[SGRMenuLayoutForKey(SGRKeyPlayerMenuLayout)[@"main"] indexOfObject:SGMenuTrackColors] inSection:0];
     NSIndexPath *more = [NSIndexPath indexPathForRow:0 inSection:1];
     NSIndexPath *hidden = [NSIndexPath indexPathForRow:0 inSection:2];
     NSIndexPath *spotify = [NSIndexPath indexPathForRow:3 inSection:0];

@@ -121,6 +121,15 @@ static void legacyCoverChecks(void) {
     NSString *second = SGLocalFileCoverPath(SGLocalFileEditFor(recoveryURI));
     CHECK(![SGLocalFileCoverURL(first) isEqual:SGLocalFileCoverURL(second)]);
     CHECK(![NSFileManager.defaultManager fileExistsAtPath:first] && [NSFileManager.defaultManager fileExistsAtPath:second]);
+    // A cover that cannot be written changes nothing: not the names given with it, and the old cover stays.
+    NSString *aside = [directory stringByAppendingString:@" aside"];
+    NSDictionary *before = SGLocalFileEditFor(recoveryURI);
+    CHECK([NSFileManager.defaultManager moveItemAtPath:directory toPath:aside error:nil]);
+    CHECK([@"a file in its place" writeToFile:directory atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    BOOL blocked = SGLocalFileSaveEdit(recoveryURI, @{@"title": @"Another"}, encoded(square()), YES);
+    [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+    CHECK([NSFileManager.defaultManager moveItemAtPath:aside toPath:directory error:nil]);
+    CHECK(!blocked && [SGLocalFileEditFor(recoveryURI) isEqualToDictionary:before] && [NSFileManager.defaultManager fileExistsAtPath:second]);
     CHECK([store synchronize]);
     puts("covers: legacy UUID loads; main-thread save publishes before removal and produces a fresh URL on every change");
 }

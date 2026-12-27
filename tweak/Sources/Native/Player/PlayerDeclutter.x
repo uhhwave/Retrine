@@ -300,15 +300,13 @@ static void fillRoom(UIView *tilt) {
 }
 
 static Class tiltClass(void) {
-    static Class tilt;
-    if (!tilt) tilt = NSClassFromString(@"_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView");
+    Class tilt = SGClassOnce(NSClassFromString(@"_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView"));
     return tilt;
 }
 
 // Only the player's own cover cell; the legacy and listening party cells are left as Spotify lays them out.
 static BOOL inCoverCell(UIView *tilt) {
-    static Class cell;
-    if (!cell) cell = NSClassFromString(@"_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl");
+    Class cell = SGClassOnce(NSClassFromString(@"_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl"));
     for (UIView *v = tilt.superview; v; v = v.superview) {
         if ([v isKindOfClass:cell]) return YES;
     }

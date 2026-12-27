@@ -127,6 +127,14 @@ static void checkChips(void) {
     SGRChorusPlaceBetween(unit, a, b, nil, 5);
     SGRChorusButton *button = (id)unit.subviews.lastObject;
     CHECK([button isKindOfClass:SGRChorusButton.class] && button.center.x == 201);
+    CHECK(fabs(button.layer.cornerRadius - button.bounds.size.height / 2) < 0.01);
+    CHECK(button.layer.borderWidth > 0);
+    button.plain = YES;
+    [button placeAt:button.center like:a];
+    CHECK(button.layer.cornerRadius == 0 && button.layer.borderWidth == 0);
+    button.plain = NO;
+    [button placeAt:button.center like:a];
+    CHECK(fabs(button.layer.cornerRadius - button.bounds.size.height / 2) < 0.01);
     Touch *touch = [Touch new];
     touch.point = [stack convertPoint:button.center fromView:unit];
     touch.view = [stack hitTest:touch.point withEvent:nil];
@@ -231,6 +239,66 @@ int main(void) {
         SGRChorusRead();
         CHECK(!SGRChorusStretches(400).count && !SGRChorusAhead());
         enabled = YES;
+
+        // Separate marks & button toggles (with fallback to SGRKeyPlayerChoruses when unset).
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        [defaults removeObjectForKey:SGRKeyPlayerChorusMarks];
+        [defaults removeObjectForKey:SGRKeyPlayerChorusButton];
+        state.duration = 200;
+        state.isPaused = NO;
+        state.playbackSpeed = 1;
+        track = @"a";
+        report(0);
+        CHECK(SGRChorusMarksEnabled() && SGRChorusButtonEnabled());
+        CHECK(SGRChorusStretches(400).count == 2 && SGRChorusAhead());
+        [defaults setBool:NO forKey:SGRKeyPlayerChorusMarks];
+        SGRChorusRead();
+        CHECK(!SGRChorusMarksEnabled() && SGRChorusButtonEnabled());
+        CHECK(!SGRChorusStretches(400).count && SGRChorusAhead());
+        [defaults setBool:YES forKey:SGRKeyPlayerChorusMarks];
+        [defaults setBool:NO forKey:SGRKeyPlayerChorusButton];
+        SGRChorusRead();
+        CHECK(SGRChorusMarksEnabled() && !SGRChorusButtonEnabled());
+        CHECK(SGRChorusStretches(400).count == 2 && !SGRChorusAhead());
+        [defaults setBool:NO forKey:SGRKeyPlayerChorusMarks];
+        SGRChorusRead();
+        CHECK(!SGRChorusStretches(400).count && !SGRChorusAhead());
+        [defaults removeObjectForKey:SGRKeyPlayerChorusMarks];
+        [defaults removeObjectForKey:SGRKeyPlayerChorusButton];
+
+        // Repeated-block chorus detection fallback on headingless synced lyrics (>= 8 timed lines).
+        NSString *headingless = @"{\"lyrics\":{\"syncType\":\"LINE_SYNCED\",\"lines\":["
+            "{\"startTimeMs\":\"5000\",\"words\":\"Walking down the quiet street tonight\"},"
+            "{\"startTimeMs\":\"10000\",\"words\":\"City lights are fading out of sight\"},"
+            "{\"startTimeMs\":\"20000\",\"words\":\"Hold on to the summer sky!\"},"
+            "{\"startTimeMs\":\"26000\",\"words\":\"We can watch the stars collide\"},"
+            "{\"startTimeMs\":\"32000\",\"words\":\"Never let the rhythm die\"},"
+            "{\"startTimeMs\":\"40000\",\"words\":\"Shadows dancing on the window pane\"},"
+            "{\"startTimeMs\":\"46000\",\"words\":\"Listening to the pouring autumn rain\"},"
+            "{\"startTimeMs\":\"55000\",\"words\":\"hold on to the summer sky\"},"
+            "{\"startTimeMs\":\"61000\",\"words\":\"We can watch the stars collide...\"},"
+            "{\"startTimeMs\":\"67000\",\"words\":\"Never let the rhythm die!\"},"
+            "{\"startTimeMs\":\"76000\",\"words\":\"Bridge across the silver bay\"},"
+            "{\"startTimeMs\":\"84000\",\"words\":\"Hold on to the summer sky\"},"
+            "{\"startTimeMs\":\"90000\",\"words\":\"We can watch the stars collide\"},"
+            "{\"startTimeMs\":\"96000\",\"words\":\"Never let the rhythm die\"},"
+            "{\"startTimeMs\":\"104000\",\"words\":\"Fading softly into morning light\"}]}}";
+        lines = SGKaraokeLinesFromBody([headingless dataUsingEncoding:NSUTF8StringEncoding]);
+        track = @"d";
+        [seeks removeAllObjects];
+        report(0);
+        NSArray<NSValue *> *repeated = SGRChorusStretches(200);
+        CHECK(repeated.count == 3 && SGRChorusAhead());
+        CHECK(fabs(repeated[0].CGPointValue.x - 20) < 0.5);
+        CHECK(fabs(repeated[1].CGPointValue.x - 55) < 0.5);
+        CHECK(fabs(repeated[2].CGPointValue.x - 84) < 0.5);
+        SGRChorusJump();
+        CHECK([seeks isEqual:@[@20000]]);
+        SGRChorusJump();
+        CHECK(([seeks isEqual:@[@20000, @55000]]));
+        SGRChorusJump();
+        CHECK(([seeks isEqual:@[@20000, @55000, @84000]]));
+
         track = nil;
         SGRChorusRead();
         CHECK(!SGRChorusStretches(400).count);

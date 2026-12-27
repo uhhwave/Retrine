@@ -41,23 +41,25 @@ final class SGRArtistReleaseRow: NSObject {
 
     // Element_List retains the same props for rows it has not displayed. NSNull identifies Show all's headings.
     @objc(rowsIn:controller:)
-    static func rows(in list: UICollectionView, controller: UIViewController?) -> [IndexPath: Any]? {
+    static func rows(in list: UICollectionView?, controller: UIViewController?) -> [IndexPath: Any]? {
         func field(_ value: Any, _ key: String) -> Any? {
             guard let stored = SGStoredField.child(value, key) else { return nil }
             let mirror = Mirror(reflecting: stored)
             return mirror.displayStyle == .optional ? mirror.children.first?.value : stored
         }
-        guard let owner = controller ?? list.superview as UIResponder?,
+        // Only cell sizing needs UIKit's index paths. A hidden collection can still
+        // report the previous counts after Element_List has replaced its snapshot.
+        guard let owner = controller ?? list?.superview as UIResponder?,
               let renderer = field(owner, controller == nil ? "renderer" : "collectionViewRenderer"),
               let data = field(renderer, "contentDataSource"),
               let snapshot = field(data, "contentSnapshot"),
               let items = field(snapshot, "items") as? [AnyHashable: Any],
               let sections = field(snapshot, "sections") as? [Any],
-              sections.count == list.numberOfSections else { return nil }
+              list == nil || sections.count == list?.numberOfSections else { return nil }
         var result: [IndexPath: Any] = [:]
         for (section, group) in sections.enumerated() {
             guard let ids = field(group, "items") as? [AnyHashable],
-                  ids.count == list.numberOfItems(inSection: section) else { return nil }
+                  list == nil || ids.count == list?.numberOfItems(inSection: section) else { return nil }
             for (index, key) in ids.enumerated() {
                 guard let entry = items[key], let item = SGStoredField.child(entry, "item"),
                       let configuration = SGStoredField.child(item, "configuration") else { return nil }

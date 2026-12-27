@@ -6,6 +6,7 @@ void SGRLookDressTabBar(UITabBar *bar, UIView *platter, UITabBarItem *chosen) {}
 #import "Redesigned/Navbar/Navbar.h"
 #import "Shared/Gestures/TapActions.h"
 #import "Shared/Navigation/StartPage.h"
+#import "../shared/local-audio-open.m"
 #import "Shared/Navigation/TabIcons.h"
 
 void SGOpenModSettings(UIView *source) {}

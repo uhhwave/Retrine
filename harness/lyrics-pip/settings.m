@@ -187,6 +187,9 @@ void SGTestSettings(void) {
         @"native page groups layout, text and background");
     SGTestAssert(page.sections[1].rows[0].menu.count == 3 && page.sections[1].rows[1].defaultOn,
         @"aspect choices and default-on metadata control are discoverable");
+    SGModRow *vertical = page.sections[1].rows[2];
+    SGTestAssert([vertical.key isEqual:SGKeyPiPVerticalPosition] && [vertical.menu isEqual:@[@"Top", @"Center", @"Bottom"]],
+        @"layout offers vertical positions in stored order");
     SGModPage *role = (id)page.sections[2].rows[2].page();
     SGTestAssert(role.sections[0].rows[0].minimum == 24 && role.sections[0].rows[0].maximum == 64 &&
         role.sections[0].rows[1].menu.count == 4 && [role.sections[0].rows[1].value() isEqual:@"Semibold"],
@@ -194,8 +197,9 @@ void SGTestSettings(void) {
     SGTestAssert(role.sections.count == 3 && role.sections[1].rows[0].minimum == 16 && role.sections[2].rows[0].maximum == 48,
         @"secondary role settings have smaller bounded range");
     NSArray<SGModRow *> *rows = page.sections[3].rows;
-    SGTestAssert(rows.count == 4 && [rows[0].key isEqual:@"spotifyglass.lyrics.pip.background.mode"] && rows[0].menu.count == 5,
-        @"page reuses all five shared background choices under PiP prefix");
+    SGTestAssert(rows.count == 4 && [rows[0].key isEqual:@"spotifyglass.lyrics.pip.background.mode"] && rows[0].menu.count == 8 &&
+        [[rows[0].menu subarrayWithRange:NSMakeRange(5, 3)] isEqual:@[@"Album color mesh", @"Cinematic vignette", @"Pure black (OLED)"]],
+        @"page appends the new shared background choices in stored order");
     SGTestAssert(rows[1].minimum == 0 && rows[1].maximum == 85 && rows[2].minimum == 0 && rows[2].maximum == 100,
         @"darkness and blur expose exact slider ranges");
     // Restore the persistent harness domain after exercising the actual setters.
@@ -297,7 +301,11 @@ void SGTestSettings(void) {
     SGTestAssert(mainPreview.superview == page.tableView.tableHeaderView && SGTestPump(^BOOL { return shows(mainPreview, sample(NO, YES)); }),
         @"main page keeps its scrolling sample header with the same supplement rule");
     [defaults setBool:YES forKey:pronunciationKey]; // a stored lyrics-screen choice the reset must keep
+    [defaults setInteger:2 forKey:vertical.key];
+    SGTestAssert(SGLyricsPiPReadStyle().verticalPosition == 2, @"stored bottom position applies before reset");
     page.sections[2].rows[3].action();
+    SGTestAssert(![defaults objectForKey:vertical.key] && SGLyricsPiPReadStyle().verticalPosition == 1,
+        @"reset clears vertical position and restores center");
     SGTestAssert(SGLyricsPiPReadStyle().sizes[0].doubleValue == 40 && SGLyricsPiPReadStyle().weights[0].integerValue == 2 &&
         ![defaults objectForKey:SGKeyPiPFont] && rows[1].number() == 33 && [[defaults persistentDomainForName:domain][pronunciationKey] boolValue],
         @"reset restores layout/text defaults without changing background or lyrics switches");
@@ -306,7 +314,7 @@ void SGTestSettings(void) {
     [defaults setPersistentDomain:saved forName:domain];
     // These keys were created only by this host test when Foundation uses its executable domain.
     for (NSString *key in @[darkness, blur, color, SGKeyPiPFont, SGLyricsPiPRoleKey(0, @"size"), SGLyricsPiPRoleKey(0, @"weight"),
-            pronunciationKey])
+            pronunciationKey, vertical.key])
         if (!saved[key]) [defaults removeObjectForKey:key]; else [defaults setObject:saved[key] forKey:key];
     SGTestSetting(pronunciationKey, nil);
     SGTestSetting(translationKey, nil);
@@ -315,5 +323,10 @@ void SGTestSettings(void) {
     SGTestAssert(rows[2].visible() && !rows[3].visible(), @"blur control shown only in blur mode");
     SGTestSetting(@"spotifyglass.lyrics.pip.background.mode", @4);
     SGTestAssert(!rows[2].visible() && rows[3].visible(), @"color control shown only in solid mode");
+    for (NSNumber *mode in @[@5, @6, @7]) {
+        SGTestSetting(@"spotifyglass.lyrics.pip.background.mode", mode);
+        SGTestAssert(rows[1].visible() == (mode.integerValue != 7) && !rows[2].visible() && !rows[3].visible(),
+            @"new presets expose only applicable darkness controls");
+    }
     SGTestSetting(@"spotifyglass.lyrics.pip.background.mode", @0);
 }

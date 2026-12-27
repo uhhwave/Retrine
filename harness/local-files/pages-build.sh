@@ -17,6 +17,7 @@ SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -isysroot "$SDK" \
     -fobjc-arc -g -Wall -Werror -Wno-deprecated-declarations -I"$SRC" \
     "$HERE/sim/pages-main.m" "$SRC/Shared/LocalFiles/LocalMusicIndex.m" "$SRC/Shared/LocalFiles/LocalMusicStore.m" \
+    "$SRC/Shared/LocalFiles/LocalMusicFiles.m" -framework UniformTypeIdentifiers \
     "$SRC/Shared/LocalFiles/LocalMusicPages.m" "$SRC/Shared/LocalFiles/LocalFiles.m" "$SRC/Shared/LocalFiles/LocalAudioImport.m" \
     "$SRC/Shared/LocalFiles/LocalMusicCache.m" "$SRC/Shared/LocalFiles/LocalMusicShelf.m" "$SRC/Shared/LocalFiles/LocalMusicPlaybackRules.m" \
     "$SRC/Settings/SGPage.m" "$SRC/Settings/SGRestartBar.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGViewTree.m" \

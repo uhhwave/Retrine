@@ -2,6 +2,7 @@
 // a copy leaves the original, only what Retrine imported is listed, and a delete touches only a listed file.
 // Runs in a folder and a defaults suite of its own under the home it is given.
 #import "Shared/LocalFiles/LocalAudioImport.h"
+#import "Shared/LocalFiles/LocalAudioOpen.h"
 #import "../harness-fail.h"
 #import "../harness-wait.h"
 #import <UIKit/UIKit.h>
@@ -103,6 +104,8 @@ SGModSection *SGNotedSection(NSString *title, NSArray *rows, NSString *footer) {
 UIViewController *SGLocalMusicLibraryPage(void) { return nil; }
 UIViewController *SGTopController(void) { return nil; }
 void SGPresentDark(UIViewController *page) {}
+void SGPresentAfterMenu(UIViewController *page) {}
+BOOL SGOpenSpotifyURI(NSURL *uri) { return NO; }
 NSString *SGL(NSString *key, NSString *english) { return [english isEqual:@"None"] ? @"없음" : english; }
 UIView *SGNote(NSString *text) { return nil; }
 void SGFitNote(UITableView *table, UIView *wrapper, CGFloat top, CGFloat bottom) {}
@@ -248,6 +251,48 @@ static void pageChecks(NSURL *root, NSURL *picked, NSUserDefaults *store) {
     puts("audio pages: worker-only scan/import/delete, snapshot rendering, stale and hidden completions, swipe identity and failure passed");
 }
 
+static void externalChecks(NSURL *documents, NSURL *picked, NSUserDefaults *store) {
+    NSURL *inbox = makeDirectory(documents, @"Inbox");
+    NSURL *audio = [inbox URLByAppendingPathComponent:@"share.MP3"];
+    NSURL *other = [picked URLByAppendingPathComponent:@"share.MP3"];
+    NSURL *note = [inbox URLByAppendingPathComponent:@"note.txt"];
+    NSURL *link = [inbox URLByAppendingPathComponent:@"escape.flac"];
+    put(audio, @"INBOX");
+    put(other, @"ORIGINAL");
+    put(note, @"NOTE");
+    HARNESS_CHECK([files createSymbolicLinkAtURL:link withDestinationURL:other error:nil]);
+    HARNESS_CHECK(SGLocalAudioCanOpenURL(audio));
+    HARNESS_CHECK(SGLocalAudioCanOpenURL([inbox URLByAppendingPathComponent:@"compressed.aifc"]));
+    HARNESS_CHECK(SGLocalAudioCanOpenURL([inbox URLByAppendingPathComponent:@"sequence.mid"]));
+    HARNESS_CHECK(!SGLocalAudioCanOpenURL(note));
+    HARNESS_CHECK(!SGLocalAudioCanOpenURL([inbox URLByAppendingPathComponent:@"cover.jpg"]));
+    HARNESS_CHECK(!SGLocalAudioCanOpenURL([inbox URLByAppendingPathComponent:@"score.pdf"]));
+    HARNESS_CHECK(!SGLocalAudioCanOpenURL([NSURL URLWithString:@"https://example.org/song.wav"]));
+    HARNESS_CHECK(!SGLocalAudioCanOpenURL([NSURL URLWithString:@"file:///"]));
+    HARNESS_CHECK(!SGLocalAudioCanOpenURL([NSURL URLWithString:@"file:///dir/../song.wav"]));
+    HARNESS_CHECK(!SGLocalAudioCanOpenURL(makeDirectory(inbox, @"folder.m4a")));
+    HARNESS_CHECK(SGLocalAudioIsInboxURL(audio, documents));
+    HARNESS_CHECK(!SGLocalAudioIsInboxURL(other, documents));
+    HARNESS_CHECK(!SGLocalAudioIsInboxURL(inbox, documents));
+    HARNESS_CHECK(!SGLocalAudioIsInboxURL(link, documents));
+
+    NSArray *failed;
+    HARNESS_CHECK(chmod(documents.fileSystemRepresentation, 0555) == 0);
+    NSArray *names = SGLocalAudioImportExternalURLs(@[audio], documents, store, &failed);
+    HARNESS_CHECK(chmod(documents.fileSystemRepresentation, 0755) == 0);
+    EXPECT_EQ(names, @[]);
+    EXPECT_EQ(failed, @[@"share.MP3"]);
+    EXPECT_EQ(text(audio), @"INBOX");
+
+    names = SGLocalAudioImportExternalURLs(@[other, audio, note], documents, store, &failed);
+    EXPECT_EQ(names, (@[@"share.MP3", @"share 2.MP3"]));
+    EXPECT_EQ(failed, @[]);
+    EXPECT_EQ(text([documents URLByAppendingPathComponent:@"share 2.MP3"]), @"INBOX");
+    HARNESS_CHECK(![files fileExistsAtPath:audio.path]);
+    EXPECT_EQ(text(other), @"ORIGINAL");
+    EXPECT_EQ(text(note), @"NOTE");
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         files = NSFileManager.defaultManager;
@@ -329,6 +374,22 @@ int main(int argc, char **argv) {
         HARNESS_CHECK([files removeItemAtURL:[documents URLByAppendingPathComponent:@"fresh.m4a"] error:nil]);
         HARNESS_CHECK([files createSymbolicLinkAtURL:[documents URLByAppendingPathComponent:@"fresh.m4a"] withDestinationURL:[documents URLByAppendingPathComponent:@"keep.mp3"] error:nil]);
         expected = @[@"song 2.mp3", @"song 4.mp3"];
+        NSURL *album = makeDirectory(documents, @"Live");
+        put([album URLByAppendingPathComponent:@"song.M4A"], @"DIRECT");
+        put([album URLByAppendingPathComponent:@"notes.txt"], @"notes");
+        put([album URLByAppendingPathComponent:@".skip.wav"], @"hidden");
+        put([makeDirectory(documents, @".hidden") URLByAppendingPathComponent:@"song.mp3"], @"hidden");
+        put([makeDirectory(documents, @"Retrine") URLByAppendingPathComponent:@"effect.wav"], @"effect");
+        HARNESS_CHECK([files createSymbolicLinkAtURL:[documents URLByAppendingPathComponent:@"alias"] withDestinationURL:album error:nil]);
+        NSSet *libraryNames = [NSSet setWithArray:@[@"song.mp3", @"keep.mp3", @"song 2.mp3", @"song 4.mp3", @"Live/song.M4A"]];
+        EXPECT_EQ([NSSet setWithArray:SGLocalMusicFileNames(documents)], libraryNames);
+        NSURL *parentAlias = [root URLByAppendingPathComponent:@"container-alias"];
+        HARNESS_CHECK([files createSymbolicLinkAtURL:parentAlias withDestinationURL:root error:nil]);
+        NSURL *aliasDocuments = [parentAlias URLByAppendingPathComponent:@"Documents" isDirectory:YES];
+        HARNESS_CHECK([aliasDocuments.absoluteString hasSuffix:@"/container-alias/Documents/"]);
+        EXPECT_EQ([NSSet setWithArray:SGLocalMusicFileNames(aliasDocuments)], libraryNames);
+        HARNESS_CHECK(!SGLocalAudioDelete(@"Live/song.M4A", documents, store));
+        EXPECT_EQ(text([album URLByAppendingPathComponent:@"song.M4A"]), @"DIRECT");
         EXPECT_EQ(SGLocalAudioImportedNames(documents, store), expected);
 
         // Delete: only a listed file, and the user's own files stay.
@@ -386,6 +447,7 @@ int main(int argc, char **argv) {
         HARNESS_CHECK(![files fileExistsAtPath:[documents URLByAppendingPathComponent:imported.firstObject].path]);
 
         pageChecks(root, picked, store);
+        externalChecks(documents, picked, store);
         [store removePersistentDomainForName:suite];
         [files removeItemAtURL:root error:nil];
         printf("local audio import: ok\n");

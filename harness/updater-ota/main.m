@@ -23,7 +23,10 @@ SecTaskRef fixtureTask(CFAllocatorRef allocator) {
 }
 
 CFTypeRef fixtureEntitlement(SecTaskRef task, CFStringRef name, CFErrorRef *error) {
-    HARNESS_CHECK(CFEqual(name, CFSTR("application-identifier")));
+    if (!CFEqual(name, CFSTR("application-identifier"))) {
+        HARNESS_CHECK(CFEqual(name, CFSTR("com.apple.developer.team-identifier")) || CFEqual(name, CFSTR("keychain-access-groups")));
+        return NULL;
+    }
     return CFBridgingRetain(entitlement);
 }
 

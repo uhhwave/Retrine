@@ -3,6 +3,7 @@
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGCatalogStore.h"
 #import "Shared/AnimatedArtwork/SGArtistLogos.h"
+#import "Shared/AnimatedArtwork/SGFanart.h"
 #import "Shared/AnimatedArtwork/SGArtistLogoMedia.h"
 #import "Shared/ArtworkManager/SGArtworkStudio.h"
 #import "Redesigned/Artist/ArtistLogoBinding.h"
@@ -233,9 +234,15 @@ BOOL SGEnabled(NSString *key) { return appleOn; }
 static UIColor *accent;
 UIColor *SGRAccent(void) { return accent ?: UIColor.greenColor; }
 typedef void (^LogoAnswer)(UIImage *, BOOL);
-void fixtureBindingLookup(NSString *name, CGFloat pixels, LogoAnswer done) {
-    if (CatalogRoot) SGMotionArtistLogoLookup(name, pixels, done);
-    else [lookups addObject:[done copy]];
+static BOOL holdCatalog;
+static dispatch_block_t catalogMiss;
+void fixtureBindingLookup(NSString *name, CGFloat pixels, dispatch_block_t uncached, LogoAnswer done) {
+    if (CatalogRoot) SGMotionArtistLogoLookup(name, pixels, uncached, done);
+    else {
+        if (holdCatalog) catalogMiss = [uncached copy];
+        else uncached();
+        [lookups addObject:[done copy]];
+    }
 }
 @implementation NSDictionary (LogoCatalogFixture)
 + (instancetype)fixtureCatalogDictionaryWithContentsOfURL:(NSURL *)url {
@@ -246,6 +253,7 @@ void fixtureBindingLookup(NSString *name, CGFloat pixels, LogoAnswer done) {
 
 @interface LogoDisplay : NSObject
 @property (copy) dispatch_block_t chooseLogo;
+@property (strong) UIView *titleView;
 @property (strong) UIImage *image;
 @property SGArtistLogoAdjustments draft;
 @property NSUInteger completions;
@@ -255,6 +263,11 @@ void SGRArtistLogoEffectApply(SGRHeaderInfo *info) {}
 void SGRStopLogo(SGRHeaderInfo *info) {}
 void SGRPlayLogo(SGRHeaderInfo *info, SGRLogoLook *look, SGArtworkDesign design, SGArtistLogoAdjustments adjustments, UIColor *accent) {}
 @implementation LogoDisplay
+- (instancetype)init {
+    if ((self = [super init])) _titleView = [UIView new];
+    return self;
+}
+- (id)titleImageView { return self; }
 - (void)showTitleImage:(UIImage *)image {
     self.image = image; self.completions++;
     self.animated = UIView.areAnimationsEnabled;
@@ -277,17 +290,27 @@ static void preload(void) {
     [SGRArtistLogoBinding preloadChoices:^{ ready = YES; }];
     HARNESS_AWAIT(ready);
 }
-static void coldCatalog(void) {
+static void coldCatalog(BOOL fromDisk) {
     appleOn = YES;
     CatalogStart(file(@"catalog.json").path);
     NSDictionary *stored = @{@"album\n9\nus\nfixture\necho":@{@"url":@"", @"at":NSDate.date}};
     HARNESS_CHECK([stored writeToURL:SGMotionTestAlbumAnswersFile() atomically:YES]);
+    if (!fromDisk) {
+        holdNextWorker = YES;
+        LogoDisplay *unknown = [LogoDisplay new];
+        SGRArtistLogoBinding *plain = openArtist(unknown, b);
+        HARNESS_CHECK(startWorker && !unknown.image && !unknown.titleView.maskView);
+        [plain retire];
+        startWorker();
+        startWorker = nil;
+    }
     preload();
     LogoDisplay *cold = [LogoDisplay new];
     SGRArtistLogoBinding *binding = openArtist(cold, a);
-    HARNESS_CHECK(!cold.image && cold.completions);
+    if (!fromDisk) HARNESS_CHECK(!cold.image && !cold.titleView.maskView);
     HARNESS_AWAIT(cold.image);
-    HARNESS_CHECK(cold.animated);
+    HARNESS_CHECK(!cold.titleView.maskView && cold.animated == !fromDisk);
+    if (fromDisk) HARNESS_CHECK(!CatalogAssetPaths.count);
     [binding retire];
     LogoDisplay *warm = [LogoDisplay new];
     binding = openArtist(warm, a);
@@ -297,6 +320,8 @@ static void coldCatalog(void) {
     __block BOOL logoStored = NO;
     SGCatalogArtworkFiles(NO, ^(uint64_t bytes, BOOL ok) { logoStored = ok && bytes > 0; });
     HARNESS_AWAIT(logoStored);
+    if (!fromDisk) HARNESS_CHECK([NSFileManager.defaultManager copyItemAtURL:[CatalogRoot URLByAppendingPathComponent:@"Catalog"]
+        toURL:file(@"saved-catalog") error:nil]);
     CatalogFinish();
 }
 static void checkAccent(UIImage *logo, BOOL red) {
@@ -326,6 +351,7 @@ static void accentChange(void) {
     red = YES;
     LogoDisplay *second = [LogoDisplay new];
     binding = openArtist(second, a);
+    HARNESS_CHECK(!second.image && second.titleView.maskView);
     HARNESS_AWAIT(second.image);
     checkAccent(second.image, YES);
     [binding retire];
@@ -356,6 +382,28 @@ static void initialLayout(void) {
         *ink = CGRectMake(0,0,1,1);
         return image;
     };
+    holdNextWorker = YES;
+    LogoDisplay *early = [LogoDisplay new];
+    SGRArtistLogoBinding *opening = openArtist(early, a);
+    HARNESS_CHECK(startWorker);
+    holdRead = YES;
+    startWorker();
+    startWorker = nil;
+    HARNESS_AWAIT(deliverRead != nil);
+    [opening bindURI:a name:@"Echo"];
+    HARNESS_CHECK(!early.image && early.titleView.maskView);
+    deliverRead();
+    deliverRead = nil;
+    HARNESS_AWAIT(early.image);
+    HARNESS_CHECK(!early.titleView.maskView && !early.animated && early.draft.scale == 1.5);
+    [opening retire];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+    LogoDisplay *evicted = [LogoDisplay new];
+    SGRArtistLogoBinding *reopening = openArtist(evicted, a);
+    HARNESS_CHECK(!evicted.image && evicted.titleView.maskView);
+    [reopening detach];
+    HARNESS_CHECK(!evicted.titleView.maskView);
+    [reopening retire];
     preload();
     LogoDisplay *first = [LogoDisplay new];
     SGRArtistLogoBinding *binding = openArtist(first, a);
@@ -384,12 +432,20 @@ static void initialLayout(void) {
     binding = openArtist(replacement, a);
     HARNESS_CHECK(!replacement.image);
     HARNESS_AWAIT(replacement.image.size.width == 3);
-    [binding retire];
+    holdCatalog = YES;
     HARNESS_CHECK([begin(a) remove:nil]);
+    HARNESS_AWAIT(catalogMiss != nil);
+    HARNESS_CHECK(!replacement.image && !replacement.titleView.maskView);
+    [binding retire];
+    catalogMiss();
+    catalogMiss = nil;
+    [lookups removeAllObjects];
     LogoDisplay *automatic = [LogoDisplay new];
     binding = openArtist(automatic, a);
-    HARNESS_CHECK(!automatic.image && automatic.completions);
-    HARNESS_AWAIT(lookups.count);
+    HARNESS_CHECK(catalogMiss && !automatic.image && !automatic.titleView.maskView);
+    holdCatalog = NO;
+    catalogMiss();
+    catalogMiss = nil;
     UIImage *keptApple = [UIImage imageWithContentsOfFile:file(@"mark.png").path];
     ((LogoAnswer)lookups.lastObject)(keptApple, YES);
     HARNESS_CHECK(automatic.image == keptApple && automatic.animated);
@@ -397,11 +453,13 @@ static void initialLayout(void) {
     [lookups removeAllObjects];
     LogoDisplay *empty = [LogoDisplay new];
     binding = openArtist(empty, b);
-    HARNESS_CHECK(!empty.image && empty.completions);
     HARNESS_AWAIT(lookups.count);
+    HARNESS_CHECK(!empty.image && !empty.titleView.maskView);
     ((LogoAnswer)lookups.lastObject)(nil, YES);
     HARNESS_CHECK(!empty.image && empty.chooseLogo);
 }
+#import "fanart-check.h"
+
 static void bindings(void) {
     appleOn = YES; lookups = [NSMutableArray array];
     LogoDisplay *display = [LogoDisplay new];
@@ -471,7 +529,7 @@ static void bindings(void) {
         !stat(url.fileSystemRepresentation,&st) && st.st_mtime == 100000);
     HARNESS_CHECK([@"broken" writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:nil]);
     HARNESS_CHECK([begin(a) saveAdjustments:custom error:nil]);
-    HARNESS_AWAIT(!display.image);
+    HARNESS_AWAIT(!display.image && !display.titleView.maskView);
     captured = nil;
     display.chooseLogo();
     HARNESS_AWAIT(captured.revisionID);
@@ -568,7 +626,7 @@ static void lifecycle(void) {
     if (display.image != apple) HARNESS_FAIL(@"detached Apple completion painted the reattached artist");
     HARNESS_CHECK(!opener());
     ((LogoAnswer)lookups.lastObject)(nil, YES);
-    HARNESS_CHECK(!display.image);
+    HARNESS_AWAIT(!display.image);
     for (NSNumber *bulk in @[@NO,@YES]) {
         HARNESS_CHECK(!save(begin(a))); HARNESS_AWAIT(display.image && display.image != apple);
         UIImage *customImage = display.image;
@@ -1259,7 +1317,9 @@ int main(int argc, const char **argv) {
         NSString *mode = @(argv[2]);
         if ([mode hasPrefix:@"album-"]) albumPair(mode);
         else if ([mode isEqual:@"binding"]) bindings();
-        else if ([mode isEqual:@"cold-catalog"]) coldCatalog();
+        else if ([mode isEqual:@"fanart"]) fanart();
+        else if ([mode isEqual:@"cold-catalog"]) coldCatalog(NO);
+        else if ([mode isEqual:@"disk-catalog"]) coldCatalog(YES);
         else if ([mode isEqual:@"accent"]) accentChange();
         else if ([mode isEqual:@"full-size"]) fullSizeChoices();
         else if ([mode isEqual:@"seed-layout"]) {

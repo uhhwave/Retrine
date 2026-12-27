@@ -351,7 +351,15 @@ static NSString *trimmed(NSString *text) {
     [_infoLookup cancel];
     _coverRequest++;
     [self.view endEditing:YES];
-    if (!SGLocalFileSaveEdit(_uri, self.names, _coverData, _coverChange != SGCoverRemoved)) return;
+    if (!SGLocalFileSaveEdit(_uri, self.names, _coverData, _coverChange != SGCoverRemoved)) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.edit_info.cover_save_failed.title", @"The cover could not be saved")
+                                                                       message:SGL(@"settings.edit_info.cover_save_failed.message", @"Free some space on this device and try again.")
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleDefault handler:nil]];
+        SGPresentDark(alert);
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 

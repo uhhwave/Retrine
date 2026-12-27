@@ -43,6 +43,7 @@
         SGMenuTrackReleases: SGL(@"menu.releases", @"View Track Releases"),
         SGMenuBlockSong: SGL(@"settings.songblock.block", @"Block This Song"),
         @"lyricsPiP": SGL(@"menu.lyrics_pip", @"Lyrics Picture in Picture"),
+        SGRMenuLyricsSwitch: SGL(@"settings.player.lyric_line.title", @"Lyrics Line"),
         @"queue": SGL(@"settings.player.queue.menu", @"Playing Next"),
         @"lyricsSearch": SGL(@"settings.lyricstools.player.search", @"Search Lyrics"),
         @"lyricsStyle": SGL(@"settings.lyricsstyle.menu", @"Lyrics Style"),

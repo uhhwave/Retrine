@@ -23,7 +23,7 @@ BOOL SGRPageWantsBar(UIViewController *page) {
     if (SGRProfileVisibilityPage(page)) return YES;
     if ([page isKindOfClass:UINavigationController.class]) return SGRPageWantsBar(((UINavigationController *)page).topViewController);
     if ([page isKindOfClass:UITabBarController.class]) return SGRPageWantsBar(((UITabBarController *)page).selectedViewController);
-    Class profileList = NSClassFromString(@"Profile_CommonImpl.ProfileListView");
+    Class profileList = SGClassOnce(NSClassFromString(@"Profile_CommonImpl.ProfileListView"));
     for (UIView *v in page.viewIfLoaded.subviews) if ([v isKindOfClass:profileList]) return YES;
     for (UIViewController *child in page.childViewControllers)
         if (child.viewIfLoaded.superview && !child.viewIfLoaded.hidden && SGRPageWantsBar(child)) return YES;

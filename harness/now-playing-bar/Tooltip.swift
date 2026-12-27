@@ -1,5 +1,19 @@
 import SwiftUI
 
+@objc(HarnessInformation)
+final class HarnessInformation: NSObject {
+    private struct Item: Hashable {
+        let id: String
+        let title: String
+        let subtitle: String
+    }
+
+    @objc(itemWithID:title:subtitle:)
+    static func item(id: String, title: String, subtitle: String) -> Any {
+        Item(id: id, title: title, subtitle: subtitle)
+    }
+}
+
 private struct ElementView: View {
     struct Props {
         struct Title { let text: String }

@@ -10,12 +10,158 @@ NSNotificationName const SGRChorusDidChangeNotification = @"spotifyglass.redesig
 static NSString *sg_track;
 static NSArray<NSValue *> *sg_ranges;
 static double sg_durationMs;
-static BOOL sg_ahead;
+static BOOL sg_ahead, sg_marksOn;
 static NSTimer *sg_clock;
 static NSInteger sg_jumpedTo;
 static CFTimeInterval sg_until;
 static const CFTimeInterval kCatchUp = 1.5;
 static const NSInteger kReachedMs = 1000;
+static const NSUInteger kMinRepeatedLines = 8;
+static const NSInteger kMinChorusDurationMs = 5000, kMaxChorusDurationMs = 75000;
+static const NSInteger kMinChorusGapMs = 10000;
+static const NSUInteger kMinChorusGapLines = 4;
+
+BOOL SGRChorusMarksEnabled(void) {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeyPlayerChorusMarks];
+    if (value != nil) return [value boolValue];
+    return SGEnabled(SGRKeyPlayerChoruses);
+}
+
+BOOL SGRChorusButtonEnabled(void) {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeyPlayerChorusButton];
+    if (value != nil) return [value boolValue];
+    return SGEnabled(SGRKeyPlayerChoruses);
+}
+
+static NSString *normalizeLyricLine(NSString *raw) {
+    if (!raw.length) return nil;
+    static NSCharacterSet *stripSet;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableCharacterSet *set = [NSMutableCharacterSet punctuationCharacterSet];
+        [set formUnionWithCharacterSet:NSCharacterSet.symbolCharacterSet];
+        stripSet = [set copy];
+    });
+    NSString *lower = raw.lowercaseString;
+    NSArray<NSString *> *parts = [lower componentsSeparatedByCharactersInSet:stripSet];
+    NSString *joined = [parts componentsJoinedByString:@" "];
+    NSMutableArray<NSString *> *words = [NSMutableArray array];
+    for (NSString *token in [joined componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
+        if (token.length) [words addObject:token];
+    }
+    if (!words.count) return nil;
+    NSString *normalized = [words componentsJoinedByString:@" "];
+    return (words.count >= 2 || normalized.length >= 6) ? normalized : nil;
+}
+
+static NSArray<NSValue *> *repeatedBlockRanges(NSArray<SGKaraokeLine *> *lines, NSInteger delay) {
+    NSMutableArray<SGKaraokeLine *> *timed = [NSMutableArray array];
+    NSMutableArray *norms = [NSMutableArray array];
+    for (SGKaraokeLine *line in lines) {
+        if (line.timing == SGKaraokeTimingNone) continue;
+        [timed addObject:line];
+        NSString *norm = normalizeLyricLine(SGKaraokeSourceText(line));
+        [norms addObject:norm ?: NSNull.null];
+    }
+    NSUInteger n = timed.count;
+    if (n < kMinRepeatedLines) return nil;
+
+    // Group candidate start indices by 2-line normalized key.
+    NSMutableDictionary<NSString *, NSMutableArray<NSNumber *> *> *seeds = [NSMutableDictionary dictionary];
+    for (NSUInteger i = 0; i + 1 < n; i++) {
+        if (norms[i] == NSNull.null || norms[i + 1] == NSNull.null) continue;
+        NSString *key = [NSString stringWithFormat:@"%@\n%@", norms[i], norms[i + 1]];
+        NSMutableArray<NSNumber *> *list = seeds[key];
+        if (!list) {
+            list = [NSMutableArray array];
+            seeds[key] = list;
+        }
+        [list addObject:@(i)];
+    }
+
+    NSArray<NSValue *> *bestSpans = nil;
+    NSUInteger bestCoverage = 0, bestCount = 0;
+    NSInteger bestDuration = 0;
+
+    for (NSArray<NSNumber *> *starts in seeds.allValues) {
+        if (starts.count < 2) continue;
+        // Extend common block length across at least the first two non-overlapping occurrences.
+        NSUInteger first = starts[0].unsignedIntegerValue;
+        NSUInteger maxLen = 2;
+        for (NSUInteger s = 1; s < starts.count; s++) {
+            NSUInteger other = starts[s].unsignedIntegerValue;
+            if (other < first + 2) continue;
+            NSUInteger len = 2;
+            while (first + len < other && other + len < n &&
+                   norms[first + len] != NSNull.null &&
+                   [norms[first + len] isEqual:norms[other + len]]) {
+                len++;
+            }
+            if (len > maxLen) maxLen = len;
+        }
+        // Check distinct substantive line count in [first, first + maxLen).
+        NSMutableSet<NSString *> *distinct = [NSMutableSet set];
+        for (NSUInteger k = 0; k < maxLen; k++) [distinct addObject:norms[first + k]];
+        if (maxLen < 3 && distinct.count < 2) continue;
+
+        // Collect all matching occurrences of this block length.
+        NSMutableArray<NSNumber *> *matched = [NSMutableArray array];
+        for (NSNumber *startNum in starts) {
+            NSUInteger idx = startNum.unsignedIntegerValue;
+            if (idx + maxLen > n) continue;
+            BOOL ok = YES;
+            for (NSUInteger k = 0; k < maxLen; k++) {
+                if (norms[idx + k] == NSNull.null || ![norms[idx + k] isEqual:norms[first + k]]) {
+                    ok = NO;
+                    break;
+                }
+            }
+            if (ok) [matched addObject:@(idx)];
+        }
+        if (matched.count < 2) continue;
+
+        // Filter for non-overlapping, well-separated occurrences with valid duration (5s-75s).
+        NSMutableArray<NSValue *> *spans = [NSMutableArray array];
+        NSUInteger prevEndIdx = 0;
+        NSInteger prevEndMs = 0, totalDuration = 0;
+        for (NSNumber *startNum in matched) {
+            NSUInteger idx = startNum.unsignedIntegerValue;
+            NSUInteger endIdx = idx + maxLen;
+            if (spans.count && idx < prevEndIdx) continue;
+            double rawStart = timed[idx].start + (double)delay;
+            if (rawStart >= sg_durationMs) break;
+            NSInteger startMs = (NSInteger)MIN(sg_durationMs, MAX(0, rawStart));
+
+            SGKaraokeLine *lastLine = timed[endIdx - 1];
+            double rawEnd = lastLine.end > lastLine.start ? (lastLine.end + (double)delay)
+                          : (endIdx < n ? (timed[endIdx].start + (double)delay) : (lastLine.start + (double)delay + 4000));
+            NSInteger endMs = (NSInteger)MIN(sg_durationMs, MAX((double)startMs, rawEnd));
+            NSInteger dur = endMs - startMs;
+            if (dur < kMinChorusDurationMs || dur > kMaxChorusDurationMs) continue;
+
+            if (spans.count) {
+                NSInteger gapMs = startMs - prevEndMs;
+                NSUInteger gapLines = idx - prevEndIdx;
+                if (gapMs < kMinChorusGapMs && gapLines < kMinChorusGapLines) continue;
+            }
+            [spans addObject:[NSValue valueWithRange:NSMakeRange(startMs, dur)]];
+            prevEndIdx = endIdx;
+            prevEndMs = endMs;
+            totalDuration += dur;
+        }
+        if (spans.count < 2) continue;
+        NSUInteger coverage = spans.count * maxLen;
+        if (coverage > bestCoverage ||
+            (coverage == bestCoverage && spans.count > bestCount) ||
+            (coverage == bestCoverage && spans.count == bestCount && totalDuration > bestDuration)) {
+            bestCoverage = coverage;
+            bestCount = spans.count;
+            bestDuration = totalDuration;
+            bestSpans = spans;
+        }
+    }
+    return bestSpans ?: @[];
+}
 
 // The installed sheet retains timed section headings, not TTML div attributes. A heading without
 // a following named section gives a start only, never a duration inferred from the words.
@@ -29,6 +175,7 @@ static NSArray<NSValue *> *ranges(NSArray<SGKaraokeLine *> *lines) {
     });
     NSMutableArray<NSValue *> *found = [NSMutableArray array];
     NSInteger start = NSNotFound;
+    BOOL hasBracketHeading = NO;
     // The track watcher may not have updated SGKaraokeDelayMs's current track yet.
     NSInteger delay = SGInt(SGKeyLyricsDelay, 0) + SGLyricsTrackOffsetMs(sg_track) + SGLyricsRouteOffsetMs();
     for (SGKaraokeLine *line in lines) {
@@ -37,6 +184,7 @@ static NSArray<NSValue *> *ranges(NSArray<SGKaraokeLine *> *lines) {
         if (![text hasPrefix:@"["]) continue;
         NSTextCheckingResult *part = [heading firstMatchInString:text options:0 range:NSMakeRange(0, text.length)];
         if (!part) continue;
+        hasBracketHeading = YES;
         double at = line.start + (double)delay;
         NSInteger position = MIN(sg_durationMs, MAX(0, at));
         if (start != NSNotFound && position > start)
@@ -46,10 +194,11 @@ static NSArray<NSValue *> *ranges(NSArray<SGKaraokeLine *> *lines) {
         start = chorus ? position : NSNotFound;
     }
     if (start != NSNotFound) [found addObject:[NSValue valueWithRange:NSMakeRange(start, 0)]];
-    return found;
+    if (hasBracketHeading) return found;
+    return repeatedBlockRanges(lines, delay);
 }
 
-BOOL SGRChorusAhead(void) { return sg_ahead; }
+BOOL SGRChorusAhead(void) { return SGRChorusButtonEnabled() && sg_ahead; }
 
 static NSInteger nextStart(void) {
     NSInteger at = SGKaraokePositionMs();
@@ -67,7 +216,7 @@ static void refresh(BOOL marksChanged) {
     sg_clock = nil;
     NSTimeInterval catchUp = sg_until - CACurrentMediaTime();
     // Keep the last tap target while the player catches up, so another quick tap cannot seek the bar.
-    BOOL ahead = sg_ranges.count && (catchUp > 0 || nextStart() != NSNotFound);
+    BOOL ahead = SGRChorusButtonEnabled() && sg_ranges.count && (catchUp > 0 || nextStart() != NSNotFound);
     if (marksChanged || ahead != sg_ahead) {
         sg_ahead = ahead;
         [NSNotificationCenter.defaultCenter postNotificationName:SGRChorusDidChangeNotification object:nil];
@@ -93,10 +242,13 @@ void SGRChorusRead(void) {
     BOOL changed = ![track isEqual:sg_track] || duration != sg_durationMs;
     sg_track = [track copy];
     sg_durationMs = duration;
-    NSArray *lines = track && isfinite(duration) && duration > 0 && SGEnabled(SGRKeyPlayerChoruses)
+    BOOL marksOn = SGRChorusMarksEnabled();
+    BOOL active = marksOn || SGRChorusButtonEnabled();
+    NSArray *lines = track && isfinite(duration) && duration > 0 && active
         ? SGKaraokeLinesForTrack(track) : nil;
     NSArray *marks = lines.count ? ranges(lines) : nil;
-    BOOL redraw = (sg_ranges.count || marks.count) && (changed || ![marks isEqual:sg_ranges]);
+    BOOL redraw = ((sg_ranges.count || marks.count) && (changed || ![marks isEqual:sg_ranges])) || (marksOn != sg_marksOn);
+    sg_marksOn = marksOn;
     if (redraw) sg_until = 0;
     sg_ranges = marks;
     refresh(redraw);
@@ -150,7 +302,7 @@ const CGFloat SGRChorusSoftEdge = 4;
 static const CGFloat kLeastStretch = 10, kLeastApart = 4;
 
 NSArray<NSValue *> *SGRChorusStretches(CGFloat length) {
-    if (length <= 0 || !sg_ranges.count) return nil;
+    if (!SGRChorusMarksEnabled() || length <= 0 || !sg_ranges.count) return nil;
     NSMutableArray<NSValue *> *spans = [NSMutableArray array];
     for (NSValue *value in sg_ranges) {
         NSRange range = value.rangeValue;
@@ -273,16 +425,21 @@ static char kButtonKey;
         _chevrons.image = [UIImage systemImageNamed:@"chevron.forward.2" withConfiguration:config];
     }
     _word.textColor = _chevrons.tintColor = time.textColor;
-    self.backgroundColor = _plain ? nil : [time.textColor colorWithAlphaComponent:0.12];
+    self.backgroundColor = _plain ? nil : [time.textColor colorWithAlphaComponent:0.14];
+    self.layer.borderColor = _plain ? NULL : [time.textColor colorWithAlphaComponent:0.18].CGColor;
+    CGFloat scale = self.traitCollection.displayScale > 0 ? self.traitCollection.displayScale : 2.0;
+    self.layer.borderWidth = _plain ? 0 : (1.0 / scale);
     CGSize text = _word.intrinsicContentSize;
     CGFloat width = ceil(text.width) + kGlyphGap + ceil(_chevrons.image.size.width);
     self.bounds = CGRectMake(0, 0, width + (_plain ? 0 : 2 * kChipInsetX), ceil(text.height) + (_plain ? 0 : 2 * kChipInsetY));
+    self.layer.cornerRadius = _plain ? 0 : self.bounds.size.height / 2;
     self.center = middle;
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGSize size = self.bounds.size;
+    self.layer.cornerRadius = _plain ? 0 : size.height / 2;
     CGFloat inset = _plain ? 0 : kChipInsetX;
     CGFloat glyph = ceil(_chevrons.image.size.width);
     BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;

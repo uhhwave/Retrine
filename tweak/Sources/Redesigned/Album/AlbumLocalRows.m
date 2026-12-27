@@ -105,7 +105,7 @@ BOOL SGRAlbumLocalLineChanged(UIView *artists) {
 BOOL SGRAlbumGlassImport(UICollectionViewCell *cell) {
     static BOOL on;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ on = !SGBelowiOS26() && SGHidden(SGRKeyGlassAddButtons); });
+    dispatch_once(&once, ^{ on = !SGBelowiOS26() && SGEnabled(SGRKeyGlassAddButtons); });
     if (!on) return NO;
     [cell.contentView layoutIfNeeded];
     UIView *box = SGFindRemembered(cell, &kImportKey, ^BOOL(UIView *v) {

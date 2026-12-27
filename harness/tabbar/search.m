@@ -17,10 +17,10 @@
 extern CGRect SGRNowPlayingCardFrameIn(UIView *host, CGFloat *radius);
 extern void SGHarnessTap(UIWindow *window, CGPoint point);
 
-// The Music app's minimized bar as the redesign draws it on an iPhone 17 Pro: a 62 pt circle 21 pt in from each side,
-// each on a bar 104 pt wide (a split tab's), and the card 8 pt from each circle; without a trailing circle the card
+// The Music app's minimized bar as the redesign draws it on an iPhone 17 Pro: a 48 pt circle 21 pt in from each side,
+// and the card 8 pt from each circle; without a trailing circle the card
 // ends 21 pt in from the side.
-static const CGFloat kCirclePt = 62, kSideInsetPt = 21, kCircleBarPt = 104, kCardGapPt = 8;
+static const CGFloat kCirclePt = 48, kSideInsetPt = 21, kCardGapPt = 8;
 // A critically damped spring moving the platter's 298 pt peaks at some 50 pt a frame (README, `motion`).
 static const CGFloat kLargestStepPt = 50;
 // How far from Search's glyph the trailing circle may be the first frame it is shown: it carries the glyph out of the
@@ -551,6 +551,23 @@ static void expectCircles(NSString *moment, NSString *leading, NSString *trailin
     NSArray *expected = trailing ? @[@[leading], @[trailing]] : @[@[leading]];
     if (![names isEqualToArray:expected]) CASE_FAIL(@"%@: the bars hold %@, not %@", moment, names, expected);
 
+    for (UITabBar *bar in bars) {
+        CGRect circle = inWindow(platterOf(bar));
+        CGPoint middle = CGPointMake(CGRectGetMidX(circle), CGRectGetMidY(circle));
+        for (NSValue *offset in @[[NSValue valueWithCGPoint:CGPointMake(-22, 0)], [NSValue valueWithCGPoint:CGPointMake(22, 0)],
+                                  [NSValue valueWithCGPoint:CGPointMake(0, -22)], [NSValue valueWithCGPoint:CGPointMake(0, 22)]]) {
+            CGPoint point = CGPointMake(middle.x + offset.CGPointValue.x, middle.y + offset.CGPointValue.y);
+            if (![bar pointInside:[bar convertPoint:point fromView:window] withEvent:nil] ||
+                ![[window hitTest:point withEvent:nil] isDescendantOfView:bar])
+                CASE_FAIL(@"%@: circle %@ misses %@", moment, NSStringFromCGRect(circle), NSStringFromCGPoint(point));
+        }
+        UIView *button = buttonsNamed(bar.items.firstObject.accessibilityLabel).firstObject;
+        CGRect glyph = inWindow(glyphIn(button));
+        if (CGRectIsEmpty(glyph) || !CGRectContainsRect(circle, glyph) ||
+            fabs(CGRectGetMidX(glyph) - middle.x) > 1 || fabs(CGRectGetMidY(glyph) - middle.y) > 1)
+            CASE_FAIL(@"%@: glyph %@ not centered in %@", moment, NSStringFromCGRect(glyph), NSStringFromCGRect(circle));
+    }
+
     UITabBar *lead = bars[0];
     CGRect leadCircle = inWindow(platterOf(lead));
     if (fabs(CGRectGetMinX(leadCircle) - kSideInsetPt) > 0.5 || fabs(leadCircle.size.width - kCirclePt) > 0.5) {
@@ -564,7 +581,7 @@ static void expectCircles(NSString *moment, NSString *leading, NSString *trailin
     if (trailing) {
         UITabBar *trail = bars[1];
         CGRect bar = inWindow(trail), circle = inWindow(platterOf(trail));
-        if (fabs(CGRectGetMinX(bar) - (width - kCircleBarPt)) > 0.5 || fabs(bar.size.width - kCircleBarPt) > 0.5
+        if (fabs(CGRectGetMidX(bar) - CGRectGetMidX(circle)) > 0.5
             || fabs(CGRectGetMaxX(circle) - (width - kSideInsetPt)) > 0.5 || fabs(circle.size.width - kCirclePt) > 0.5) {
             CASE_FAIL(@"%@: the trailing circle %@ on a bar at %@", moment, NSStringFromCGRect(circle), NSStringFromCGRect(bar));
         }

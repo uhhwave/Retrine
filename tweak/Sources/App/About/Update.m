@@ -23,6 +23,19 @@ static NSString *sg_failure;
 static BOOL sg_running;
 
 @implementation SGUpdateChange
+- (NSString *)highlight {
+    static NSRegularExpression *part, *number;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        part = [NSRegularExpression regularExpressionWithPattern:@"^[a-z][a-z0-9 ,_./-]*(?:\\([^)]+\\))?!?: +" options:0 error:nil];
+        number = [NSRegularExpression regularExpressionWithPattern:@"\\s*\\(#\\d+\\)" options:0 error:nil];
+    });
+    NSString *plain = [number stringByReplacingMatchesInString:_text options:0 range:NSMakeRange(0, _text.length) withTemplate:@""];
+    plain = [part stringByReplacingMatchesInString:plain options:0 range:NSMakeRange(0, plain.length) withTemplate:@""];
+    if (!plain.length) return _text;
+    NSRange first = [plain rangeOfComposedCharacterSequenceAtIndex:0];
+    return [plain stringByReplacingCharactersInRange:first withString:[plain substringWithRange:first].uppercaseString];
+}
 @end
 
 @implementation SGUpdateRelease
@@ -188,6 +201,11 @@ static NSString *eligibleVersion(id entry, BOOL betas) {
     return version;
 }
 
+static BOOL validDigest(id value) {
+    return [value isKindOfClass:NSString.class] && [value length] == 64 &&
+        [value rangeOfString:@"\\A[0-9a-f]{64}\\z" options:NSRegularExpressionSearch].location == 0;
+}
+
 NSArray<SGUpdateRelease *> *SGUpdateReleases(void) {
     NSArray *stored = [NSUserDefaults.standardUserDefaults arrayForKey:kReleases];
     NSMutableArray<SGUpdateRelease *> *releases = [NSMutableArray array];
@@ -201,7 +219,9 @@ NSArray<SGUpdateRelease *> *SGUpdateReleases(void) {
         release.prerelease = prerelease;
         release.date = stringOr(entry[@"date"], @"");
         release.url = githubLink(entry[@"url"]);
-        if ([entry[@"kitDigests"] isKindOfClass:NSDictionary.class]) release.kitDigests = entry[@"kitDigests"];
+        NSDictionary *pins = entry[@"kitDigests"];
+        if ([pins isKindOfClass:NSDictionary.class] && validDigest(pins[SGUpdateKitArchive]) &&
+            validDigest(pins[SGUpdateKitChecksum])) release.kitDigests = pins;
         release.changes = SGUpdateChangesIn(stringOr(entry[@"notes"], @""));
         [releases addObject:release];
     }
@@ -229,12 +249,14 @@ NSString *SGUpdateVersion(void) {
     return nil;
 }
 
-// What the Updates row shows on the right; the page's own ticker reads it while the page is open,
-// so the async check lands in the cell without anything having to be told about it.
+NSString *SGUpdateCheckIssue(void) {
+    return sg_running ? SGL(@"settings.mod.update.status.checking", @"checking…") : sg_failure;
+}
+
 NSString *SGUpdateStatus(void) {
     if (!SGUpdateURL) return @"off";
-    if (sg_running) return SGL(@"settings.mod.update.status.checking", @"checking…");
-    if (sg_failure) return sg_failure;
+    NSString *issue = SGUpdateCheckIssue();
+    if (issue) return issue;
     NSString *latest = SGUpdateVersion();
     if (latest) return [latest stringByAppendingString:SGL(@"settings.mod.update.status.is_out", @" is out")];
     if (SGUpdateChecked()) return SGL(@"settings.mod.update.status.up_to_date", @"Up to date");
@@ -251,9 +273,10 @@ static NSDictionary *kitDigests(id assets) {
         NSString *name = stringOr(asset[@"name"], nil);
         if (![name isEqual:SGUpdateKitArchive] && ![name isEqual:SGUpdateKitChecksum]) continue;
         NSString *digest = stringOr(asset[@"digest"], nil);
-        if (digests[name] || !digest ||
-            [digest rangeOfString:@"\\Asha256:[0-9a-f]{64}\\z" options:NSRegularExpressionSearch].location != 0) return nil;
-        digests[name] = [digest substringFromIndex:@"sha256:".length];
+        if (digests[name] || ![digest hasPrefix:@"sha256:"]) return nil;
+        NSString *hash = [digest substringFromIndex:@"sha256:".length];
+        if (!validDigest(hash)) return nil;
+        digests[name] = hash;
     }
     return digests.count == 2 ? digests : nil;
 }
@@ -295,9 +318,10 @@ NSArray<NSDictionary *> *SGUpdateReleasesFrom(NSData *data) {
 static void ask(NSString *url, NSData *body, void (^done)(NSArray<NSDictionary *> *releases, NSInteger status, NSError *error)) {
     NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     configuration.timeoutIntervalForRequest = 10;
+    configuration.timeoutIntervalForResource = 30;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]
                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                       timeoutInterval:10];
+                                                       timeoutInterval:configuration.timeoutIntervalForRequest];
     [request setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
     if (body) {
         request.HTTPMethod = @"POST";

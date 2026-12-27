@@ -1,26 +1,34 @@
 #import "RadioStream.h"
+#import "RadioArtwork.h"
+#import "RadioTransport.h"
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
+
+static NSDictionary *radioInfo(NSString *station, NSString *track, MPMediaItemArtwork *artwork) {
+    return @{
+        MPMediaItemPropertyTitle: track.length ? track : station,
+        MPMediaItemPropertyArtist: track.length ? station : @"",
+        MPMediaItemPropertyArtwork: artwork,
+        MPNowPlayingInfoPropertyIsLiveStream: @YES,
+    };
+}
 
 @interface SGRRadioStream () <AVPlayerItemMetadataOutputPushDelegate>
 @end
 
 @implementation SGRRadioStream {
     AVPlayer *_player;
-    AVPlayerItem *_item;
+    SGRRadioTransport *_transport;
     MPNowPlayingSession *_session;
     NSString *_name;
+    MPMediaItemArtwork *_artwork;
     AVAudioSessionCategory _oldCategory;
     AVAudioSessionMode _oldMode;
     AVAudioSessionCategoryOptions _oldOptions;
 }
 
 - (void)publish:(NSString *)track {
-    _item.nowPlayingInfo = @{
-        MPMediaItemPropertyTitle: track.length ? track : _name,
-        MPMediaItemPropertyArtist: track.length ? _name : @"",
-        MPNowPlayingInfoPropertyIsLiveStream: @YES,
-    };
+    _player.currentItem.nowPlayingInfo = radioInfo(_name, track, _artwork);
 }
 
 - (void)metadataOutput:(AVPlayerItemMetadataOutput *)output didOutputTimedMetadataGroups:(NSArray<AVTimedMetadataGroup *> *)groups
@@ -57,14 +65,14 @@
 
 - (void)ended:(NSNotification *)note {
     dispatch_async(dispatch_get_main_queue(), ^{
-        [SGRRadioPlayer.shared stream:self changed:SGRRadioFailed];
+        if (note.object == self->_player.currentItem) [SGRRadioPlayer.shared stream:self changed:SGRRadioFailed];
     });
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!self->_player) return;
-        if (self->_item.status == AVPlayerItemStatusFailed || self->_player.status == AVPlayerStatusFailed)
+        if (self->_player.currentItem.status == AVPlayerItemStatusFailed || self->_player.status == AVPlayerStatusFailed)
             [SGRRadioPlayer.shared stream:self changed:SGRRadioFailed];
         else [SGRRadioPlayer.shared stream:self changed:self->_player.timeControlStatus == AVPlayerTimeControlStatusPlaying
                                                       ? SGRRadioPlaying : SGRRadioBuffering];
@@ -83,46 +91,67 @@
     return [audio setActive:YES error:nil];
 }
 
-- (void)start:(NSURL *)url station:(NSString *)name {
-    if (![self activateAudio]) {
+- (void)start:(NSURL *)url station:(SGRStation *)station {
+    _transport = [[SGRRadioTransport alloc] initWithURL:url];
+    if (!_transport || ![self activateAudio]) {
         [SGRRadioPlayer.shared stream:self changed:SGRRadioFailed];
         return;
     }
-    _name = name;
-    _item = [AVPlayerItem playerItemWithURL:url];
-    AVPlayerItemMetadataOutput *output = [[AVPlayerItemMetadataOutput alloc] initWithIdentifiers:nil];
-    [output setDelegate:self queue:dispatch_get_main_queue()];
-    [_item addOutput:output];
-    [_item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionInitial context:NULL];
-    _player = [AVPlayer playerWithPlayerItem:_item];
+    _name = station.name;
+    __weak typeof(self) weakSelf = self;
+    _transport.failed = ^{
+        [SGRRadioPlayer.shared stream:weakSelf changed:SGRRadioFailed];
+    };
+    _transport.metadata = ^(NSString *title) {
+        [weakSelf publish:title];
+        [SGRRadioPlayer.shared stream:weakSelf metadata:title];
+    };
+    _transport.prepare = ^(AVPlayerItem *item) {
+        SGRRadioStream *stream = weakSelf;
+        if (!stream) return;
+        AVPlayerItemMetadataOutput *output = [[AVPlayerItemMetadataOutput alloc] initWithIdentifiers:nil];
+        [output setDelegate:stream queue:dispatch_get_main_queue()];
+        [item addOutput:output];
+        item.nowPlayingInfo = radioInfo(stream->_name, SGRRadioPlayer.shared.track, stream->_artwork);
+        for (NSNotificationName name in @[AVPlayerItemFailedToPlayToEndTimeNotification, AVPlayerItemDidPlayToEndTimeNotification])
+            [NSNotificationCenter.defaultCenter addObserver:stream selector:@selector(ended:) name:name object:item];
+    };
+    _player = _transport.player;
+    [_player addObserver:self forKeyPath:@"currentItem.status" options:0 context:NULL];
     [_player addObserver:self forKeyPath:@"timeControlStatus" options:0 context:NULL];
     [_player addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionInitial context:NULL];
     NSNotificationCenter *notes = NSNotificationCenter.defaultCenter;
-    for (NSString *event in @[AVPlayerItemFailedToPlayToEndTimeNotification, AVPlayerItemDidPlayToEndTimeNotification])
-        [notes addObserver:self selector:@selector(ended:) name:event object:_item];
     for (NSString *event in @[AVAudioSessionInterruptionNotification, AVAudioSessionRouteChangeNotification])
         [notes addObserver:self selector:@selector(interrupted:) name:event object:AVAudioSession.sharedInstance];
 
     // Spotify owns the default info and command centers.
     _session = [[MPNowPlayingSession alloc] initWithPlayers:@[_player]];
     _session.automaticallyPublishesNowPlayingInfo = YES;
-    [self publish:nil];
+    SGRRadioArtwork(station, NO, ^(UIImage *image) {
+        SGRRadioStream *stream = weakSelf;
+        if (!stream || !stream->_player) return;
+        stream->_artwork = [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size requestHandler:^UIImage *(CGSize size) {
+            return image;
+        }];
+        [stream publish:SGRRadioPlayer.shared.track];
+    });
     MPRemoteCommandCenter *remote = _session.remoteCommandCenter;
     for (MPRemoteCommand *command in @[remote.playCommand, remote.pauseCommand, remote.togglePlayPauseCommand, remote.stopCommand]) {
         command.enabled = YES;
         [command addTarget:self action:@selector(remote:)];
     }
-    [_player play];
+    [_transport start];
     [_session becomeActiveIfPossibleWithCompletion:nil];
 }
 
 - (void)pause {
     [_player pause];
+    [_transport close];
 }
 
 - (void)closeRestoringAudioCategory:(BOOL)restore {
     [NSNotificationCenter.defaultCenter removeObserver:self];
-    [_item removeObserver:self forKeyPath:@"status"];
+    [_player removeObserver:self forKeyPath:@"currentItem.status"];
     [_player removeObserver:self forKeyPath:@"timeControlStatus"];
     [_player removeObserver:self forKeyPath:@"status"];
     if (_session) {
@@ -134,8 +163,9 @@
     }
     [_player pause];
     [_player replaceCurrentItemWithPlayerItem:nil];
+    [_transport close];
+    _transport = nil;
     _player = nil;
-    _item = nil;
     // Spotify may have adopted the same Playback category without changing its options.
     if (!restore || !_oldCategory) return;
     AVAudioSession *audio = AVAudioSession.sharedInstance;

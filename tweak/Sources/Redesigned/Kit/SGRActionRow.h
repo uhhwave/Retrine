@@ -31,9 +31,13 @@ BOOL SGRPlayButtonPlaying(UIView *button, BOOL *playing);
 // A solid capsule of this color instead of the prominent glass, the Music app's white Play (the playlist).
 // nil, the default, is the glass. Set before the capsule is first laid out; another color later repaints it.
 @property (nonatomic, copy) UIColor *fillColor;
-// The glyph's and the word's color; nil is the accent.
+// Preferred ink on white, darkened when needed for readability. Nil uses the accent.
 @property (nonatomic, copy) UIColor *contentColor;
-// A circle as wide as it is tall with the glyph alone in its middle; the word is then only its accessibility label.
+// A mode supplies its Play finish once at attachment. Keep it across width and play/pause changes.
+@property (nonatomic, readonly) CAGradientLayer *modePlate;
+- (void)installModePlate:(CAGradientLayer *)plate ink:(UIColor *)ink;
+- (void)refreshInk;
+// As wide as it is tall with the glyph alone in its middle; the word is then only its accessibility label.
 @property (nonatomic) BOOL round;
 @property (nonatomic) BOOL systemGlyph;
 @property (nonatomic) BOOL wordOnly;

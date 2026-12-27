@@ -366,6 +366,34 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
             card.pronunciation = reading.length && ![SGLyricsBareText(reading) isEqualToString:SGLyricsBareText(text)] ? reading : nil;
             card.rightToLeft = SGRKaraokeReadsRightToLeft(text);
             card.redactsDiagnosticText = corrections[@(i)] != nil;
+            if (line.timing != SGKaraokeTimingNone) {
+                NSInteger startMs = MAX(0, line.start);
+                NSInteger endMs = line.end;
+                if (endMs <= startMs) {
+                    for (NSUInteger next = i + 1; next < lines.count; next++) {
+                        if (lines[next].timing != SGKaraokeTimingNone && lines[next].start > startMs) {
+                            endMs = lines[next].start;
+                            break;
+                        }
+                    }
+                    if (endMs <= startMs) endMs = startMs + 3000;
+                }
+                card.startMs = startMs;
+                card.endMs = endMs;
+                if (line.words.count) {
+                    NSMutableArray<SGRLyricCardWord *> *cardWords = [NSMutableArray arrayWithCapacity:line.words.count];
+                    for (SGKaraokeWord *word in line.words) {
+                        if (!word.text.length) continue;
+                        SGRLyricCardWord *cardWord = [SGRLyricCardWord new];
+                        cardWord.text = word.text;
+                        cardWord.startMs = MAX(0, word.start);
+                        cardWord.endMs = MAX(cardWord.startMs, word.end);
+                        cardWord.joined = word.joined;
+                        [cardWords addObject:cardWord];
+                    }
+                    if (cardWords.count) card.words = cardWords;
+                }
+            }
             [cards addObject:card];
         }
         dispatch_async(dispatch_get_main_queue(), ^{

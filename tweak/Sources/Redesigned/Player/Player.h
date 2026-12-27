@@ -54,8 +54,22 @@ typedef NS_ENUM(NSInteger, SGRPlayerBackgroundKind) {
     SGRPlayerBackgroundVisualiser, // a spectrum of the song over Fluid held still (PlayerVisualiser.m)
     SGRPlayerBackgroundBlack,      // pure black, nothing of the artwork (PlayerBackdrop.m)
     SGRPlayerBackgroundPhoto,      // a photo of the user's own, darkened for the text over it (PlayerBackdrop.m)
+    SGRPlayerBackgroundScene,
 };
 SGRPlayerBackgroundKind SGRPlayerBackground(void);
+SGRPlayerBackgroundKind SGRPlayerRenderedBackground(void);
+#define SGRKeyLyricsBackground @"spotifyglass.redesign.lyrics.background"
+typedef NS_ENUM(NSInteger, SGRLyricsBackgroundKind) {
+    SGRLyricsBackgroundPlayer, SGRLyricsBackgroundAnimated, SGRLyricsBackgroundStill, SGRLyricsBackgroundColours,
+};
+SGRLyricsBackgroundKind SGRLyricsBackground(void);
+SGRLyricsBackgroundKind SGRActiveLyricsBackground(void);
+void SGRSyncLyricsBackground(void);
+BOOL SGRConfigureLyricsField(SGRArtworkField *field);
+SGRArtworkField *SGRLandscapeLyricsField(void);
+#define SGRKeyPlayerControlsBlur @"spotifyglass.redesign.player.controlsBlur"
+void SGRPlayerRefreshControlsBlur(void);
+void SGRPlayerPlaceControlsBlur(UIView *background, CGFloat titleTop, CGFloat bottom);
 void SGRSelectPlayerBackground(SGRPlayerBackgroundKind kind, UIViewController *host, dispatch_block_t changed);
 // Whether the kind is drawn from the artwork (Still to Visualizer), not black or a photo.
 static inline BOOL SGRPlayerBackgroundFromArtwork(SGRPlayerBackgroundKind kind) {
@@ -89,6 +103,9 @@ extern NSNotificationName const SGRPlayerPhotoDidChangeNotification;
 void SGRPlayerBackdropLaidOut(SGRArtworkField *field);
 // Whether black or a photo lies over the field.
 BOOL SGRPlayerBackdropShowing(void);
+BOOL SGRPlayerCinemaShowing(void);
+// Optional page artwork for the compact transition. Owned by one morph.
+CALayer *SGRPlayerMorphBackdrop(UIView *container, CGFloat *feather);
 // The lyrics came or went: the photo takes a little more dim and a blur behind them.
 void SGRPlayerBackdropLyricsChanged(void);
 // A view drawing the chosen black or photo, for the Player page's card; nil for the artwork's choices.
@@ -158,6 +175,7 @@ void SGRPlayerCancelTrackMotion(void);
 // when no cover has laid out.
 CGRect SGRPlayerCoverFrameIn(UIView *host);
 CGRect SGRPlayerOpeningCoverIn(UIView *host);
+UIView *SGRPlayerOpeningHeaderIn(UIView *host);
 void SGRPlayerLandOpeningCover(UIView *host);
 CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase);
 @class SGRPlayerCoverCDView;
@@ -178,6 +196,8 @@ void SGRPlayerMorphLeavingPage(UIView *player);
 static const NSInteger SGRPlayerCoverSizeLeast = 70;
 NSInteger SGRPlayerCoverSize(void);
 CGFloat SGRPlayerCoverRadius(void);
+// Corners in screen points at the expanded or lyric-thumbnail endpoint.
+CGFloat SGRPlayerCoverRadiusFor(CGFloat displayedSide, BOOL thumbnail);
 void SGRPlayerCoverLookChanged(void);
 CGFloat SGRPlayerCoverScale(void);
 void SGRPlayerBindColumnCover(UIImageView *cover);
@@ -337,6 +357,7 @@ SGRLyricsHide SGRLyricsHideMode(void);
 @class SGModRow;
 // The Lyrics page's choice of it (PlayerSettings.m).
 SGModRow *SGRLyricsHideRow(void);
+SGModRow *SGRLyricsBackgroundRow(void);
 // Whether Sing's mic stays while the lyrics are on their own under either Hide the controls choice; off, it goes with
 // the controls, as the Music app's does (it always stays while Sing is on). On until switched off, as before the
 // switch existed; applies at once.
@@ -391,6 +412,7 @@ void SGRPlayerPaintCover(UIView *stack);
 #define SGRKeyPlayerHideContext @"spotifyglass.redesign.player.hideContext"
 #define SGRKeyPlayerHideDislike @"spotifyglass.redesign.player.hideDislike"
 #define SGRKeyPlayerHideAIChat @"spotifyglass.redesign.player.hideAIChat"
+#define SGRKeyPlayerHideLyricsRotate @"spotifyglass.redesign.player.hideLyricsRotate"
 #define SGRPlayerDislikeIdentifier @"feedback_headunit_right_ban_button_accessibility_identifier"
 #define SGRPlayerContextChangedNotification @"SGRPlayerContextChanged"
 // The Music app's glyphs in the footer row (PlayerFooter.x) and the AI DJ's (DJPlayer.x): AirPlay audio for Connect and a
@@ -400,6 +422,7 @@ void SGRPlayerPaintCover(UIView *stack);
 // once (SGRPlayerLookChanged).
 #define SGRKeyPlayerMusicIcons @"spotifyglass.redesign.player.musicIcons"
 #define SGRKeyPlayerDeviceSymbols @"spotifyglass.redesign.player.deviceSymbols"
+#define SGRKeyPlayerDeviceSpeakerIcon @"spotifyglass.redesign.player.deviceSpeakerIcon"
 #define SGRKeyPlayerLitDevice @"spotifyglass.redesign.player.litDevice"
 // Not a setting: each Bluetooth output's Apple product ID read over Bluetooth LE, by port UID (PlayerRouteModel.m). Left
 // out of exported settings, since it describes this phone's accessories.
@@ -432,6 +455,9 @@ void SGRPlayerMusicIconsChanged(void);
 // builds without them), in portrait, previous and next move out from play (PlayerControls.x, spreadSkips).
 #define SGRKeyPlayerHideShuffle @"spotifyglass.redesign.player.hideShuffle"
 #define SGRKeyPlayerHideRepeat @"spotifyglass.redesign.player.hideRepeat"
+#define SGRKeyPlayerFooterHideLyrics @"spotifyglass.redesign.player.footer.hideLyrics"
+#define SGRKeyPlayerFooterHideDevices @"spotifyglass.redesign.player.footer.hideDevices"
+#define SGRKeyPlayerFooterHideQueue @"spotifyglass.redesign.player.footer.hideQueue"
 
 // The lyrics turn sideways with the phone onto a landscape screen of their own (PlayerLandscape.x). On
 // until switched off. Shown or put away by hand for the harness.
@@ -441,6 +467,23 @@ void SGRPlayerMusicIconsChanged(void);
 #define SGRKeyPlayerLandscape @"spotifyglass.redesign.player.landscape"
 #define SGRKeyLandscapeCinema SGRKeyPlayerLandscape @".cinema"
 #define SGRKeyLandscapeRight SGRKeyPlayerLandscape @".right"
+#define SGRKeyLandscapeInset SGRKeyPlayerLandscape @".inset"
+#define SGRKeyLandscapeTurnMode @"spotifyglass.redesign.player.landscape.turnMode"
+typedef NS_ENUM(NSInteger, SGRLandscapeTurnMode) {
+    SGRLandscapeTurnPlayer,
+    SGRLandscapeTurnLyrics,
+    SGRLandscapeTurnNever,
+};
+SGRLandscapeTurnMode SGRLandscapeTurnModeNow(void);
+void SGRSetLandscapeTurnMode(SGRLandscapeTurnMode mode);
+#define SGRKeyLandscapeArtworkStyle @"spotifyglass.redesign.player.landscape.artworkStyle"
+typedef NS_ENUM(NSInteger, SGRLandscapeArtworkStyle) {
+    SGRLandscapeArtworkCentred,
+    SGRLandscapeArtworkFill,
+    SGRLandscapeArtworkNone,
+};
+SGRLandscapeArtworkStyle SGRLandscapeArtworkStyleNow(void);
+void SGRSetLandscapeArtworkStyle(SGRLandscapeArtworkStyle style);
 #define SGRKeyLandscapeClock SGRKeyPlayerLandscape @".clock"
 #define SGRKeyLandscapeProgress SGRKeyPlayerLandscape @".progress"
 #define SGRKeyLandscapeLyricsFirst SGRKeyPlayerLandscape @".lyricsFirst"
@@ -474,6 +517,10 @@ NSURL *SGRPlayerMotionClip(UIImage **poster);
 extern NSNotificationName const SGRPlayerMotionDidChangeNotification;
 UIView *SGRPlayerMakeVolumeRow(void);
 UIView *SGRPlayerVolumeRowInked(UIColor *ink, UIColor *empty);
+// A row made by SGRPlayerMakeVolumeRow painted in fixed colors -- the bar's fill and track and the speaker glyphs -- in
+// place of the theme's and the backdrop's, its glyphs and thumbless bar kept, for a screen whose own backdrop the theme
+// does not paint. Called again with new colors, it paints them.
+void SGRPlayerInkVolumeRow(UIView *row, UIColor *ink, UIColor *empty, UIColor *glyphs);
 UIColor *SGRPlayerLitColor(void);
 UIButton *SGRPlayerMenuIn(UIView *host, dispatch_block_t turnBack);
 void SGRPlayerOpenConnect(void);

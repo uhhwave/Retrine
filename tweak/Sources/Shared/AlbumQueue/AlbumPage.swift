@@ -71,6 +71,13 @@ final class SGStoredField: NSObject {
         return result
     }
 
+    @objc(stringField:on:)
+    static func stringField(_ name: String, on value: Any) -> String? {
+        // Diffable identifiers cross Objective-C boxed as __SwiftValue, even with an Any parameter.
+        guard let item = value as? AnyHashable else { return nil }
+        return child(item.base, name) as? String
+    }
+
     @objc(contentURLOn:)
     static func contentURL(on holder: AnyObject) -> NSURL? {
         guard let stored = child(holder, "content") else { return nil }

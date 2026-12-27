@@ -5,7 +5,8 @@
 //
 // The system turns down a clip of another shape than its key's, and a preview still of another shape with
 // it, so a clip that does not fit (a Canvas is mostly 9:16) is cut to the key's shape about its middle, and
-// the still is filled to the size the system asks for. Cuts wait for a video request outside active demand.
+// the still is filled to the size the system asks for. Prepare a tall Canvas before offering its poster:
+// otherwise the first video request has to wait for the entire transcode.
 // Files are kept:
 // the cut by the clip and shape, the cover's clip by the picture
 // the track names, so an album's songs share one.
@@ -19,6 +20,7 @@
 #import <os/lock.h>
 #import <stdatomic.h>
 #import "Core/SGCore.h"
+#import "Core/SGPowerMode.h"
 #import "Core/SGOptionalWork.h"
 #import "AnimatedArtwork.h"
 #import "SGLockArtworkStart.h"
@@ -32,7 +34,7 @@
 #import "Shared/Player/SGLastTrack.h"
 #import "Shared/LyricsBackground/LyricsBackground.h"
 
-// How far a clip's width over height may be from its key's and still be taken as it is.
+// A near-square source prefers the square key, but its video must still match that key exactly.
 static const CGFloat kSameShape = 0.02;
 // A request also primes the next offer during a run of skips.
 static const NSTimeInterval kMotionDemandWindow = 15;
@@ -155,8 +157,12 @@ API_AVAILABLE(ios(26.0))
 static void showCover(NSString *picture);
 
 // Moving artwork with lyrics walks the sources too, and hands the clip to LyricsArtwork.x.
-static BOOL motionOn(SGLockArtwork choice) {
+static BOOL motionConfigured(SGLockArtwork choice) {
     return choice == SGLockArtworkMotion || choice == SGLockArtworkEverySong || choice == SGLockArtworkMotionLyrics;
+}
+
+static BOOL motionOn(SGLockArtwork choice) {
+    return motionConfigured(choice) && !SGOptimizedModeActive();
 }
 
 void SGLockMotionNoteDemand(void) {
@@ -304,7 +310,7 @@ static void failedVideo(void) {
 }
 
 static NSURL *cutURL(NSURL *file, CGFloat ratio, NSURL *crop) {
-    return crop ?: SGMotionMadeFile([NSString stringWithFormat:@"cut 2\n%@\n%g", file.lastPathComponent, ratio]);
+    return crop ?: SGMotionMadeFile([NSString stringWithFormat:@"cut 3\n%@\n%g", file.lastPathComponent, ratio]);
 }
 
 static void makeCut(NSURL *file, CGFloat ratio, NSURL *crop, NSURL *shaped, NSProgress *token, void (^done)(NSURL *)) {
@@ -321,7 +327,8 @@ static void prepareCut(NSURL *file, CGFloat ratio, UIImage *poster, NSProgress *
     NSURL *crop = SGAlbumCoverCropURL(file, ratio);
     makeCut(file, ratio, crop, cutURL(file, ratio, crop), token, ^(NSURL *made) {
         if (token.cancelled) return;
-        UIImage *cutPoster = made ? filled(poster, CGSizeMake(round(poster.size.height * ratio), poster.size.height)) : nil;
+        CGSize cut = SGMotionClipCut(poster.size, ratio);
+        UIImage *cutPoster = made && cut.width > 0 ? filled(poster, cut) : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!token.cancelled) done(made, cutPoster);
         });
@@ -363,7 +370,7 @@ static void prepareNextVideo(NSString *uri, NSURL *file) {
         if (!keyFor(poster.size, &target)) return;
         next.poster = poster;
         next.ratio = target;
-        if (sg_choice == SGLockArtworkMotionLyrics || fabs(poster.size.width / poster.size.height - target) <= kSameShape)
+        if (sg_choice == SGLockArtworkMotionLyrics || poster.size.width == poster.size.height * target)
             next.file = file;
         else cutNextVideo(next);
     });
@@ -403,9 +410,10 @@ static void offerVideo(void) {
     CGFloat ratio;
     NSString *key = keyFor(poster.size, &ratio);
     if (!key) return;
-    BOOL fits = fabs(poster.size.width / poster.size.height - ratio) <= kSameShape;
+    BOOL fits = poster.size.width == poster.size.height * ratio;
     if (sg_loadingPoster) return;
-    if (!fits && mayPrimeVideo()) {
+    NSURL *crop = fits ? nil : SGAlbumCoverCropURL(file, ratio);
+    if (!fits && ((!crop && poster.size.width < poster.size.height * ratio) || mayPrimeVideo())) {
         sg_loadingPoster = YES;
         prepareCut(file, ratio, poster, sg_presentation, ^(NSURL *made, UIImage *cutPoster) {
             if (walk != sg_walk || SGLockScreenArtwork() != sg_choice) return;
@@ -418,7 +426,6 @@ static void offerVideo(void) {
         prioritizeRequest(file);
         return;
     }
-    NSURL *crop = fits ? nil : SGAlbumCoverCropURL(file, ratio);
     NSURL *shaped = fits ? file : cutURL(file, ratio, crop);
     [sg_encodeToken cancel];
     [sg_offered cancel];
@@ -585,7 +592,7 @@ static void offerCover(void) {
     if (sg_loadingCover) return;
     UIImage *cover = sg_fallbackCover;
     // Wait for an in-flight cover download (or native cover arrival) instead of flashing a blank no-cover offer.
-    if (!cover && sg_coverLoading && sg_background.mode != SGLyricsBackgroundSolid) return;
+    if (!cover && sg_coverLoading && SGLyricsBackgroundUsesCover(sg_background.mode)) return;
     CGSize size = SGFluidClipSize(UIScreen.mainScreen.nativeBounds.size.width);
     sg_loadingCover = YES;
     NSUInteger walk = sg_walk;
@@ -844,6 +851,18 @@ static void startLockMotion(void) {
             @synchronized (SGLockCoverOffer.class) { sg_nextCover = track; }
             if (track) loadStill(track);
         };
+        [NSNotificationCenter.defaultCenter addObserverForName:SGOptimizedModeDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
+            if (!motionConfigured(sg_choice) && !motionConfigured(SGLockScreenArtwork())) return;
+            if (SGOptimizedModeActive()) {
+                sg_lyricsFile = nil;
+                sg_plainShown = NO;
+                if (sg_choice == SGLockArtworkMotionLyrics) SGLyricsArtworkSetMotion(nil, nil);
+                atomic_store(&sg_demandAt, 0);
+                cancelPresentation(NO);
+                SGNowPlayingSetExtras(@"motion", nil, nil);
+            }
+            [sg_follower restart];
+        }];
         // Observer registration does not replay a track that was already playing.
         [sg_follower restart];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:nil
@@ -915,6 +934,6 @@ static void startLockMotion(void) {
 
 %ctor {
     if (@available(iOS 26.0, *)) {
-        SGLockArtworkStartWhen(^BOOL { return motionOn(SGLockScreenArtwork()); }, ^(BOOL replay) { startLockMotion(); });
+        SGLockArtworkStartWhen(^BOOL { return motionConfigured(SGLockScreenArtwork()); }, ^(BOOL replay) { startLockMotion(); });
     }
 }

@@ -21,10 +21,11 @@ typedef BOOL (^SGAlbumTrackPlayback)(NSArray<NSString *> *uris, NSUInteger index
 - (void)followAlbumOverlay:(UIScrollView *)overlay list:(UIScrollView *)list;
 - (void)showOn:(UIView *)root playAlbumTrack:(SGAlbumTrackPlayback)play;
 - (void)setTracks:(NSArray<NSString *> *)uris metadata:(NSDictionary<NSString *, NSArray<NSString *> *> *)metadata;
+- (void)removeTracks:(NSArray<NSString *> *)uris;
 - (void)dismiss;
 @end
 
 @interface SGLikedSearch : NSObject
-- (instancetype)initWithPage:(UIViewController *)page list:(UICollectionView *)list;
+- (instancetype)initWithPage:(UIViewController *)page list:(UICollectionView *)list selection:(SGLikedSelection *)selection;
 - (void)detach;
 @end

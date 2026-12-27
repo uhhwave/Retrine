@@ -7,6 +7,7 @@
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/AnimatedArtwork/SGArtistLogos.h"
+#import "Shared/AnimatedArtwork/SGFanart.h"
 #import "Shared/ArtistProfile/SGArtistProfileStore.h"
 #import "Shared/ListeningStats/ListeningStats.h"
 #import "Shared/AutoMix/AutoMix.h"
@@ -17,6 +18,7 @@
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/WireGuard/SGWGCredentials.h"
+#import "Shared/VitrineDJ/SGDJEleven.h"
 #import "Shared/SponsorBlock/SGSponsorBlockContribute.h"
 #if SG_WIREGUARD
 #import "Shared/WireGuard/SGWGCore.h"
@@ -59,7 +61,7 @@ static void confirmReset(void) {
 // by each service's own name, and keeps the settings.
 static void confirmClearKeychain(void) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.mod.keychain.alert.title", @"Delete saved keys?")
-                                                                  message:[@[SGL(@"settings.mod.keychain.alert.message", @"Removes lyrics and translation keys, the Deezer ARL, and the WireGuard profile and proxy credentials. WireGuard and proxy settings are cleared. Spotify restarts if either connection is active."),
+                                                                  message:[@[SGL(@"settings.mod.keychain.alert.message", @"Retrine removes lyrics and translation keys, the personal fanart.tv key, the Deezer ARL, and the WireGuard profile and proxy credentials. WireGuard and proxy settings are cleared. Spotify restarts if either connection is active."),
                                                                              SGL(@"sponsorblock.clear", @"This also removes all private SponsorBlock IDs. They cannot be recovered.")] componentsJoinedByString:@"\n\n"]
                                                            preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.mod.keychain.action.clear", @"Delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
@@ -68,9 +70,11 @@ static void confirmClearKeychain(void) {
         cleared &= SGGeminiForgetKey();
         cleared &= SGClaudeForgetKey();
         cleared &= SGOpenAIForgetKeys();
+        cleared &= SGDJElevenForget();
         cleared &= SGDeepLForgetKey();
         cleared &= SGSpicyLyricsForgetKey();
         cleared &= SGDeezerForgetKey();
+        cleared &= SGFanartSaveKey(nil);
         cleared &= SGSponsorBlockForgetUserIDs();
         BOOL networkCleared = SGWGForgetAllCredentials();
         cleared &= networkCleared;
@@ -273,7 +277,8 @@ UIViewController *SGAboutPage(void) {
           SGL(@"settings.mod.language.czech", @"Čeština"),
           SGL(@"settings.mod.language.ukrainian", @"Українська"),
           SGL(@"settings.mod.language.polish", @"Polski"),
-          SGL(@"settings.mod.language.italian", @"Italiano")], 0);
+          SGL(@"settings.mod.language.italian", @"Italiano"),
+          SGL(@"settings.mod.language.chinese_traditional", @"繁體中文")], 0);
     language.needsRestart = YES;
     SGModRow *reset = SGWithSymbol(SGEraseRow(SGL(@"settings.mod.reset.title", @"Reset all settings"), nil, ^{ confirmReset(); }), @"trash");
     // Reset all removes the settings; the keys live in the Keychain, which it leaves alone, so this takes them.

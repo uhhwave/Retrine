@@ -29,7 +29,7 @@ static NSString *const kClearChipMarker = @"ClearChip";
 
 // On the chips' view: their collection, found last. On the page: that the sort row and the toggle have been seen, and
 // a failure.
-static char kChipsKey, kSortSeenKey, kViewSeenKey, kFailedKey;
+static char kChipsKey, kSortSeenKey, kViewSeenKey, kFailedKey, kFilterRestoredKey, kLayoutSyncedKey;
 // On the chips' collection: whether a filter of theirs could be cleared at the page's last look. On the list: the
 // identifier of the sort row's control to fire once the list is back at its top.
 static char kClearableKey, kPendingKey;
@@ -41,6 +41,14 @@ BOOL SGRLibraryCompact(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ compact = SGFlag(SGRKeyLibraryHideChips, NO); });
     return compact;
+}
+
+BOOL SGRLibraryKeepFilter(void) {
+    return SGFlag(SGRKeyLibraryKeepFilter, NO);
+}
+
+BOOL SGRLibrarySearchStays(void) {
+    return SGFlag(SGRKeyLibrarySearchStays, NO);
 }
 
 #pragma mark - Spotify's controls
@@ -137,7 +145,7 @@ void SGRLibraryThemeControl(UIView *view) {
     if ([identifier isEqual:SGRLibraryListIdentifier]) SGRLibraryThemeList(view);
     else if ([identifier isEqual:kSortID] || [identifier isEqual:kViewID] || SGRLibraryHeaderAction(identifier))
         themeControl(view, NO, NO);
-    else if ([view isKindOfClass:objc_lookUpClass("_TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView")])
+    else if ([view isKindOfClass:SGClassOnce(objc_lookUpClass("_TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView"))])
         SGRLibraryThemeFilters(view);
 }
 
@@ -173,6 +181,70 @@ static BOOL filterOn(UICollectionView *chips) {
     return NO;
 }
 
+static NSString *shownText(UIView *root);
+static NSString *readOut(UIView *chip);
+
+static NSString *activeFilterTitle(UICollectionView *chips) {
+    for (UICollectionViewCell *cell in chips.visibleCells) {
+        if ([NSStringFromClass(cell.class) containsString:kClearChipMarker]) continue;
+        if (!selectedChip(cell)) continue;
+        NSString *title = SGRLibraryNormalizedFilterTitle(shownText(cell));
+        if (!title.length) title = SGRLibraryNormalizedFilterTitle(readOut(cell));
+        if (title.length) return title;
+    }
+    return nil;
+}
+
+static void recordFilterIfKeeping(UIView *page, UICollectionView *chips, BOOL selected) {
+    if (!SGRLibraryKeepFilter() || !page) return;
+    if (!objc_getAssociatedObject(page, &kFilterRestoredKey)) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (selected) {
+        NSString *title = activeFilterTitle(chips);
+        if (title.length && ![[defaults stringForKey:SGRKeyLibrarySavedFilter] isEqualToString:title]) {
+            [defaults setObject:title forKey:SGRKeyLibrarySavedFilter];
+        }
+    } else if ([defaults objectForKey:SGRKeyLibrarySavedFilter]) {
+        [defaults removeObjectForKey:SGRKeyLibrarySavedFilter];
+    }
+}
+
+void SGRLibraryRestoreSavedFilter(UIView *page, UIView *filters) {
+    if (!SGRLibraryKeepFilter() || !page || !page.window || !filters) return;
+    if (objc_getAssociatedObject(page, &kFilterRestoredKey)) return;
+    UICollectionView *chips = chipsIn(filters);
+    if (!chips || !chips.visibleCells.count) return;
+    if (filterOn(chips)) {
+        objc_setAssociatedObject(page, &kFilterRestoredKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        recordFilterIfKeeping(page, chips, YES);
+        return;
+    }
+    NSString *saved = SGRLibraryNormalizedFilterTitle([NSUserDefaults.standardUserDefaults stringForKey:SGRKeyLibrarySavedFilter]);
+    objc_setAssociatedObject(page, &kFilterRestoredKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!saved.length) return;
+    for (UICollectionViewCell *cell in chips.visibleCells) {
+        if ([NSStringFromClass(cell.class) containsString:kClearChipMarker]) continue;
+        NSString *candidate = shownText(cell) ?: readOut(cell);
+        if (!SGRLibraryFilterMatches(saved, candidate)) continue;
+        NSIndexPath *path = [chips indexPathForCell:cell];
+        id<UICollectionViewDelegate> delegate = chips.delegate;
+        if (!path || ![delegate respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)]) return;
+        __weak UICollectionView *weakChips = chips;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UICollectionView *live = weakChips;
+            id<UICollectionViewDelegate> liveDelegate = live.delegate;
+            if (!live || ![liveDelegate respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)]) return;
+            if (path.section >= live.numberOfSections || path.item >= [live numberOfItemsInSection:path.section]) return;
+            [liveDelegate collectionView:live didSelectItemAtIndexPath:path];
+        });
+        return;
+    }
+}
+
+void SGRLibraryResetSavedFilterRestore(UIView *page) {
+    if (page) objc_setAssociatedObject(page, &kFilterRestoredKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 // A toggle can reload just the chips while the sort controls are scrolled under them.
 void SGRLibraryWatchFilterChanges(UIView *filters) {
     static char selectionKey;
@@ -182,14 +254,17 @@ void SGRLibraryWatchFilterChanges(UIView *filters) {
     if (!SGRObserveLayout(chips, ^(UIView *view) {
         UICollectionView *collection = (id)view;
         if (SGRThemeStyle) themeChips(collection);
+        UIView *band = weakFilters;
+        UIView *page = SGRLibraryPageAbove(band);
+        if (page && band) SGRLibraryRestoreSavedFilter(page, band);
         if (collection.tracking || collection.decelerating ||
             ![collection.indexPathsForVisibleItems containsObject:[NSIndexPath indexPathForItem:0 inSection:0]]) return;
         NSNumber *before = objc_getAssociatedObject(collection, &selectionKey);
         BOOL selected = filterOn(collection);
+        if (selected) recordFilterIfKeeping(page, collection, YES);
         if (before.boolValue == selected) return;
         objc_setAssociatedObject(collection, &selectionKey, @(selected), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        UIView *band = weakFilters;
-        UIView *page = SGRLibraryPageAbove(band);
+        if (!selected) recordFilterIfKeeping(page, collection, NO);
         if (!page || band.hidden || band.alpha < 0.01) return;
         UIScrollView *list = SGRLibraryListIn(page);
         if (SGRThemeStyle) SGRLibraryThemeList(list);
@@ -351,6 +426,9 @@ void SGRLibraryCollectionLaidOut(UICollectionView *view) {
 
 // Clears the filter the way a tap on Spotify's clear chip does: the chips' delegate told the chip was selected.
 static void clearFilter(UIView *page) {
+    if (SGRLibraryKeepFilter()) {
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyLibrarySavedFilter];
+    }
     UICollectionView *chips = chipsIn(filtersOf(page));
     UICollectionViewCell *chip = clearChipIn(chips);
     NSIndexPath *path = chip ? [chips indexPathForCell:chip] : nil;
@@ -362,6 +440,31 @@ static void clearFilter(UIView *page) {
     [delegate collectionView:chips didSelectItemAtIndexPath:path];
 }
 
+// The page remembers which family (grid or not) it last matched Spotify's view to, so a layout chosen in Settings
+// after the page appeared is matched once on its next pass, and one chosen from the menu, which flips the view
+// itself, is not flipped again.
+void SGRLibrarySyncLayoutToggleIfNeeded(UIView *page) {
+    if (!page || !page.window) return;
+    id storedObj = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeyLibraryLayout];
+    if (!SGRLibraryLayoutValid(storedObj)) return;
+    BOOL wantGrid = SGRLibraryLayoutIsGrid(SGRLibraryLayoutFromObject(storedObj));
+    NSNumber *synced = objc_getAssociatedObject(page, &kLayoutSyncedKey);
+    if (synced && synced.boolValue == wantGrid) return;
+    UIView *sort = nil, *toggle = nil;
+    liveControls(page, &sort, &toggle);
+    if (!toggle) return;
+    SGRLibraryView view = currentView(page, sort);
+    if (view == SGRLibraryViewUnknown) return;
+    objc_setAssociatedObject(page, &kLayoutSyncedKey, @(wantGrid), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BOOL isGrid = view == SGRLibraryViewGrid;
+    if (wantGrid == isGrid) return;
+    __weak UIView *weakPage = page;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *owner = weakPage;
+        if (owner) fireRow(owner, kViewID);
+    });
+}
+
 #pragma mark - the menu
 
 static UIImage *symbol(NSString *name) {
@@ -370,6 +473,24 @@ static UIImage *symbol(NSString *name) {
 
 static UIMenu *section(NSArray<UIMenuElement *> *children) {
     return [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:children];
+}
+
+static NSString *layoutTitle(SGRLibraryLayout layout) {
+    switch (layout) {
+        case SGRLibraryLayoutCompact: return SGL(@"settings.library.layout.compact", @"Compact");
+        case SGRLibraryLayoutGrid: return SGL(@"settings.library.menu.grid", @"Grid");
+        case SGRLibraryLayoutSmallGrid: return SGL(@"settings.library.layout.small_grid", @"Small grid");
+        default: return SGL(@"settings.library.menu.list", @"List");
+    }
+}
+
+static NSString *layoutSymbol(SGRLibraryLayout layout) {
+    switch (layout) {
+        case SGRLibraryLayoutCompact: return @"line.3.horizontal";
+        case SGRLibraryLayoutGrid: return @"square.grid.2x2";
+        case SGRLibraryLayoutSmallGrid: return @"square.grid.3x3";
+        default: return @"list.bullet";
+    }
 }
 
 NSArray<UIMenuElement *> *SGRLibraryMenuElements(UIView *page) {
@@ -406,12 +527,23 @@ NSArray<UIMenuElement *> *SGRLibraryMenuElements(UIView *page) {
             NSString *title = toggleName.length ? toggleName : SGL(@"settings.library.menu.change_view", @"Change view");
             [elements addObject:section(@[[UIAction actionWithTitle:title image:symbol(@"square.grid.2x2") identifier:nil handler:flip]])];
         } else {
-            NSMutableArray<UIAction *> *views = [NSMutableArray array];
-            for (SGRLibraryView option = SGRLibraryViewList; option <= SGRLibraryViewGrid; option++) {
-                BOOL grid = option == SGRLibraryViewGrid, current = option == view;
-                UIAction *action = [UIAction actionWithTitle:grid ? SGL(@"settings.library.menu.grid", @"Grid") : SGL(@"settings.library.menu.list", @"List")
-                                                       image:symbol(grid ? @"square.grid.2x2" : @"list.bullet") identifier:nil
-                                                     handler:current ? ^(UIAction *a) {} : flip];
+            BOOL currentlyGrid = view == SGRLibraryViewGrid;
+            SGRLibraryLayout active = SGRLibraryEffectiveLayout(SGRLibraryLayoutStored(), currentlyGrid);
+            NSMutableArray<UIAction *> *views = [NSMutableArray arrayWithCapacity:4];
+            for (SGRLibraryLayout option = SGRLibraryLayoutList; option <= SGRLibraryLayoutSmallGrid; option++) {
+                BOOL current = option == active;
+                BOOL needsToggle = SGRLibraryLayoutIsGrid(option) != currentlyGrid;
+                UIAction *action = [UIAction actionWithTitle:layoutTitle(option)
+                                                       image:symbol(layoutSymbol(option))
+                                                  identifier:nil
+                                                     handler:^(UIAction *a) {
+                    if (current) return;
+                    UIView *owner = weakPage;
+                    if (owner) objc_setAssociatedObject(owner, &kLayoutSyncedKey, @(SGRLibraryLayoutIsGrid(option)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    SGSetInt(SGRKeyLibraryLayout, option);
+                    [NSNotificationCenter.defaultCenter postNotificationName:SGRLibraryLayoutDidChangeNotification object:nil];
+                    if (owner && needsToggle) fireRow(owner, kViewID);
+                }];
                 action.state = current ? UIMenuElementStateOn : UIMenuElementStateOff;
                 [views addObject:action];
             }

@@ -313,7 +313,13 @@ CGFloat SGBarBottomInsetForView(UIView *view, CGFloat *floating) {
         moved = MIN(moved, y + (player ? drop : 0));
     }
     CGFloat height = window.bounds.size.height, safe = view.safeAreaInsets.bottom;
-    if (floating) *floating = MAX(0, height - moved - safe);
+    if (floating) {
+        // Spotify reserves the expanded player in the safe area even when its card drops into
+        // the tab row. The page itself can end above the window bottom at the offline banner.
+        CGFloat foot = SGPlayerBarDrop && !oneRow && top < height ? CGRectGetMaxY(SGFrameIn(view, window)) : height;
+        CGFloat covered = foot - moved;
+        *floating = (moved > top ? covered : MAX(safe, covered)) - safe;
+    }
     return MAX(0, height - top - safe);
 }
 

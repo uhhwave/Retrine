@@ -9,5 +9,5 @@ sed -n '/^static NSArray<NSString \*> \*correctionKeys(/,/^}/p' "$SRC/Redesigned
 xcrun -sdk macosx clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -Wall -I"$SRC" -I"$OUT" \
     "$HERE/check.m" "$SRC/Shared/LyricsSources/LyricsWordMatch.m" "$SRC/Shared/Lyrics/KaraokeTiming.m" \
-    "$SRC/Shared/AdBlock/Protobuf.m" -framework UIKit -framework Foundation -o "$OUT/lyrics-words"
+    "$SRC/Shared/AdBlock/Protobuf.m" -framework UIKit -framework Foundation -framework NaturalLanguage -o "$OUT/lyrics-words"
 "$OUT/lyrics-words"

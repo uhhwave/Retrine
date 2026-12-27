@@ -31,6 +31,7 @@ static SGLyricsRecency sg_askOrder = {.limit = 10}, sg_choiceOrder = {.limit = 2
 // none, and is asked again the next time the menu opens, as is one switched on since.
 @property (nonatomic, strong) NSMutableDictionary<NSString *, id> *answers;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, SGLyricsQuery *> *asking;
+@property (nonatomic, strong) NSMutableSet<NSString *> *unanswered;   // could not say when last asked
 @end
 
 @implementation SGLyricsOfferAsk
@@ -96,13 +97,17 @@ static void askMissing(SGLyricsOfferAsk *ask, NSArray<NSString *> *sources) {
         SGLyricsInvoke(provider, query, ^BOOL { return sg_asks[trackID] == ask; }, ^(SGLyricsResult *result, BOOL failed) {
             if (ask.asking[key] != query) return;
             if (result.karaokeLines.count && !result.provider) result.provider = provider.name;
-            // As in the walk: nothing, while a request failed, may be a busy server rather than no lyrics.
+            // Nothing, while a request failed or was refused, is not "no lyrics".
             SGLog(@"lyrics: %@ offers %lu lines for %@%@", key, (unsigned long)result.karaokeLines.count, trackID,
-                  failed ? @", a request failed on the way; not kept" : @"");
-            if (!failed) ask.answers[key] = result.karaokeLines.count ? result : NSNull.null;
+                  failed ? @", a request failed or was refused; not kept" : @"");
+            if (failed && !result.karaokeLines.count) [ask.unanswered addObject:key];
+            else {
+                [ask.unanswered removeObject:key];
+                ask.answers[key] = result.karaokeLines.count ? result : NSNull.null;
+            }
             [ask.asking removeObjectForKey:key];
             if (sg_asks[trackID] == ask) SGLyricsWordReply(trackID, key, result, failed);
-            offersChanged(trackID);
+            SGLyricsPrepareWords(trackID, result, ^{ offersChanged(trackID); });
         });
     }
 }
@@ -135,6 +140,7 @@ void SGLyricsAskOffers(NSString *trackID) {
         ask.trackID = trackID;
         ask.answers = [NSMutableDictionary dictionary];
         ask.asking = [NSMutableDictionary dictionary];
+        ask.unanswered = [NSMutableSet set];
     }
     askMissing(ask, SGLyricsOrder());
 }
@@ -143,6 +149,15 @@ NSDictionary<NSString *, SGLyricsResult *> *SGLyricsOffersSoFar(NSString *trackI
     SGLyricsOfferAsk *ask = trackID ? SGLyricsCacheGet(sg_asks, &sg_askOrder, trackID) : nil;
     if (asking) *asking = ask.asking.allKeys ?: @[];
     return ask ? offersIn(ask) : @{};
+}
+
+NSDictionary<NSString *, NSString *> *SGLyricsOffersUnanswered(NSString *trackID) {
+    NSMutableDictionary<NSString *, NSString *> *reasons = [NSMutableDictionary dictionary];
+    for (NSString *key in trackID ? sg_asks[trackID].unanswered : nil) {
+        NSString *status = [key isEqualToString:SGSpicyLyricsKey] ? SGSpicyLyricsStatus() : nil;
+        reasons[key] = status ?: SGL(@"settings.lyricssources.offers.unanswered", @"Not answering right now");
+    }
+    return reasons;
 }
 
 id SGLyricsWordOffer(NSString *track, NSString *key, BOOL *pending) {
@@ -251,4 +266,5 @@ void SGLyricsChooseAutomatic(NSString *trackID) {
     }
     SGLog(@"lyrics: pick dropped for %@, back to %@, %lu lines", trackID, automatic.credit, (unsigned long)automatic.lines.count);
     show(trackID, automatic.credit, automatic.lines);
+    SGLyricsNoteSpotifyLines(trackID, nil, nil);   // Spotify's words may have come in while the pick stood
 }

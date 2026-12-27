@@ -12,7 +12,9 @@
 #import "Shared/Player/PlayerState.h"
 #import "Shared/ShaderPort/SGShaderPort.h"
 #import "Core/SGPrefs.h"
+#import "Core/SGPowerMode.h"
 #import "harness-wait.h"
+#import "../shared/placeholder-artwork.m"
 
 NSString *const SGPlayerTransitionEndedNotification = @"spotifyglass.playerTransitionEnded";
 static UIApplicationState harnessAppState = UIApplicationStateActive;
@@ -20,6 +22,7 @@ static BOOL harnessCD;
 #define SGRKeyPlayerCoverCD @"cd"
 #define SGRKeyPlayerAnimatedVisualiser @"visualiser"
 BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:SGRKeyPlayerCoverCD] ? harnessCD : fallback; }
+BOOL SGEnabled(NSString *key) { return SGFlag(key, YES); }
 void SGSetEnabled(NSString *key, BOOL on) {}
 SPTPlayerState *SGPlayerState(void) { return nil; }
 static UIView *inkSource;
@@ -35,6 +38,10 @@ static void resumeCoverAccent(void) {}
 BOOL SGRPlayerTrackHasNoClip(void);
 void SGRPlayerHoldField(void);
 static BOOL fieldHeld(BOOL withoutClip) { return NO; }
+@class SGRArtworkField;
+static BOOL SGRConfigureLyricsField(SGRArtworkField *field) { return NO; }
+static NSInteger SGRActiveLyricsBackground(void) { return 0; }
+static void SGRSyncLyricsBackground(void) {}
 #include "kinds.inc"
 static SGRPlayerBackgroundKind storedNoClip = SGRPlayerBackgroundColours;
 static BOOL stillOn, visualiserOn;
@@ -58,7 +65,7 @@ static int redraws;
 @interface SGRArtworkField : UIView
 @property (nonatomic) BOOL offscreen, motionHeld;
 @property (nonatomic) BOOL artworkMoving, backdropCovered, covered;
-@property (nonatomic) BOOL flows, fluid;
+@property (nonatomic) BOOL flows, fluid, showsBackdrop;
 @end
 @implementation SGRArtworkField
 - (UIWindow *)window { return inScreen ? (UIWindow *)screen : nil; }
@@ -171,6 +178,7 @@ static NSDictionary *sg_shownChoice;
 #define SGAlbumCoverChoice(uri, error) nil
 static NSUInteger sg_begun;
 static BOOL sg_inactive;
+NSNotificationName const SGRNowPlayingArtworkWillResumeNotification = @"artworkWillResume";
 static FollowerDouble *sg_follower;
 
 static int clears, rebuilds, posterReads;
@@ -253,6 +261,7 @@ static UIView *audioCoverCellOf(UIView *tilt) { return tilt.superview; }
 #define sleeveShown (SGRPlayerCoverList().layer.mask == nil)
 static void SGRPlayerRefreshCoverSpin(void) {}
 static void SGRPlayerBackdropLyricsChanged(void) {}
+static void SGRPlayerRefreshControlsBlur(void) {}
 @protocol FixtureVideo
 - (void)refresh;
 @end
@@ -260,6 +269,7 @@ static id<FixtureVideo> SGCustomVideos(void) { return nil; }
 static BOOL skinVideo, landscapeVideo;
 static void SGRPlayerSkinUpdate(void) { skinVideo = SGRPlayerNativeVideoShowing(); }
 static void SGRPlayerLandscapeVideoChanged(void) { landscapeVideo = SGRPlayerNativeVideoShowing(); }
+static BOOL SGRPlayerCinemaShowing(void) { return NO; }
 #include "motion.inc"
 #include "events.inc"
 
@@ -1229,6 +1239,9 @@ static void stillSurvivesBackgroundAndHandover(void) {
     post(UIApplicationDidEnterBackgroundNotification);
     HARNESS_CHECK(sg_motion == stillA && [sg_stillOf isEqualToString:@"id-bg-a"] && clears == 0
                   && !sg_follower.lookup && SGRPlayerCoverHidden());
+    fixtureSleeve.layer.mask = nil;
+    post(SGRNowPlayingArtworkWillResumeNotification);
+    HARNESS_CHECK(sg_motion == stillA && sg_motion.stillImage == coverA && !sleeveShown && !sg_follower.lookup);
     harnessAppState = UIApplicationStateActive;
     post(UIApplicationDidBecomeActiveNotification);
     HARNESS_CHECK(sg_motion == stillA && [sg_stillOf isEqualToString:@"id-bg-a"] && clears == 0 && sg_follower.lookup);
@@ -1343,6 +1356,51 @@ static void stillSurvivesBackgroundAndHandover(void) {
     harnessArtwork = nil;
     harnessArtworkURI = harnessArtworkIdentity = nil;
     HARNESS_CHECK(!showStill() && !sg_motion && !sg_stillOf && !lastClearAnimated);
+
+    harnessArtwork = coverC;
+    harnessArtworkURI = trackC;
+    harnessArtworkIdentity = @"id-bg-c";
+    HARNESS_CHECK(showStill());
+    post(UIApplicationWillResignActiveNotification);
+    harnessAppState = UIApplicationStateBackground;
+    post(UIApplicationDidEnterBackgroundNotification);
+    harnessPlayingURI = kTrack;
+    HARNESS_CHECK(!beginTrack(kTrack) && !sg_motion);
+    harnessArtwork = nil;
+    harnessArtworkURI = harnessArtworkIdentity = nil;
+    post(SGRNowPlayingArtworkWillResumeNotification);
+    SGRPlayerMotionCoverLaidOut();
+    HARNESS_CHECK(sg_motion && sg_motion.stillImage && sg_motion.stillImage != coverC && !sg_stillOf &&
+                  sg_field.covered && !sleeveShown && !sg_follower.lookup);
+    harnessArtwork = coverA;
+    harnessArtworkURI = kTrack;
+    harnessArtworkIdentity = @"id-bg-a";
+    HARNESS_CHECK(showStill() && sg_motion.stillImage == coverA && !sleeveShown && sg_field.covered && !sg_follower.lookup);
+    harnessAppState = UIApplicationStateActive;
+    post(UIApplicationDidBecomeActiveNotification);
+    HARNESS_CHECK(sg_motion.stillImage == coverA && !sleeveShown && sg_field.covered && sg_follower.lookup);
+
+    post(UIApplicationWillResignActiveNotification);
+    harnessAppState = UIApplicationStateBackground;
+    post(UIApplicationDidEnterBackgroundNotification);
+    post(UIApplicationDidReceiveMemoryWarningNotification);
+    harnessArtwork = nil;
+    harnessArtworkURI = harnessArtworkIdentity = nil;
+    post(SGRNowPlayingArtworkWillResumeNotification);
+    HARNESS_CHECK(sg_motion.stillImage && !sg_stillOf && !sleeveShown && !sg_follower.lookup);
+    post(UIApplicationDidReceiveMemoryWarningNotification);
+    HARNESS_CHECK(!sg_motion && !sg_field.covered && sleeveShown);
+    post(SGRNowPlayingArtworkWillResumeNotification);
+    harnessAppState = UIApplicationStateActive;
+    post(UIApplicationDidBecomeActiveNotification);
+    HARNESS_CHECK(sg_motion.stillImage && !sg_stillOf && !sleeveShown && sg_field.covered && sg_follower.lookup);
+    motion_found(kTrack, nil);
+    HARNESS_CHECK(sg_motion.stillImage && !sg_stillOf && !sleeveShown);
+    harnessArtwork = coverB;
+    harnessArtworkURI = kTrack;
+    harnessArtworkIdentity = @"id-bg-b";
+    HARNESS_CHECK(showStill() && sg_motion.stillImage == coverB && [sg_stillOf isEqual:@"id-bg-b"] &&
+                  !sleeveShown && sg_field.covered);
 
     sg_follower.walks = NO;
     stillOn = NO;

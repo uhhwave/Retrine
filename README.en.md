@@ -164,7 +164,7 @@ Retrine’s interface, Retrine Settings, and the **Open in Retrine** Safari exte
 
 | Component | Supported versions |
 |---|---|
-| **Spotify** | Decrypted IPAs of **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, **9.2.6** (release base and primary Pixie target), and **9.2.10** (experimental compatibility). On other versions, the build inspects the IPA to fit Pixie and WireGuard automatically and stops if any check fails. Versions outside the supported list show a warning without blocking launch. |
+| **Spotify** | Decrypted IPAs of **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, **9.2.6**, and **9.2.10** (release base and primary Pixie target). On other versions, the build inspects the IPA to fit Pixie and WireGuard automatically and stops if any check fails. Versions outside the supported list show a warning without blocking launch. |
 | **Redesign & Lock Screen full-screen artwork** | **iOS 26+** |
 | **Spotify’s own look** | iOS 16.1+ |
 | **Live Activity** | iOS 17+ |
@@ -174,7 +174,7 @@ Retrine hooks Spotify’s internal classes, which change between releases, so ve
 
 ## Build it yourself
 
-You need a decrypted Spotify IPA of a supported version. On 9.2.6 the default output is `retrine-<version>-pixie.ipa`, ready to sign with SideStore, Feather, or any certificate signer.
+You need a decrypted Spotify IPA of a supported version. On 9.2.10 the default output is `retrine-<version>-pixie.ipa`, ready to sign with SideStore, Feather, or any certificate signer.
 
 Releases do not include a `.deb` either: injected by hand, the tweak alone misses the app patches required by the redesign (its glass tab bar), Live Activity, background Music Haptics, and Connect’s local discovery. Build the IPA instead.
 
@@ -214,10 +214,10 @@ uv tool install "cyan @ git+https://github.com/asdfzxcvbn/pyzule-rw"
 - **WireGuard:** Included in default IPA builds and requires the exact Go release pinned in `WireGuard/go.mod`. Build with `WIREGUARD=0` to exclude WireGuard and drop the Go requirement.
 - **Clover shaders:** Default builds include shaders adapted from [SpyGdev/Clover](https://github.com/SpyGdev/Clover/tree/c259ed9d9b3ccd7a41011f5e074bc5ec5693838c) (GPL-3.0). Source builds require Rust, Cargo, and the `aarch64-apple-ios` target. Build with `CLOVER=0` to omit Clover and the Rust dependency. Prebuilt kits include Clover.
 
-Place the decrypted `.ipa` in `ipa/` (`Spotify-9.2.6.ipa` is picked first if present; select another with `IPA=`), then run:
+Place the decrypted `.ipa` in `ipa/` (`Spotify-9.2.10.ipa` is picked first if present; select another with `IPA=`), then run:
 
 ```sh
-make release                 # out/retrine-<version>-pixie.ipa on 9.2.6
+make release                 # out/retrine-<version>-pixie.ipa on 9.2.10
 make release PIXIE=0         # without Pixie: out/retrine-<version>.ipa
 make release NO_PLUGINS=1    # remove every app extension
 make install                 # build, sign with your certificate, and install on device
@@ -287,7 +287,7 @@ IPA builds include Pixie’s native download manager by default, including offli
 
 - **9.2.0 & 9.2.2:** Single-track downloads, persistence across restarts, and deletion were verified on device; on 9.2.2 also album downloads, offline playback, and M4A/Ogg export.
 - **9.2.4 & 9.2.6:** Track downloads were verified on device, and on 9.2.6 also cold-restart persistence, offline playback, and export.
-- **9.2.10 (experimental compatibility):** Limit and reservation fields moved behind pointers; the profile and runtime adapter were fitted to that. A download and offline playback in Airplane Mode were checked on a phone; cold-start offline playback and export are not yet checked.
+- **9.2.10 (primary target):** Limit and reservation fields moved behind pointers; the profile and runtime adapter were fitted to that. A download and offline playback in Airplane Mode were checked on a phone; cold-start offline playback and export are not yet checked.
 - Long-term offline license renewal remains unverified.
 
 Supported builds and limitations: [docs/pixie.md](docs/pixie.md)

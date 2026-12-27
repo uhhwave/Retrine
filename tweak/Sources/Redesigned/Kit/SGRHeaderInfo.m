@@ -1,6 +1,7 @@
 // The header's text and controls, the redesign's own. Laid out top down from where the content has to start
 // for its bottom to sit SGRHeaderInfoBottom above the view's.
 #import "Core/SGCore.h"
+#import "Shared/ArtistProfile/SGArtistAIBadge.h"
 #import "SGRHeaderInfo.h"
 #import "SGRHeroVeil.h"
 #import "SGRBarTitle.h"
@@ -311,6 +312,7 @@ static UIView *fullBleedBehind(UIView *info) {
 
 @implementation SGRHeaderInfo {
     UILabel *_title, *_creator, *_length, *_about;
+    UIButton *_aiBadge;
     UIView *_logo, *_titleTarget;
     UIContextMenuInteraction *_logoMenu;
     UIImageView *_logoPixels;
@@ -453,7 +455,10 @@ static UIView *fullBleedBehind(UIView *info) {
     if (!_themed && palette) [self sgr_updateHeroStatus];
     _themed = palette != nil;
     [self sgr_styleLogo:palette];
+    if (_play.cutOut) [self sgr_fillPlay];
+    [_play refreshInk];
     if (self.artistControls) {
+        if (_aiBadge) _aiBadge.tintColor = palette.primary ?: SGRPrimary();
         _trailing.onGlyphColor = palette.accent;
         [_trailing refreshSymbolTint];
         if (_leadingOwn) [_shuffle refreshSymbolTint];
@@ -504,8 +509,17 @@ BOOL SGRCoverBesideEligible(UIView *space) {
 
 // The stacked title's: the artist's Large Title (largeTitle) or Title 2, capped with the rest.
 - (UIFont *)sgr_stackedTitleFont {
-    return _largeTitle ? SGCategoryCappedFont(UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryAccessibilityExtraLarge)
-                       : infoFont(SGRInfoTitle);
+    if (!_largeTitle) return infoFont(SGRInfoTitle);
+    UIFont *base = SGCategoryCappedFont(UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryAccessibilityExtraLarge);
+    if (!_title.text.length) return base;
+    UIFontDescriptor *serif = [base.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignSerif];
+    if (!serif) return base;
+    UIFontDescriptor *italic = [serif fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitBold | UIFontDescriptorTraitItalic];
+    UIFont *face = [UIFont fontWithDescriptor:italic ?: serif size:base.pointSize] ?: base;
+    CGFloat width = [_title.text sizeWithAttributes:@{NSFontAttributeName:face}].width;
+    CGFloat target = 5 * face.pointSize;
+    if (width <= 0 || width >= target) return face;
+    return [face fontWithSize:round(face.pointSize * MIN(1.35, target / width))];
 }
 
 - (void)sgr_besideTypography:(BOOL)beside traits:(UITraitCollection *)traits {
@@ -570,14 +584,15 @@ BOOL SGRCoverBesideEligible(UIView *space) {
     CGFloat side = MIN(maximumCover, available.size.width * coverShare);
     if (fitHeight) side = MIN(side, available.size.height);
     CGFloat column = available.size.width - side - gap;
-    CGFloat extra = ((!more.hidden && more) ? SGRGlassCircleSize : 0) +
-                    ((!download.hidden && download) ? SGRGlassCircleSize : 0);
-    CGFloat rowWidth = MAX(kPlayWidth, [_play sgr_width]) + 2 * (SGRActionHeight + kRowSpacing);
-    if (_download && !_download.hidden) rowWidth += SGRActionHeight + kRowSpacing;
-    if (extra) rowWidth += kRowSpacing + extra;
-    CGFloat content = [self sgr_contentHeightForTextWidth:MAX(0, column)];
-    BOOL beside = eligible && side > 0 && column >= rowWidth &&
-        content <= side && side <= available.size.height;
+    BOOL beside = eligible && side > 0 && side <= available.size.height;
+    if (beside) {
+        CGFloat extra = ((!more.hidden && more) ? SGRGlassCircleSize : 0) +
+                        ((!download.hidden && download) ? SGRGlassCircleSize : 0);
+        CGFloat rowWidth = MAX(kPlayWidth, [_play sgr_width]) + 2 * (SGRActionHeight + kRowSpacing);
+        if (_download && !_download.hidden) rowWidth += SGRActionHeight + kRowSpacing;
+        if (extra) rowWidth += kRowSpacing + extra;
+        beside = column >= rowWidth && [self sgr_contentHeightForTextWidth:column] <= side;
+    }
     if (!beside && _besideFonts) [self sgr_besideTypography:NO traits:space.traitCollection];
     _beside = beside;
     if (beside) {
@@ -881,6 +896,7 @@ BOOL SGRCoverBesideEligible(UIView *space) {
 - (BOOL)showTitle:(NSString *)title creator:(NSString *)creator length:(NSString *)length about:(NSString *)about {
     BOOL changed = NO;
     changed |= setText(_title, title);
+    if (changed && _largeTitle && !_besideFonts) _title.font = [self sgr_stackedTitleFont];
     changed |= setText(_creator, creator);
     changed |= setText(_length, length);
     if (changed) {
@@ -1145,12 +1161,12 @@ BOOL SGRCoverBesideEligible(UIView *space) {
     if (_leadingOwn) shuffle = nil;
     else if (shuffle) [_shuffle feedFrom:shuffle];
     if (play) {
-        if (playColor && playInPageColour()) _play.contentColor = playColor;
+        // A reused header can lose its page color while the next artwork loads.
+        _play.contentColor = playColor && playInPageColour() ? playColor : nil;
         // The accent as it is now: Automatic moves it with the page.
         if (_play.cutOut) [self sgr_fillPlay];
         [_play feedFrom:play];
     }
-    // Another of Spotify's buttons in the trailing place (save becoming download once the playlist is saved) is
     // a crossfade, a change of what the button is rather than a move.
     if (trailing && _trailing.source && trailing != _trailing.source && !_trailing.hidden && self.window) {
         [UIView transitionWithView:_trailing duration:SGRCrossfade options:UIViewAnimationOptionTransitionCrossDissolve
@@ -1320,6 +1336,32 @@ BOOL SGRCoverBesideEligible(UIView *space) {
     return _barClip && self.layer.mask == _barClip && CGRectGetMaxY(rect) <= CGRectGetMinY(_barClip.frame);
 }
 
+- (void)setShowsArtistAI:(BOOL)show {
+    if (_showsArtistAI == show) return;
+    _showsArtistAI = show;
+    if (show) {
+        UIButtonConfiguration *style = UIButtonConfiguration.tintedButtonConfiguration;
+        style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        style.contentInsets = NSDirectionalEdgeInsetsMake(3, 8, 3, 8);
+        style.imagePadding = 3;
+        style.image = [UIImage systemImageNamed:@"sparkles" withConfiguration:
+            [UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightSemibold]];
+        style.attributedTitle = [[NSAttributedString alloc] initWithString:SGL(@"artist.ai.badge", @"AI")
+            attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12 weight:UIFontWeightBold]}];
+        _aiBadge = [UIButton buttonWithConfiguration:style primaryAction:nil];
+        _aiBadge.tintColor = SGRPrimary();
+        _aiBadge.userInteractionEnabled = NO;
+        _aiBadge.accessibilityTraits = UIAccessibilityTraitStaticText;
+        _aiBadge.accessibilityIdentifier = SGKeyArtistAIBadge;
+        [_aiBadge sizeToFit];
+        [self addSubview:_aiBadge];
+    } else {
+        [_aiBadge removeFromSuperview];
+        _aiBadge = nil;
+    }
+    [self setNeedsLayout];
+}
+
 - (CGFloat)sgr_textAboveRow:(CGFloat)text {
     CGFloat height = 0;
     UILabel *previous = nil;
@@ -1327,6 +1369,7 @@ BOOL SGRCoverBesideEligible(UIView *space) {
         if (label.hidden) continue;
         if (previous) height += [self sgr_gapAfter:previous text:text];
         height += ceil([self sgr_sizeOf:label width:text].height);
+        if (label == _title && _aiBadge) height += SGRGrid + _aiBadge.bounds.size.height;
         previous = label;
     }
     if (previous) height += kRowAbove;
@@ -1512,6 +1555,13 @@ BOOL SGRCoverBesideEligible(UIView *space) {
             _titleTarget.frame = target;
         }
         y += height;
+        if (label == _title && _aiBadge) {
+            y += SGRGrid;
+            CGSize badge = _aiBadge.bounds.size;
+            CGFloat x = atLeading ? (rtl ? inset + text - badge.width : inset) : round((width - badge.width) / 2);
+            _aiBadge.frame = CGRectMake(x, y, badge.width, badge.height);
+            y += badge.height;
+        }
         previous = label;
     }
     if (paired) {

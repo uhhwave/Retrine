@@ -198,8 +198,7 @@ static SGRHomeScrollMeter *sg_meter;
 static BOOL isHomeTab(UIViewController *page) {
     NSNumber *answer = objc_getAssociatedObject(page, &kHomeTabKey);
     if (answer) return answer.boolValue;
-    static Class funkis;
-    if (!funkis) funkis = NSClassFromString(@"_TtC19Home_FunkisPageImpl20FunkisViewController");
+    Class funkis = SGClassOnce(NSClassFromString(@"_TtC19Home_FunkisPageImpl20FunkisViewController"));
     BOOL home = NO;
     for (UIViewController *parent = page.parentViewController; parent && !home; parent = parent.parentViewController) {
         home = [parent isKindOfClass:funkis];

@@ -8,6 +8,7 @@
 #import "../album-covers/automatic-stills.h"
 #import "PlayerCoverCD.h"
 #import "Core/SGGlass.h"
+#import "Core/SGPowerMode.h"
 
 static __weak UIView *sg_card, *sg_barArt, *sg_cover, *sg_proxy;
 static UIImage *sg_art;
@@ -53,7 +54,13 @@ CGRect SGRNowPlayingArtworkFrameIn(UIView *host, CGFloat *radius) {
     if (radius) *radius = sg_barArt.layer.cornerRadius;
     return [host convertRect:sg_barArt.bounds fromView:sg_barArt];
 }
+static __weak UIView *sg_header;
+static NSUInteger sg_coverReads;
+UIView *SGRPlayerOpeningHeaderIn(UIView *host) {
+    return [sg_header isDescendantOfView:host] ? sg_header : nil;
+}
 CGRect SGRPlayerCoverFrameIn(UIView *host) {
+    sg_coverReads++;
     return sg_cover.window ? [host convertRect:sg_cover.bounds fromView:sg_cover] : CGRectNull;
 }
 void SGRPlayerSetCoverHidden(BOOL hidden) {
@@ -69,6 +76,7 @@ CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) {
 static CGFloat sg_coverScale = 1;
 CGFloat SGRPlayerCoverScale(void) { return sg_coverScale; }
 CGFloat SGRPlayerCoverRadius(void) { return 12; }
+CGFloat SGRPlayerCoverRadiusFor(CGFloat side, BOOL thumbnail) { return thumbnail ? 8 : 12 * sg_coverScale; }
 BOOL SGRPlayerMotionShowing(void) { return NO; }
 BOOL SGRPlayerSkinShowing(void) { return NO; }
 BOOL SGRPlayerCoverHidden(void) { return sg_stage; }
@@ -91,11 +99,15 @@ CGRect SGRPlayerOpeningCoverIn(UIView *host) {
     return CGRectMake(57, 130, 276, 276);
 }
 BOOL SGRPlayerBackdropShowing(void) { return NO; }
+CALayer *SGRPlayerMorphBackdrop(UIView *container, CGFloat *feather) { return nil; }
 NSNotificationName const SGCurrentArtworkDidChange = @"morph.artwork";
 UIImage *SGCurrentArtwork(void) { return sg_art; }
 const CGFloat SGRRadiusArtwork = 12;
 BOOL SGRReduceMotion(void) { return sg_reduced; }
 BOOL SGRedesignedUI(void) { return YES; }
+UIColor *SGColorRGB(NSInteger rgb) {
+    return [UIColor colorWithRed:((rgb >> 16) & 255) / 255.0 green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1];
+}
 BOOL SGRedesignAvailable(void) { return getenv("MORPH_LEGACY") == NULL; }
 UIVisualEffect *SGRGlassEffect(void) { return SGGlassEffect(); }
 static __weak UIView *sg_pane;
@@ -113,6 +125,7 @@ void SGRRestoreInlineGlass(void) { sg_pane.hidden = NO; }
 BOOL SGHidden(NSString *key) { return getenv("MORPH_MUSIC") && strcmp(getenv("MORPH_MUSIC"), "1") == 0; }
 static BOOL sg_pullUp = YES;
 BOOL SGEnabled(NSString *key) {
+    if ([key isEqual:SGKeyOptimizeLowPower]) return NO;
     HARNESS_CHECK([key isEqualToString:@"spotifyglass.redesign.player.pullUp"]);
     return sg_pullUp;
 }

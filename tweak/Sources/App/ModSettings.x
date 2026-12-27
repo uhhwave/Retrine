@@ -12,6 +12,7 @@
 #import <os/lock.h>
 #import <stdatomic.h>
 #import "Core/SGCore.h"
+#import "Core/SGPowerMode.h"
 #import "Settings/SGPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Settings/SGModPage.h"
@@ -21,6 +22,9 @@
 #import "Native/Album/Album.h"
 #import "Native/Artist/Artist.h"
 #import "Redesigned/Home/Home.h"
+#import "Redesigned/Kit/SGRAccent.h"
+#import "Redesigned/Pages/SGRDrawer.h"
+#import "Settings/SGPageTheme.h"
 #import "Redesigned/Player/Player.h"
 #import "Redesigned/Player/PlayerBackgroundSheet.h"
 #import "Redesigned/Player/PlayerTrackMotion.h"
@@ -46,6 +50,7 @@
 #endif
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/AppBackground/SGParticles.h"
 #import "Shared/LockScreenLyrics/LockScreenLyrics.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
@@ -60,6 +65,7 @@
 #endif
 #import "App/About/About.h"
 #import "App/Onboarding/Onboarding.h"
+#import "App/RootHeader.h"
 #import "Redesigned/Album/Album.h"
 #import "Redesigned/Artist/Artist.h"
 #import "Redesigned/Playlist/Playlist.h"
@@ -111,6 +117,14 @@ static inline BOOL isTrackedList(UICollectionView *list) {
 }
 
 // Each part of Spotify on a tile of its own color, as Settings lists its own, so a row is found by its color.
+static BOOL lastOptimized;
+static void refreshOptimizedMode(void) {
+    BOOL active = SGOptimizedModeActive();
+    if (lastOptimized == active) return;
+    lastOptimized = active;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGOptimizedModeDidChange object:nil];
+}
+
 static SGModRow *pageRow(NSString *title, NSString *symbol, UIColor *color, UIViewController *(^page)(void)) {
     return SGWithTile(SGPageRow(title, page), symbol, color);
 }
@@ -158,9 +172,10 @@ static NSArray *canonicalPlace(NSArray *place) {
     else if (([root isEqual:@"page.albums.redesigned"] && [child isEqual:SGRKeyBarMotion]) ||
              ([root isEqual:@"page.player.redesigned"] && child &&
               [@[SGRKeyNavbarMinimize, SGRKeyNavbarExpandOnScrollUp, SGRKeyBarInlineConnect, SGRKeyBarInlineArtist,
-                 SGRKeyBarArtists, SGRKeyBarTrackDepth, SGRKeyBarNextButton, SGRKeyBarCompact, SGRKeyBarArtworkShape,
+                 SGRKeyBarArtists, SGRKeyBarTrackDepth, SGRKeyBarControls, SGRKeyBarInlineControls, SGRKeyBarInlineTrackDepth,
+                 SGRKeyBarCompact, SGRKeyBarArtworkShape,
                  SGRKeyBarMotion, SGRKeyMiniTintMode, SGRKeyMiniTint, SGRHideBarConnect, SGRHideBarProgress,
-                 SGHideListeningBanner, SGRBarAddFlag] containsObject:child]))
+                 SGHideListeningBanner] containsObject:child]))
         prefix = @[@"page.tabbar.redesigned"];
     else if ([root isEqual:@"page.ads"] && child &&
              [@[@"page.sponsorblock", SGKeyTrimSilence, SGKeyTrimSilenceSaved, SGKeyEpisodeStep] containsObject:child])
@@ -232,6 +247,16 @@ static NSArray *canonicalPlace(NSArray *place) {
 @end
 #endif
 
+@interface SGRootSettingsPage : SGModPage
+@end
+@implementation SGRootSettingsPage
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    [self leadWithPreview:[SGRootHeader new] below:nil];
+}
+- (BOOL)previewStays { return NO; }
+@end
+
 static UIViewController *modSettingsPage(void) {
     // Opening the page is the only thing that asks; the cache keeps it to once every six hours.
     SGCheckForUpdate(NO);
@@ -254,13 +279,28 @@ static UIViewController *modSettingsPage(void) {
         SGL(@"settings.tabbar.reset.title", @"Use Spotify's order"), SGL(@"settings.tabbar.use_spotify_tabs.title", @"Use Spotify's tabs"),
         SGL(@"settings.tabbar.old_mini", @"Now playing bar"), nil];
     if (SGBelowiOS26() && SGRedesignedUIStored()) [tabs addObject:SGL(@"settings.tabbar.lens_accent.title", @"Tabs in the accent")];
+    NSArray<NSString *> *layouts = SGLayoutChoiceNames();
+    SGModRow *layout = pageRow(SGL(@"settings.home.layout.title", @"App layout"), @"rectangle.grid.2x2.fill", look,
+        ^UIViewController *{ return SGLayoutChoicePage(NO); });
+    layout.visible = ^BOOL { return SGRedesignedUIStored(); };
+    layout.value = ^NSString *{ return layouts[SGRStoredLayout()]; };
+    SGModRow *power = SGSwitchRow(SGL(@"settings.main.optimized.title", @"Optimized mode"),
+        SGL(@"settings.main.optimized.detail", @"Reduce visual effects when your device warms up or enters Low Power Mode. Music and synced lyrics keep playing."),
+        SGKeyOptimizeLowPower);
+    power.changed = ^(BOOL on) { refreshOptimizedMode(); };
+    SGWithTile(power, @"battery.75percent", look);
     [sections addObject:SGNotedSection(SGL(@"settings.main.look.header", @"Look & navigation"), @[
         SGRedesignedUIRow(),
+        foundBy(layout, SGRKeyHomeLayout, [layouts componentsJoinedByString:@" "]),
         foundByLook(looked, pageRow(SGL(@"settings.main.appearance.title", @"Appearance"), @"paintpalette.fill", look, ^UIViewController *{ return SGAppearancePage(); }),
                 @"appearance",
-                SGL(@"settings.search.appearance.keywords", @"theme colour color typeface font amoled black dark icon")),
+                [@[SGL(@"settings.search.appearance.keywords", @"theme colour color typeface font amoled black dark icon"),
+                   SGL(@"settings.search.appearance.everywhere.keywords", @"typeface font app icon"),
+                   SGL(@"settings.appearance.accent_color.title", @"Accent color"),
+                   SGL(@"settings.appicon.title", @"App icon")] componentsJoinedByString:@" "]),
         foundByLook(looked, pageRow(SGL(@"settings.tabbar.combined", @"Tab bar & mini player"), @"rectangle.bottomthird.inset.filled", look, ^UIViewController *{ return SGNavbarPage(); }),
                 @"tabbar", [tabs componentsJoinedByString:@" "]),
+        SGAppliesAtOnce(power),
     ], SGRestartNote)];
 
     // Each row opens the screen settings of the look currently selected.
@@ -341,7 +381,6 @@ static UIViewController *modSettingsPage(void) {
                                         SGL(@"settings.audioeffects.ambient.sound", @"Sound"), [SGDSPAmbientSoundNames() componentsJoinedByString:@" "]]
                                          componentsJoinedByString:@" "]);
     audioEffects.value = ^NSString *{ return SGDSPSummary(); };
-    // AutoMix sets Spotify's own Automix and Crossfade, which its player does under either look.
     SGModRow *autoMix = foundBy(pageRow(SGL(@"settings.main.automix.title", @"AutoMix"), @"arrow.triangle.merge", SGColorRGB(0xF05D6C), ^UIViewController *{ return SGAutoMixSettingsPage(); }),
                                 namedFor(@"automix"),
                                 SGL(@"settings.search.automix.keywords", @"automix crossfade gapless transition mix"));
@@ -451,7 +490,7 @@ static UIViewController *modSettingsPage(void) {
             flags,
             mod,
     ])];
-    SGModPage *page = [[SGModPage alloc] initWithTitle:@"Retrine" intro:nil sections:sections footer:nil];
+    SGModPage *page = [[SGRootSettingsPage alloc] initWithTitle:@"Retrine" intro:nil sections:sections footer:nil];
     page.tiles = YES;
     page.searchable = YES;
     SGSettingsIndexMovesWith(page, ^NSArray *(NSArray *place) { return canonicalPlace(place); });
@@ -469,6 +508,7 @@ static UIViewController *modSettingsPage(void) {
 // drawn like the drawer's own rows: no chevron, icon and title 4pt further in.
 @interface SGModSettingsRow : UIControl
 @property (nonatomic) BOOL drawer;
+@property (nonatomic, weak) UIView *drawerPage;
 - (void)trackForList:(UICollectionView *)list;
 - (void)untrack;
 @end
@@ -536,6 +576,13 @@ static UIViewController *modSettingsPage(void) {
     [self untrack];
 }
 
+- (void)drawerChanged:(NSNotification *)note {
+    BOOL accent = [note.name isEqual:SGRAccentDidChangeNotification];
+    if (!accent && self.drawerPage) SGRDrawerPage(self.drawerPage);
+    if (self.superview) SGRDrawerList((UICollectionView *)self.superview, accent);
+    SGRDrawerEntry(self, _icon, _title, accent);
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     _title.font = SGSpotifyListFont();
@@ -548,10 +595,15 @@ static UIViewController *modSettingsPage(void) {
     _chevron.center = CGPointMake(rtl ? 18 : width - 18, height / 2);
     _chevron.transform = CGAffineTransformMakeScale(rtl ? -1 : 1, 1);
     _chevron.hidden = self.drawer;
+    if (self.drawer && SGRedesignedUI()) SGRDrawerEntry(self, _icon, _title, NO);
 }
 
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];
+    if (self.drawer && SGRedesignedUI()) {
+        _title.alpha = _icon.alpha = highlighted ? 0.5 : 1;
+        return;
+    }
     self.alpha = highlighted ? 0.5 : 1;
 }
 
@@ -675,24 +727,35 @@ static Class sg_drawerList;
 
 // Spotify can take the list's subviews away and fill it again while keeping the list itself, so a
 // row that has lost its place is put back rather than a second one made.
-static void attachDrawerRow(UICollectionView *list) {
+static SGModSettingsRow *attachDrawerRow(UICollectionView *list) {
     SGModSettingsRow *row = objc_getAssociatedObject(list, &kRowKey);
     if (!row) {
         row = [[SGModSettingsRow alloc] initWithFrame:CGRectZero];
         row.drawer = YES;
+        if (SGRedesignedUI()) {
+            for (NSString *name in @[SGRAccentDidChangeNotification, SGPageThemeDidChange,
+                                    UIAccessibilityReduceTransparencyStatusDidChangeNotification,
+                                    UIAccessibilityDarkerSystemColorsStatusDidChangeNotification])
+                [NSNotificationCenter.defaultCenter addObserver:row selector:@selector(drawerChanged:) name:name object:nil];
+        }
         [row trackForList:list];
         objc_setAssociatedObject(list, &kRowKey, row, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (row.superview != list) [list addSubview:row];
+    return row;
 }
 
 %hook _TtC23SideDrawer_ListPageImpl18ListViewController
 - (void)viewDidLayoutSubviews {
     %orig;
-    SGForEachView(((UIViewController *)self).view, ^(UIView *v) {
+    UIView *root = ((UIViewController *)self).view;
+    if (SGRedesignedUI()) SGRDrawerPage(root);
+    SGReconcileParticlePage(root);
+    SGForEachView(root, ^(UIView *v) {
         if (![v isKindOfClass:UICollectionView.class] || !SGClassNamed(v.class, @"SideDrawerListCollectionView")) return;
         sg_drawerList = v.class;
-        attachDrawerRow((UICollectionView *)v);
+        SGModSettingsRow *row = attachDrawerRow((UICollectionView *)v);
+        if (SGRedesignedUI()) row.drawerPage = root;
     });
 }
 %end
@@ -705,15 +768,22 @@ static void attachDrawerRow(UICollectionView *list) {
     %orig;
     BOOL drawer = sg_drawerList && [self isKindOfClass:sg_drawerList];
     if (!drawer && !isTrackedList(self)) return;
-    if (drawer) attachDrawerRow(self);
-    SGModSettingsRow *row = objc_getAssociatedObject(self, &kRowKey);
+    SGModSettingsRow *row = drawer ? attachDrawerRow(self) : objc_getAssociatedObject(self, &kRowKey);
     if (!row) return;
     if (row.superview != self) [self addSubview:row];
     placeRow(self, row);
+    if (row.drawer && SGRedesignedUI()) SGRDrawerList(self, NO);
 }
 %end
 
 %ctor {
+    lastOptimized = SGOptimizedModeActive();
+    for (NSString *name in @[NSProcessInfoPowerStateDidChangeNotification, NSProcessInfoThermalStateDidChangeNotification,
+                             UIApplicationDidBecomeActiveNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            dispatch_async(dispatch_get_main_queue(), ^{ refreshOptimizedMode(); });
+        }];
+    }
     if (!SGRedesignedUI()) SGRLibraryRestorePinLayout();
     SGWarmSigningProfile();
     sg_drawerList = SGFileprivateViewClass("_TtC23SideDrawer_ListPageImplP33_EC26843CE7F7B34D401C435D0D00839328SideDrawerListCollectionView", UICollectionView.class);

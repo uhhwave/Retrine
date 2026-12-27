@@ -6,10 +6,13 @@
 #import "Shared/VitrineDJ/VitrineDJ.h"
 #import "NowPlayingExtras.h"
 #import "PlayerVoice.h"
+#import "SpeedPitch.h"
+#import "VoiceLevels.h"
 
 // Spotify resolves some titles and covers by the original URI, not the projected metadata.
 static NSHashTable<UIView *> *sMarquees, *sPages;
-static NSHashTable<UIImageView *> *sCovers;
+static NSHashTable<UIView *> *sCovers;
+static const double kGrows = 0.25;   // how much the player's circle grows with the loudest voice
 static __weak UIView *sBar;
 static char kOriginalKey;
 
@@ -59,31 +62,50 @@ static void rewrite(UIView *marquee) {
 }
 %end
 
-@interface SGPlayerVoiceCover : UIImageView <SGAlbumCoverPresentation>
+@interface SGPlayerVoiceCover : UIView <SGAlbumCoverPresentation>
 @end
 @implementation SGPlayerVoiceCover
 @end
 
-static void coverIn(UIView *place, const void *key) {
+// The circle in the player moves with the voice, as Spotify's own does: the clip's loudness is known, so Core Animation has all of it at once.
+static void move(UIView *cover) {
+    NSData *levels = SGPlayerVoiceLevels();
+    CALayer *layer = cover.subviews.firstObject.layer;
+    if (!levels.length || !layer || UIAccessibilityIsReduceMotionEnabled()) return;
+    NSMutableArray *scales = [NSMutableArray arrayWithCapacity:levels.length + 1];
+    for (NSUInteger i = 0; i < levels.length; i++) [scales addObject:@(1 + kGrows * MIN(((const uint8_t *)levels.bytes)[i] / 255.0 / 0.33, 1))];   // 0.33: where Spotify's circle is full
+    [scales addObject:@1];
+    CAKeyframeAnimation *animation = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    animation.values = scales;
+    animation.duration = levels.length * kSGVoiceLevelLength;
+    animation.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil] - SGPlayerSaid();
+    [layer addAnimation:animation forKey:@"voice"];
+}
+
+static void coverIn(UIView *place, const void *key, BOOL moves) {
     UIView *holder = SGFindIdentifier(place, @"Encore.ImageView", key);
     if (!holder) return;
-    for (UIImageView *cover in sCovers) if (cover.superview == holder) {
+    for (UIView *cover in sCovers) if (cover.superview == holder) {
         if (holder.subviews.lastObject != cover) [holder bringSubviewToFront:cover];
         return;
     }
-    UIImageView *cover = [[SGPlayerVoiceCover alloc] initWithImage:SGPlayerVoiceArtwork()];
-    SGAlbumCoverMarkOwnedImageView(cover);
-    cover.frame = holder.bounds;
+    UIView *cover = [[SGPlayerVoiceCover alloc] initWithFrame:holder.bounds];
+    UIImageView *picture = [[UIImageView alloc] initWithImage:SGPlayerVoiceArtwork()];
+    SGAlbumCoverMarkOwnedImageView(picture);
+    picture.frame = cover.bounds;
+    picture.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    picture.contentMode = UIViewContentModeScaleAspectFill;
+    [cover addSubview:picture];
     cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    cover.contentMode = UIViewContentModeScaleAspectFill;
     cover.clipsToBounds = YES;
     [holder addSubview:cover];
     [sCovers addObject:cover];
+    if (moves) move(cover);
 }
 
 static void coverBar(void) {
     static char kCardKey, kImageKey;
-    coverIn(SGFindIdentifier(sBar, @"SPTNowPlayingBar", &kCardKey), &kImageKey);
+    coverIn(SGFindIdentifier(sBar, @"SPTNowPlayingBar", &kCardKey), &kImageKey, NO);
 }
 
 static void coverPages(void) {
@@ -94,7 +116,7 @@ static void coverPages(void) {
         for (UIView *page in sPages.allObjects) {
             UIView *list = page.superview;
             if (list && !page.hidden && CGRectContainsPoint(page.frame, CGPointMake(CGRectGetMidX(list.bounds), CGRectGetMidY(list.bounds)))) {
-                coverIn(page, &kImageKey);
+                coverIn(page, &kImageKey, YES);
             }
         }
     });
@@ -117,7 +139,7 @@ static void coverPages(void) {
 - (void)prepareForReuse {
     %orig;
     if (!SGPlayerVoice()) return;
-    for (UIImageView *cover in sCovers.allObjects) if ([cover isDescendantOfView:(UIView *)self]) [cover removeFromSuperview];
+    for (UIView *cover in sCovers.allObjects) if ([cover isDescendantOfView:(UIView *)self]) [cover removeFromSuperview];
     coverPages();
 }
 %end
@@ -138,10 +160,13 @@ static void coverPages(void) {
             coverBar();
             coverPages();
         } else {
-            for (UIImageView *cover in sCovers.allObjects) [cover removeFromSuperview];
+            for (UIView *cover in sCovers.allObjects) [cover removeFromSuperview];
         }
         UIImage *image = SGPlayerVoice() ? SGPlayerVoiceArtwork() : nil;
         NSDictionary *extras = image ? @{MPMediaItemPropertyArtwork: [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size requestHandler:^(CGSize size) { return image; }]} : nil;
         SGNowPlayingSetExtras(@"voice", extras, image ? @"DJ" : nil);
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerVoiceDidBeginNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        for (UIView *cover in sCovers.allObjects) for (UIView *page in sPages.allObjects) if ([cover isDescendantOfView:page]) move(cover);
     }];
 }

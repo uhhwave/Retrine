@@ -36,6 +36,8 @@ extern NSNotificationName const SGLyricsRomanisedDidChangeNotification;
 // reads the same. With Japanese reading set to Hiragana, only tokens holding kanji change. `japanese` reads kanji the Japanese way, for a song SGLyricsLooksJapanese says is
 // (a line of kanji alone would read as Chinese). Safe off the main thread, and kept per text.
 NSString *SGLyricsRomanised(NSString *text, BOOL japanese);
+// Always Latin romaji/pinyin regardless of the Hangul/hiragana display preferences, for cross-script title matching.
+NSString *SGLyricsRomanisedLatin(NSString *text, BOOL japanese);
 // Whether any of the lines has kana in it.
 @class SGKaraokeLine;
 BOOL SGLyricsLooksJapanese(NSArray<SGKaraokeLine *> *lines);
@@ -114,6 +116,7 @@ typedef NS_ENUM(NSUInteger, SGKaraokeAlign) {
     SGKaraokeAlignTrailing,
 };
 
+@class SGKaraokePiece;
 // Times in milliseconds from the start of the track.
 // Provider clocks beyond a day are not usable song timing.
 static const NSInteger SGKaraokeMaxTimeMs = 86400000;
@@ -123,6 +126,8 @@ static const NSInteger SGKaraokeMaxTimeMs = 86400000;
 // Set when nothing separates the word from the one before it, as between Japanese, Chinese or Korean
 // syllables: the line lays it flush instead of leaving a space for a word break that is not there.
 @property (nonatomic) BOOL joined;
+// The source's timed pieces run together into the word (SGKaraokePieceLine), nil for a word that came whole. Not saved.
+@property (nonatomic, copy) NSArray<SGKaraokePiece *> *pieces;
 @end
 
 // A copy shares the words, the backing and the pronunciation, which nothing changes once a line is
@@ -160,6 +165,9 @@ static const NSInteger SGKaraokeMaxTimeMs = 86400000;
 @property (nonatomic) BOOL translationMade;
 // The pronunciation was written by an AI service asked from the lyrics' menu, not given by the lyrics' source.
 @property (nonatomic) BOOL pronunciationMade;
+// The line as its source gave it, where a word was swapped for a clean track or a lost space put back; nil for every other.
+// A translation saved for either text is the line's.
+@property (nonatomic, copy) NSString *givenText;
 @end
 
 // The line as one string, a space between the words that are not joined.
@@ -175,6 +183,11 @@ NSString *SGLyricsShownTranslation(SGKaraokeLine *line);
 BOOL SGLyricsTranslationMatches(NSString *language, NSString *wanted);
 // Any top-level line has a nonempty stored translation, even whitespace or repeated original text.
 BOOL SGLyricsHasTranslations(NSArray<SGKaraokeLine *> *lines);
+// "en" of "en-GB". Cantonese (yue) is written as Chinese is, zh.
+NSString *SGLanguageBase(NSString *tag);
+// Takes the lines' translations away when they read as a language the iPhone is not set to. For those that name none: what
+// was saved before, and Spicy Lyrics'. One the listener had made stays, as does what is too short to tell.
+void SGKaraokeDropForeignTranslations(NSArray<SGKaraokeLine *> *lines);
 // When the singing of a line is over: its own end, or its backing's when that runs on past it.
 NSInteger SGKaraokeSungEnd(SGKaraokeLine *line);
 // The one line a place with room for one names as the one being sung at `ms`. Two voices can sing
@@ -218,6 +231,10 @@ void SGKaraokeRestoreSpaces(NSArray<SGKaraokePiece *> *pieces, NSString *origina
 // an unspaced script is a word of its own, joined to the one before. The line ends at `end`, or at its
 // last word when that is later. nil when no piece has text.
 SGKaraokeLine *SGKaraokePieceLine(NSArray<SGKaraokePiece *> *pieces, NSInteger start, NSInteger end);
+// The lines with the spaces that their source left out between two words, where one of `texts` has the same letters and a space there;
+// nil when none is missing. A word is parted where one of its pieces ends, and keeps their times. `whole`: the pieces are not known, as
+// in saved lyrics, so a word that came whole is parted too and its time shared by the letters. Scripts written without spaces stay.
+NSArray<SGKaraokeLine *> *SGKaraokeSpacedLines(NSArray<SGKaraokeLine *> *lines, NSArray<NSString *> *texts, BOOL whole);
 // Lines timed only by their starts, the words inside them estimated; a ♪ or empty text is a break.
 NSArray<SGKaraokeLine *> *SGKaraokeEstimatedLines(NSArray<NSNumber *> *starts, NSArray<NSString *> *texts);
 // Lines with no time at all, for lyrics that come as plain text; a ♪ or empty text is dropped.

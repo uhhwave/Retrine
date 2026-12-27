@@ -120,7 +120,7 @@ extension SGLyricsAttributes.Tab {
         }
     }
 
-    var title: String {
+    var title: LocalizedStringKey {
         switch self {
         case .controls: "Controls"
         case .queue: "Queue"
@@ -579,7 +579,11 @@ private struct Summary: View {
                     Text("\(state.title) · \(state.artist)")
                 }
             case .queue:
-                Text(state.tracks.first.map { "Next: \($0.title)" } ?? "Nothing up next")
+                if let next = state.tracks.first {
+                    Text("Next: \(next.title)")
+                } else {
+                    Text("Nothing up next")
+                }
             case .timer:
                 if let end = runningTimer(state, at: now) {
                     Text("Music stops in \(Text(timerInterval: now...end, countsDown: true))")
@@ -607,12 +611,13 @@ private struct PanelView: View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
                 ForEach(Tab.allCases, id: \.self) { tab in
+                    let selection: LocalizedStringKey = tab == state.tab ? "Selected" : "Not selected"
                     Toggle(isOn: tab == state.tab, intent: SGLiveActivityActionIntent("tab:\(tab.rawValue)")) {
                         Text(tab.title)
                     }
                     .toggleStyle(TabStyle(tab: tab))
                     .accessibilityLabel(tab.title)
-                    .accessibilityValue(tab == state.tab ? "Selected" : "Not selected")
+                    .accessibilityValue(selection)
                 }
             }
             Group {
@@ -648,7 +653,7 @@ private struct TabStyle: ToggleStyle {
 
 private struct ChipLabel: View {
     let symbol: String
-    let label: String
+    let label: LocalizedStringKey
 
     var body: some View {
         VStack(spacing: 3) {
@@ -666,8 +671,8 @@ private struct ChipLabel: View {
 private struct ChipStyle: ToggleStyle {
     let symbol: String
     var onSymbol: String?
-    let label: String
-    var onLabel: String?
+    let label: LocalizedStringKey
+    var onLabel: LocalizedStringKey?
     // Play and pause flips its symbol but is not a setting, so it keeps the idle fill either way.
     var lights = true
     @Environment(\.accent) private var accent
@@ -683,10 +688,10 @@ private struct ChipStyle: ToggleStyle {
 private struct ChipButton: View {
     let action: String
     let symbol: String
-    let label: String
+    let label: LocalizedStringKey
     var lit = false
     // What VoiceOver and Voice Control say, where the short label on the chip would read wrong: "15m" as 15 meters.
-    var spoken: String?
+    var spoken: LocalizedStringKey?
     @Environment(\.accent) private var accent
 
     var body: some View {
@@ -702,6 +707,7 @@ private struct ChipButton: View {
 
 private struct ControlsPage: View {
     let state: State
+    private static let repeatLabels: [LocalizedStringKey] = ["Off", "All", "One"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -717,18 +723,20 @@ private struct ControlsPage: View {
             HStack(spacing: 10) {
                 ChipButton(action: "previous", symbol: "backward.fill", label: "Previous")
                 // Named for what it shows, so Voice Control's "Tap Pause" finds it while it plays.
-                Toggle(isOn: !state.paused, intent: SGLiveActivityActionIntent("toggle")) { Text(state.paused ? "Play" : "Pause") }
-                    .accessibilityLabel(state.paused ? "Play" : "Pause")
+                let playbackLabel: LocalizedStringKey = state.paused ? "Play" : "Pause"
+                Toggle(isOn: !state.paused, intent: SGLiveActivityActionIntent("toggle")) { Text(playbackLabel) }
+                    .accessibilityLabel(playbackLabel)
                     .toggleStyle(ChipStyle(symbol: "play.fill", onSymbol: "pause.fill", label: "Play", onLabel: "Pause", lights: false))
                 ChipButton(action: "next", symbol: "forward.fill", label: "Next")
+                let shuffleValue: LocalizedStringKey = state.shuffle ? "On" : "Off"
                 Toggle(isOn: state.shuffle, intent: SGLiveActivityActionIntent("shuffle")) { Text("Shuffle") }
                     .accessibilityLabel("Shuffle")
-                    .accessibilityValue(state.shuffle ? "On" : "Off")
+                    .accessibilityValue(shuffleValue)
                     .toggleStyle(ChipStyle(symbol: "shuffle", label: "Shuffle"))
                 // Three states, so a button: the new one shows once the render lands.
                 ChipButton(action: "repeat", symbol: state.repeatMode == 2 ? "repeat.1" : "repeat",
                            label: "Repeat", lit: state.repeatMode != 0)
-                    .accessibilityValue(["Off", "All", "One"][min(max(state.repeatMode, 0), 2)])
+                    .accessibilityValue(Self.repeatLabels[min(max(state.repeatMode, 0), 2)])
                     .invalidatableContent()
             }
         }
@@ -792,7 +800,8 @@ private struct TimerPage: View {
                                 .font(.system(size: 34, weight: .bold).monospacedDigit())
                                 .foregroundStyle(accent)
                         } else {
-                            Text(state.timerEndOfChapter == true ? "End of chapter" : state.timerEndOfAlbum == true ? "End of album" : "End of track")
+                            let endLabel: LocalizedStringKey = state.timerEndOfChapter == true ? "End of chapter" : state.timerEndOfAlbum == true ? "End of album" : "End of track"
+                            Text(endLabel)
                                 .font(.title2.weight(.bold))
                                 .foregroundStyle(accent)
                         }

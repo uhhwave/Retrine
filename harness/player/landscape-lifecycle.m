@@ -304,6 +304,13 @@ static void checkLyricHit(UIWindowScene *scene) {
         CGPoint rail = [bar convertPoint:CGPointMake(16, 14) toView:view];
         HARNESS_CHECK([view hitTest:rail withEvent:nil] == bar);
         HARNESS_CHECK([hit accessibilityActivate] && SGRPlayerLyricsOpen() && landscapeSeek == -1);
+        UIView *close = [screen valueForKey:@"_close"], *more = [screen valueForKey:@"_more"];
+        UIView *clock = [screen valueForKey:@"_clock"];
+        HARNESS_CHECK(CGRectGetMinY(close.frame) > view.safeAreaInsets.top &&
+                      close.center.y == more.center.y && clock.center.y == close.center.y);
+        HARNESS_CHECK(CGRectGetMinX(close.frame) >= view.safeAreaInsets.left &&
+                      CGRectGetMaxX(close.frame) <= CGRectGetMinX(clock.frame) &&
+                      CGRectGetMaxY(clock.frame) < CGRectGetMinY(bar.frame));
         button.onTap();
         HARNESS_CHECK(!SGRPlayerLyricsOpen());
     }

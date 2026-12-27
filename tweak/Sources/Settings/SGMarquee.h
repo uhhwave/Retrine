@@ -1,10 +1,16 @@
-// A long title rests at its start (the right for Hebrew or Arabic), then scrolls one way until a copy
-// takes its place. Each edge it runs past fades. Text that fits stands still; Reduce Motion uses "…".
+// A long title rests at its start, then loops or bounces. Text that fits stands still.
 //
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
 
+#define SGKeyPlayerMarqueeLoop @"spotifyglass.redesign.player.marqueeLoop"
+#define SGPlayerMarqueeDidChange @"spotifyglass.player.marqueeChanged"
+BOOL SGPlayerMarqueeLoops(void);
+
 @interface SGMarqueeLabel : UIView
+// Plain labels loop. Player labels follow the live setting, initially Bounce.
++ (instancetype)playerLabel;
+@property (nonatomic) BOOL bounces;
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, copy) NSAttributedString *attributedText;
 @property (nonatomic, strong) UIFont *font;

@@ -1,6 +1,11 @@
 #import <UIKit/UIKit.h>
 
 #define SGRKeyPlayerChoruses @"spotifyglass.redesign.player.choruses"
+#define SGRKeyPlayerChorusMarks @"spotifyglass.redesign.player.choruses.marks"
+#define SGRKeyPlayerChorusButton @"spotifyglass.redesign.player.choruses.button"
+
+BOOL SGRChorusMarksEnabled(void);
+BOOL SGRChorusButtonEnabled(void);
 
 void SGRChorusStart(void);
 void SGRChorusRead(void);

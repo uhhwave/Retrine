@@ -10,9 +10,13 @@
 //                                  through (Discovery_MediumDensityCardKit.TranscriptView, :500) stays, as it is
 //                                  without the redesign: taken off, the card had nothing to say
 #import "Core/SGCore.h"
+#import "Redesigned/Kit/SGRModeFinish.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Player/Player.h"
 #import "Home.h"
+#import "HomeCinema.h"
+#import "Redesigned/Kit/SGRFocus.h"
+#import "Shared/Home/SGHomeFeed.h"
 #import "Redesigned/Theme/SGRTheme.h"
 
 // Below this a card's picture is a glyph or a placeholder, not a cover.
@@ -28,10 +32,20 @@ static void roundCorners(UIView *view, CGFloat radius) {
 
 static void roundCover(UIView *card) {
     UIView *holder = SGRFindByIdentifier(card, @"Encore.ImageView", &kImageKey);
+    if (SGRHomeCinema()) {
+        SGRModeRemoveReflection(holder);
+        SGRHomeCinemaShelf(card, holder);
+        return;
+    }
+    if (SGCurrentVisualMode()) {
+        if (CGRectIsEmpty(holder.bounds) || holder.bounds.size.width >= 36) SGRModeFinishCover(holder);
+        else SGRModeRemoveReflection(holder);
+        return;
+    }
     if (holder.bounds.size.width < kCoverMinWidth) return;
     for (UIView *sub in holder.subviews) {
         if (![sub isKindOfClass:UIImageView.class]) continue;
-        roundCorners(sub, SGRRadiusCover);
+        roundCorners(sub, SGRFocus() ? 8 : SGRRadiusCover);
         if (!sub.layer.masksToBounds) sub.layer.masksToBounds = YES;
     }
 }
@@ -54,6 +68,78 @@ static void calmDJ(UIView *card) {
 static void settle(UIView *button) {
     if (!SGRHomeLook() && !SGRHomeShortcutGlass()) return;
     for (UIView *sub in button.subviews) [sub layoutIfNeeded];
+}
+
+static char kGridKey, kPendingGridKey, kShortcutKey;
+enum { kPosterColumns = 4, kPosterCount = 8 };
+
+static BOOL eightShortcuts(UICollectionView *list) {
+    return !list.accessibilityIdentifier.length && list.numberOfSections == 1 && [list numberOfItemsInSection:0] == kPosterCount;
+}
+
+static CGRect shortcutBand(UICollectionViewLayout *layout) {
+    NSValue *value = objc_getAssociatedObject(layout, &kGridKey);
+    if (!value) return CGRectNull;
+    UICollectionView *list = layout.collectionView;
+    CGRect band = value.CGRectValue;
+    if (!eightShortcuts(list) || fabs(CGRectGetWidth(band) + 2 * band.origin.x - list.bounds.size.width) > 2) {
+        objc_setAssociatedObject(layout, &kGridKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return CGRectNull;
+    }
+    return band;
+}
+
+static void recognizeGrid(UIView *button) {
+    UIView *parent = button.superview;
+    while (parent && ![parent isKindOfClass:UICollectionView.class]) parent = parent.superview;
+    UICollectionView *list = (UICollectionView *)parent;
+    UICollectionViewLayout *layout = list.collectionViewLayout;
+    if (![layout isKindOfClass:UICollectionViewCompositionalLayout.class] && ![layout isKindOfClass:UICollectionViewFlowLayout.class]) return;
+    if (objc_getAssociatedObject(layout, &kGridKey) || objc_getAssociatedObject(layout, &kPendingGridKey)) return;
+    objc_setAssociatedObject(layout, &kPendingGridKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // Wait for the nested collection's first pass before inspecting sibling cells.
+    __weak UICollectionView *weakList = list;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        objc_setAssociatedObject(layout, &kPendingGridKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UICollectionView *grid = weakList;
+        if (grid.collectionViewLayout != layout || !eightShortcuts(grid)) return;
+        CGRect band = CGRectNull;
+        for (NSInteger i = 0; i < kPosterCount; i++) {
+            NSIndexPath *path = [NSIndexPath indexPathForItem:i inSection:0];
+            UICollectionViewCell *cell = [grid cellForItemAtIndexPath:path];
+            UIView *tile = SGRFindByIdentifier(cell, @"Shortcut.Card.Home", &kShortcutKey);
+            if (![tile.accessibilityIdentifier isEqual:@"Shortcut.Card.Home"]) return;
+            CGRect rect = [layout layoutAttributesForItemAtIndexPath:path].frame;
+            if (rect.size.height < 44 || rect.size.height > 60 || rect.size.width < 120) return;
+            band = CGRectUnion(band, rect);
+        }
+        if (band.size.height < 190 || band.size.height > 280 || band.size.width < 276 ||
+            fabs(band.size.width + 2 * band.origin.x - grid.bounds.size.width) > 2) return;
+        objc_setAssociatedObject(layout, &kGridKey, [NSValue valueWithCGRect:band], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [layout invalidateLayout];
+    });
+}
+
+static UICollectionViewLayoutAttributes *shortcutItem(UICollectionViewLayoutAttributes *item, CGRect band, UICollectionView *list) {
+    if (!item || CGRectIsNull(band) || item.representedElementCategory != UICollectionElementCategoryCell) return item;
+    NSInteger index = item.indexPath.item;
+    if (index >= kPosterCount || item.indexPath.section != 0) return item;
+    BOOL rtl = list.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    NSInteger column = index % kPosterColumns;
+    if (rtl) column = kPosterColumns - 1 - column;
+    CGFloat gap = 8, w = (band.size.width - (kPosterColumns - 1) * gap) / kPosterColumns, h = (band.size.height - gap) / 2;
+    UICollectionViewLayoutAttributes *copy = [item copy];
+    copy.frame = CGRectMake(band.origin.x + column * (w + gap), band.origin.y + (index / kPosterColumns) * (h + gap), w, h);
+    return copy;
+}
+
+static NSArray *shortcutItems(NSArray *items, CGRect rect, CGRect band, UICollectionView *list) {
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity:items.count];
+    for (UICollectionViewLayoutAttributes *item in items) {
+        UICollectionViewLayoutAttributes *moved = shortcutItem(item, band, list);
+        if (CGRectIntersectsRect(rect, moved.frame)) [result addObject:moved];
+    }
+    return result;
 }
 
 static BOOL isHomeCardLabel(UIView *label);
@@ -80,8 +166,10 @@ static void style(UIView *button) {
         settle(button);
         SGRHomeStyleLargeCard(button);
         CGFloat radius = SGRHomeShortcutGlass() ? SGRHomeTileRadius : SGRRadiusCover;
+        if (SGCurrentVisualMode() && !SGRHomeCinema()) radius = SGRModeTileRadius(radius);
         roundCorners(button, radius);
         if (button.superview.layer.cornerRadius > 0) roundCorners(button.superview, radius);
+        if (SGRHomeShowcase()) recognizeGrid(button);
         SGRHomeStyleTile(button);
         return;
     }
@@ -96,8 +184,8 @@ static void style(UIView *button) {
         SGRHomeNoteMovingCard(button, NO);
         return;
     }
-    static Class dj;
-    if (!dj) dj = NSClassFromString(@"_TtC30Discovery_MediumDensityCardKit9DJMDCView");
+    if (SGRHomeCinema()) SGRHomeCinemaClear(button);
+    Class dj = SGHomeDJCardClass();
     if (dj && [button.superview isKindOfClass:dj]) {
         roundCorners(button, SGRRadiusCard);
         calmDJ(button);
@@ -144,12 +232,11 @@ static void retextedUnder(UILabel *label, BOOL ours, NSString *beforeText, NSAtt
     if (ours) SGRHomeProbeEnd(SGRHomeProbeLabelsMatched, began);
 }
 
+static Class sg_backing;
 static void relayoutButtonAround(UIView *label) {
-    static Class backing;
-    if (!backing) backing = NSClassFromString(@"_TtC19LegacyUI_ECMCoreKit31InteractableLayoutBackingButton");
     UIView *button = label.superview;
-    for (NSUInteger depth = 0; button && depth < 16 && ![button isKindOfClass:backing]; depth++) button = button.superview;
-    if (![button isKindOfClass:backing]) return;
+    for (NSUInteger depth = 0; button && depth < 16 && ![button isKindOfClass:sg_backing]; depth++) button = button.superview;
+    if (![button isKindOfClass:sg_backing]) return;
     NSString *identifier = button.accessibilityIdentifier;
     if (![identifier isEqualToString:@"Shortcut.Card.Home"] && ![identifier isEqualToString:@"Components.UI.HomeCard"]) return;
     if (SGRThemeEnabled()) themeShelfLabels(button);
@@ -182,7 +269,6 @@ static void updateIndicator(UIView *view) {
 // A whole branch can move between cards (or out of Home) without any of its labels
 // changing superview. Propagate membership on those moves, not on every text write.
 static char kInHomeCard;
-static Class sg_backing;
 static void markCardBranch(UIView *view, BOOL inside) {
     if ([view isKindOfClass:sg_backing]) {
         NSString *identifier = view.accessibilityIdentifier;
@@ -270,6 +356,33 @@ static void markCardBranch(UIView *view, BOOL inside) {
 
 %end   // SGRHomeLook
 
+%group SGRShowcaseGrid
+%hook UICollectionViewCompositionalLayout
+- (NSArray *)layoutAttributesForElementsInRect:(CGRect)rect {
+    CGRect band = shortcutBand(self);
+    if (CGRectIsNull(band)) return %orig;
+    NSArray *items = %orig(CGRectUnion(rect, band));
+    return shortcutItems(items, rect, band, self.collectionView);
+}
+- (UICollectionViewLayoutAttributes *)layoutAttributesForItemAtIndexPath:(NSIndexPath *)path {
+    UICollectionViewLayoutAttributes *item = %orig;
+    return shortcutItem(item, shortcutBand(self), self.collectionView);
+}
+%end
+%hook UICollectionViewFlowLayout
+- (NSArray *)layoutAttributesForElementsInRect:(CGRect)rect {
+    CGRect band = shortcutBand(self);
+    if (CGRectIsNull(band)) return %orig;
+    NSArray *items = %orig(CGRectUnion(rect, band));
+    return shortcutItems(items, rect, band, self.collectionView);
+}
+- (UICollectionViewLayoutAttributes *)layoutAttributesForItemAtIndexPath:(NSIndexPath *)path {
+    UICollectionViewLayoutAttributes *item = %orig;
+    return shortcutItem(item, shortcutBand(self), self.collectionView);
+}
+%end
+%end
+
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
@@ -287,5 +400,6 @@ static void markCardBranch(UIView *view, BOOL inside) {
         for (UIView *view in sg_indicators.allObjects) updateIndicator(view);
     }];
     %init(SGRHomeLook);
+    if (SGRHomeShowcase()) %init(SGRShowcaseGrid);
     SGRequireClasses(@[indicator, @"SPTEncoreLabel"]);
 }

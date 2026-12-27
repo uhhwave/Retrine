@@ -1,5 +1,5 @@
 // SGMotionClip.h says what these are. The cut is the encoder's: the writer is given the cut's size and told
-// to fill it keeping the picture's shape, so it drops what overhangs either side and scales nothing.
+// to fill it keeping the picture's shape, so it drops what overhangs either side.
 #import <AVFoundation/AVFoundation.h>
 #import <unistd.h>
 #import "Shared/AdBlock/Protobuf.h"
@@ -13,8 +13,18 @@ static NSString *const kCanvas = @"canvas";
 
 CGSize SGMotionClipCut(CGSize shown, CGFloat ratio) {
     if (shown.width <= 0 || shown.height <= 0 || ratio <= 0) return CGSizeZero;
+    if (ratio == 0.75) {
+        // The smallest exact 3:4 pair of even sides is 6x8.
+        CGFloat units = floor(MIN(shown.width / 6, shown.height / 8));
+        return CGSizeMake(units * 6, units * 8);
+    }
+    if (ratio == 1) {
+        CGFloat side = floor(MIN(shown.width, shown.height) / 2) * 2;
+        return CGSizeMake(side, side);
+    }
     CGSize cut = shown.width / shown.height > ratio ? CGSizeMake(shown.height * ratio, shown.height)
                                                     : CGSizeMake(shown.width, shown.width / ratio);
+    if (cut.width < 2 || cut.height < 2) return CGSizeZero;
     // H.264 takes even sides; rounded down, so the cut stays inside the picture.
     return CGSizeMake(floor(cut.width / 2) * 2, floor(cut.height / 2) * 2);
 }

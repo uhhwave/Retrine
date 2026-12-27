@@ -130,7 +130,7 @@ static const CGFloat minimumFieldHeight = 36;
                      completion:^(BOOL finished) { [self removeFromSuperview]; }];
 }
 
-- (void)installAlbumButtons {
+- (void)installAlbumSort {
     UIButton *sort = self.sort = [UIButton buttonWithType:UIButtonTypeSystem];
     sort.accessibilityIdentifier = @"Retrine.Album.Search.Sort";
     sort.accessibilityLabel = SGL(@"liked.sort", @"Sort by");
@@ -152,14 +152,17 @@ static const CGFloat minimumFieldHeight = 36;
     }
     sort.menu = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsSingleSelection children:actions];
     sort.showsMenuAsPrimaryAction = YES;
+}
+
+- (void)installSelection {
     UIButton *select = self.select = [UIButton buttonWithType:UIButtonTypeSystem];
-    select.accessibilityIdentifier = @"Retrine.Album.Search.Select";
+    select.accessibilityIdentifier = self.playAlbumTrack ? @"Retrine.Album.Search.Select" : @"Retrine.Liked.Search.Select";
     select.accessibilityLabel = SGL(@"settings.pixie.library.select", @"Select");
     [select setImage:[UIImage systemImageNamed:@"checkmark.circle"] forState:UIControlStateNormal];
     [select addTarget:self.selection action:@selector(begin) forControlEvents:UIControlEventTouchUpInside];
     select.enabled = NO;
     UIView *next = self.close;
-    for (UIButton *button in @[select, sort]) {
+    for (UIButton *button in self.sort ? @[select, self.sort] : @[select]) {
         button.tintColor = UIColor.labelColor;
         button.translatesAutoresizingMaskIntoConstraints = NO;
         [self addSubview:button];
@@ -222,7 +225,8 @@ static const CGFloat minimumFieldHeight = 36;
         child.translatesAutoresizingMaskIntoConstraints = NO;
         [self addSubview:child];
     }
-    if (play) [self installAlbumButtons];
+    if (play) [self installAlbumSort];
+    [self installSelection];
     self.translatesAutoresizingMaskIntoConstraints = NO;
     // Spotify raises floating controls inside the album template. Keep the panel outside that ordering.
     UIView *host = play ? root.superview : root;
@@ -234,7 +238,7 @@ static const CGFloat minimumFieldHeight = 36;
         [self.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-8],
         [self.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         [self.field.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
-        [self.field.trailingAnchor constraintEqualToAnchor:(self.sort ?: close).leadingAnchor],
+        [self.field.trailingAnchor constraintEqualToAnchor:(self.sort ?: self.select).leadingAnchor],
         self.fieldTop,
         [self.field.heightAnchor constraintGreaterThanOrEqualToConstant:minimumFieldHeight],
         [close.centerYAnchor constraintEqualToAnchor:self.field.centerYAnchor],
@@ -289,6 +293,15 @@ static const CGFloat minimumFieldHeight = 36;
     }
     self.missing = missing.array;
     if (self.expanded.active) [self search];
+}
+
+- (void)removeTracks:(NSArray<NSString *> *)uris {
+    NSMutableArray *remaining = [self.uris mutableCopy];
+    [remaining removeObjectsInArray:uris];
+    self.uris = remaining;
+    [self.index removeObjectsForKeys:uris];
+    [self.metadata removeObjectsForKeys:uris];
+    [self filter];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
@@ -362,7 +375,7 @@ static const CGFloat minimumFieldHeight = 36;
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
     if (self.cancelRequest) return SGL(@"liked.search.loading", @"Searching…");
     if (self.playAlbumTrack && !self.uris) return SGL(@"album.queue.load_failed", @"Spotify could not load the album. Try again.");
-    if (self.partial || (!self.playAlbumTrack && (!self.uris.count || self.index.count < self.uris.count)))
+    if (self.partial || (!self.playAlbumTrack && (!self.uris || self.index.count < self.uris.count)))
         return SGL(@"liked.search.partial", @"Some songs couldn’t be searched.");
     return self.matches.count ? nil : SGL(@"settings.player.queue.no_matches", @"No matching tracks.");
 }
@@ -416,6 +429,7 @@ static const CGFloat minimumFieldHeight = 36;
     NSArray *parts = self.metadata[uri];
     if (self.selection.selecting) {
         cell.accessoryView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
+        cell.accessoryView.userInteractionEnabled = NO;
     } else if (self.albumMenu) {
         __weak typeof(self) weak = self;
         UIButton *more = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -430,7 +444,7 @@ static const CGFloat minimumFieldHeight = 36;
         more.tintColor = UIColor.labelColor;
         more.accessibilityLabel = SGL(@"settings.album.hide.more.title", @"More options");
         cell.accessoryView = more;
-    }
+    } else cell.accessoryView = nil;
     cell.backgroundColor = UIColor.clearColor;
     cell.textLabel.adjustsFontForContentSizeCategory = cell.detailTextLabel.adjustsFontForContentSizeCategory = YES;
     cell.textLabel.numberOfLines = cell.detailTextLabel.numberOfLines = 0;
@@ -456,28 +470,30 @@ static const CGFloat minimumFieldHeight = 36;
 @implementation SGLikedSearch {
     __weak UIViewController *_page;
     __weak UICollectionView *_list;
-    __weak SGTrackSearchResults *_panel;
+    __weak SGLikedSelection *_selection;
 }
-- (instancetype)initWithPage:(UIViewController *)page list:(UICollectionView *)list {
+- (instancetype)initWithPage:(UIViewController *)page list:(UICollectionView *)list selection:(SGLikedSelection *)selection {
     if (!(self = [super init])) return nil;
     _page = page;
     _list = list;
+    _selection = selection;
     [list.panGestureRecognizer addTarget:self action:@selector(pan:)];
     return self;
 }
 - (void)pan:(UIPanGestureRecognizer *)pan {
     UICollectionView *list = _list;
     UIViewController *page = _page;
-    if (pan.state != UIGestureRecognizerStateEnded || _panel.superview || !page.viewIfLoaded.window ||
+    if (pan.state != UIGestureRecognizerStateEnded || _selection.panel || !page.viewIfLoaded.window ||
         -list.contentOffset.y - list.adjustedContentInset.top < SGTrackSearchPullDistance ||
         !SGEnabled(SGKeyLikedPullSearch) || focusNative(page)) return;
     SGTrackSearchResults *panel = [SGTrackSearchResults new];
-    _panel = panel;
+    _selection.panel = panel;
+    panel.selection = _selection;
     [panel showOn:page.view playAlbumTrack:nil];
     [panel setTracks:SGLikedPlaylistURIs(list, page, @[]) metadata:[SGLikedTracks searchMetadataIn:page source:list.dataSource]];
 }
 - (void)detach {
     [_list.panGestureRecognizer removeTarget:self action:@selector(pan:)];
-    [_panel dismiss];
+    [_selection.panel dismiss];
 }
 @end

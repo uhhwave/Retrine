@@ -10,7 +10,14 @@ typedef NS_ENUM(NSInteger, SGLyricsBackgroundMode) {
     SGLyricsBackgroundBlur = 2,
     SGLyricsBackgroundGradient = 3,
     SGLyricsBackgroundSolid = 4,
+    SGLyricsBackgroundMesh = 5,
+    SGLyricsBackgroundVignette = 6,
+    SGLyricsBackgroundPureBlack = 7,
+    SGLyricsBackgroundMaxMode = SGLyricsBackgroundPureBlack,
 };
+static inline BOOL SGLyricsBackgroundUsesCover(SGLyricsBackgroundMode mode) {
+    return mode != SGLyricsBackgroundSolid && mode != SGLyricsBackgroundPureBlack;
+}
 typedef struct {
     SGLyricsBackgroundMode mode;
     CGFloat darkness;

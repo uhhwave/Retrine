@@ -6,6 +6,7 @@
 #import "SleepTimer.h"
 #import "EpisodeStep.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/AnimatedArtwork/SGLockScreenPreview.h"
 #import "Shared/LockScreenLyrics/LockScreenLyrics.h"
 #import "Shared/Lyrics/Lyrics.h"
 
@@ -59,14 +60,15 @@ SGModSection *SGPlaybackRulesSection(SGModRow *blockedArtists, SGModRow *blocked
 // (Shared/AnimatedArtwork/LockScreenStar.x locks the flag off). Spotify's flags for podcasts, audiobooks and its
 // own lock screen artwork stay on the All flags page: the Artwork section is the mod's.
 UIViewController *SGLockScreenWidgetPage(void) {
-    SGModRow *likes = SGFlagRow(SGL(@"settings.player.like_dislike.title", @"Like and dislike buttons"), @"ios-feature-lockscreen.like_dislike_enabled");
+    NSString *likeDislikeFlag = @"ios-feature-lockscreen.like_dislike_enabled";
+    SGModRow *likes = SGFlagRow(SGL(@"settings.player.like_dislike.title", @"Like and dislike buttons"), likeDislikeFlag);
     likes.subtitle = SGL(@"settings.player.like_dislike.note", @"Off and locked while the star button switches artwork and lyrics");
     SGModRow *line = SGChoiceRow(SGL(@"settings.player.lyrics_line.title", @"Lyrics line"), SGL(@"settings.player.lyrics_line.subtitle", @"A line without a translation shows the original"),
                                  SGKeyLockScreenLyricsLine, @[SGL(@"settings.player.lyrics_line.choice.original", @"Original"), SGL(@"settings.player.lyrics_line.choice.translation", @"Translation")], SGLockScreenLyricsLineOriginal);
     line.visible = ^BOOL { return SGFlag(SGKeyLockScreenLyrics, NO); };
     line.appliesAtOnce = YES;
-    return [[SGModPage alloc] initWithTitle:SGL(@"settings.player.lockscreen.title", @"Lock screen") intro:SGRestartNote sections:@[
+    return SGLockScreenPreviewPage(SGL(@"settings.player.lockscreen.title", @"Lock screen"), SGRestartNote, @[
         SGSection(SGL(@"settings.player.widget.header", @"Widget"), @[SGLockScreenLyricsRow(), line, likes]),
         SGSection(SGL(@"settings.player.artwork.header", @"Artwork"), SGLockScreenMotionRows()),
-    ] footer:nil];
+    ], likeDislikeFlag);
 }

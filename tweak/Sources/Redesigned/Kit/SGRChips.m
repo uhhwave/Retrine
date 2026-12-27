@@ -44,7 +44,7 @@ void SGRGlassBackButton(UIView *button) {
 }
 
 void SGRGlassEncoreChip(UIView *chip) {
-    UIView *fill = SGRChildOfClass(chip, NSClassFromString(@"_TtCE15Encore_ChipsKitO16EncoreFoundation6Encore8PillView"));
+    UIView *fill = SGRChildOfClass(chip, SGClassOnce(NSClassFromString(@"_TtCE15Encore_ChipsKitO16EncoreFoundation6Encore8PillView")));
     if (!fill) return;
     UIColor *color = fill.backgroundColor;
     if (color && CGColorGetAlpha(color.CGColor) >= 0.95) fill.backgroundColor = [color colorWithAlphaComponent:0.62];

@@ -27,6 +27,7 @@ private final class Coordinator {
 final class PlaylistPageFixture: UIViewController {
     private let cellProviderCoordinator: Coordinator
     private let playlistViewModel: NSObject
+    @objc var searchTextField: UITextField?
 
     @objc(initWithModel:urls:)
     init(model: NSObject, urls: [URL]) {
@@ -86,7 +87,7 @@ final class LikedFixture: NSObject {
     init(urls: [URL]) {
         items = urls.enumerated().map { i, url in
             i == 0 ? Track(url: url, isRecommendation: false) :
-                Track(url: url, isRecommendation: false, name: "새 노래", artists: [.init(name: "한글".decomposedStringWithCanonicalMapping)], albumName: "밤")
+                Track(url: url, isRecommendation: false, name: "새 노래", artists: [.init(name: "한글".decomposedStringWithCanonicalMapping)], albumName: "밤 Echo")
         } +
             [Track(url: URL(string: "spotify:track:9999999999999999999999")!, isRecommendation: true)]
         model = Model(tracks: Array(items.dropLast()))

@@ -429,6 +429,9 @@ static void dimmedArtwork(NSURL *out, CGSize size) {
 
 int motionMain(NSURL *out, int argc, char **argv);
 int scenesMain(NSURL *out, CGImageRef cover);
+#if LYRICS_CLIP_LOCKSCREEN
+int lockScreenMain(NSURL *out);
+#endif
 
 int main(int argc, char **argv) {
     @autoreleasepool {
@@ -552,7 +555,7 @@ int main(int argc, char **argv) {
             CGImageRelease(posterNext);
             CGImageRelease(posterTold);
         }
-        for (SGLyricsBackgroundMode mode = SGLyricsBackgroundCover; mode <= SGLyricsBackgroundSolid; mode++) {
+        for (SGLyricsBackgroundMode mode = SGLyricsBackgroundCover; mode <= SGLyricsBackgroundMaxMode; mode++) {
             SGLyricsBackgroundStyle backgroundStyle = {mode, .45, 20, 0x18354C};
             CGImageRef selected = SGLyricsBackgroundCreate(cover, size, backgroundStyle);
             NSURL *url = [out URLByAppendingPathComponent:[NSString stringWithFormat:@"background-%ld.mp4", (long)mode]];
@@ -584,6 +587,9 @@ int main(int argc, char **argv) {
         savePNG(preview, [out URLByAppendingPathComponent:@"preview.png"]);
         CGImageRelease(preview);
         failures += scenesMain(scenesOut, cover);
+#if LYRICS_CLIP_LOCKSCREEN
+        failures += lockScreenMain(out);
+#endif
         CGImageRelease(backdrop);
         CGImageRelease(plain);
         CGImageRelease(cover);

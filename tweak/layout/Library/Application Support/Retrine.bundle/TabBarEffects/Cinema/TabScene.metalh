@@ -1,0 +1,178 @@
+#include <metal_stdlib>
+using namespace metal;
+
+vertex float4 cloverVertex(uint i [[vertex_id]]) {
+    return float4(float2((i << 1) & 2u, i & 2u) * 2.0f - 1.0f, 0.0f, 1.0f);
+}
+
+struct Frame {
+    float4 railRect, miniRect, splitRect, paneRadii, barViewport, railSelection, barHits;
+    float4 color0, color1, paramSlots;
+    float time, playing, level, bass, treble, beat, beatCount, trackSeed, railOrigin;
+};
+
+struct Scene {
+    float2 p, size; // points from the bottom left of the entire scene
+    float rowY, rowHeight;
+    float time, x, light, pulse, edge, visibility;
+    float lag, arrival, reach;
+    float low, high, hit, wave, song;
+    float3 primary, secondary;
+};
+
+float3 albumLight(float3 sampleColor) {
+    float peak = max(sampleColor.r,max(sampleColor.g,sampleColor.b));
+    if (peak < 0.025f) return float3(0.78f,0.84f,0.95f);
+    float3 rgb = sampleColor/peak;
+    float grey = (rgb.r+rgb.g+rgb.b)/3.0f;
+    return clamp(rgb+(rgb-grey)*0.48f,float3(0.045f),float3(1.0f));
+}
+
+float seed(float n) {
+    float a = fract(n * 0.1031f);
+    a *= a + 33.33f;
+    return fract(a * (a + a));
+}
+
+float soft(float x) { return 1.0f / (1.0f + x*x); }
+
+float star(float2 p, float time) {
+    float ix = floor(p.x / 13.0f), iy = floor(p.y / 11.0f);
+    float id = ix + 37.0f * iy;
+    float a = seed(id + 7.0f), b = seed(id + 31.0f);
+    float2 q = p - float2(13.0f * ix + 2.0f + a * 9.0f, 11.0f * iy + 2.0f + b * 7.0f);
+    return (1.0f - smoothstep(0.1f, 1.45f, length(q))) * a * (0.72f + 0.28f * sin(time * 1.7f + id));
+}
+
+// Project each pixel into one point space shared across rail, mini and split panes.
+struct Pane {
+    float2 screen, local, size;
+    float4 span;
+    float edge, clip;
+    bool mini;
+};
+
+Pane paneAt(float4 pos, constant Frame &f) {
+    Pane pane = {};
+    int i = int(f.barViewport.z);
+    pane.mini = i == 1;
+    float4 box = i == 1 ? f.miniRect : i == 2 ? f.splitRect : f.railRect;
+    if (box.z <= 0.0f || box.w <= 0.0f || f.barViewport.x <= 0.0f || f.barViewport.y <= 0.0f) return pane;
+    float2 uv = pos.xy / f.barViewport.xy;
+    pane.local = float2(uv.x, 1.0f - uv.y) * box.zw;
+    pane.screen = box.xy + pane.local;
+    pane.size = box.zw;
+    float2 h = pane.size * 0.5f;
+    float r = f.paneRadii[i] > 0.0f ? min(f.paneRadii[i], min(h.x, h.y)) : min(h.x, h.y);
+    float2 q = abs(pane.local - h) - h + r;
+    pane.edge = r - length(max(q, 0.0f)) - min(max(q.x, q.y), 0.0f);
+    pane.clip = smoothstep(0.0f, 0.9f, pane.edge);
+    if (pane.mini) pane.clip *= mix(1.0f, 0.24f, smoothstep(3.0f, 0.34f * h.y + 4.0f, pane.edge));
+    float2 start = f.railRect.xy, end = start + f.railRect.zw;
+    if (f.splitRect.z > 0.0f) {
+        start = min(start, f.splitRect.xy);
+        end = max(end, f.splitRect.xy + f.splitRect.zw);
+    }
+    if (f.miniRect.z > 0.0f) {
+        start = min(start, f.miniRect.xy);
+        end = max(end, f.miniRect.xy + f.miniRect.zw);
+    }
+    pane.span = float4(start, max(end - start, float2(1.0f)));
+    return pane;
+}
+
+float beatFront(float radial, float start, float spanWidth, constant Frame &f) {
+    float wave = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        float remaining = f.barHits[i];
+        if (remaining <= 0.0f) continue;
+        float radius = start + (1.0f - remaining) * spanWidth;
+        float crest = soft((radial - radius) / (4.7f + radius * 0.041f));
+        wave += crest * smoothstep(0.0f, 0.29f, remaining);
+    }
+    return saturate(wave);
+}
+
+Scene tabScene(float4 pos, constant Frame &f) {
+    Scene s = {};
+    Pane pane = paneAt(pos, f);
+    if (pane.clip <= 0.0f) return s;
+    s.p = pane.screen - pane.span.xy;
+    s.size = pane.span.zw;
+    s.edge = pane.edge;
+    s.time = f.time * f.paramSlots.y;
+    float response = f.paramSlots.z * saturate(f.playing);
+    s.low = saturate(f.bass * response);
+    s.high = saturate(f.treble * response);
+    s.hit = saturate(f.beat * response);
+    s.song = f.trackSeed;
+    s.primary = albumLight(f.color0.rgb);
+    s.secondary = albumLight(f.color1.rgb);
+    bool split = f.railSelection.w >= 1.0f;
+    float4 tab = split && f.splitRect.z > 0.0f ? f.splitRect : f.railRect;
+    float destination = f.railSelection.w < 0.0f ? 0.5f : f.railSelection.w - float(split);
+    float2 center = tab.xy + tab.zw * float2(destination, 0.5f) - pane.span.xy;
+    float dest = center.x;
+    s.rowY = center.y;
+    s.rowHeight = max(1.0f, f.railRect.w);
+    s.light = f.railSelection.w >= 0.0f ? 1.0f : 0.0f;
+    s.x = dest;
+    float age = f.railSelection.z;
+    s.reach = clamp(tab.z * 0.14f, 22.0f, 48.0f);
+    s.pulse = (1.0f - smoothstep(0.15f, 1.0f, age)) * s.light;
+    s.arrival = smoothstep(0.17f, 0.4f, age) * (1.0f - smoothstep(0.4f, 0.88f, age)) * s.light;
+    s.lag = s.x;
+    if (s.light > 0.0f && age < 0.68f && f.railSelection.x >= 0.0f && f.railOrigin >= 0.0f && f.railOrigin <= 1.0f) {
+        float from = (f.railRect.x + f.railRect.z * f.railOrigin) - pane.span.x;
+        if (from > 0.0f && from < s.size.x) {
+            float stretch = clamp((dest - from) * 0.06f, -6.0f, 6.0f);
+            s.x = mix(from, dest, smoothstep(0.0f, 0.37f, age)) + stretch * s.arrival;
+            s.lag = mix(from, dest, smoothstep(0.12f, 0.66f, age));
+        }
+    }
+    float radial = length(s.p - float2(s.x, s.rowY));
+    s.wave = saturate(beatFront(radial, 0.395f * s.rowHeight, s.size.x, f) * response * s.light);
+    s.visibility = pane.clip;
+    if (pane.mini) return s;
+    // Keep the tab icons and labels readable while letting the rim glow carry the effect.
+    float label = soft((pane.local.y - 0.223f * pane.size.y) / 5.3f);
+    float glyph = smoothstep(10.0f, 19.0f, abs(pane.local.y - 0.61f * pane.size.y));
+    float gap = mix(0.28f, 1.0f, glyph) * (1.0f - 0.72f * label);
+    gap = max(gap, 1.0f - smoothstep(4.0f, 10.0f, s.edge));
+    s.visibility *= gap;
+    return s;
+}
+
+// Leave the tab material visible under the fine surface details.
+float4 finish(Scene s, float3 ink, float opacity, float glow) {
+    float edge = soft((s.edge - 1.4f) / 3.0f);
+    float local = s.light * soft((s.p.x - s.x) / s.reach);
+    float impact = s.hit * (0.24f + 0.76f * local);
+    float shine = saturate((s.wave + impact) * (0.13f + 0.78f * edge));
+    float3 reflection = mix(s.secondary, s.primary, 0.4f + 0.6f * local);
+    ink = mix(ink, reflection + edge * 0.13f, shine);
+    float alpha = saturate((opacity * (0.89f + 0.21f * impact) + shine) * glow) * s.visibility;
+    return float4(clamp(ink, float3(0.0f), float3(1.0f)) * alpha, alpha);
+}
+
+// Continuous noise for haze, frost and cratered rock. Four neighbouring
+// samples are sufficient at the resolution of the glass.
+float grain(float2 p) {
+    float x = floor(p.x), y = floor(p.y), id = x + 73.0f * y;
+    float u = smoothstep(0.0f, 1.0f, p.x - x), v = smoothstep(0.0f, 1.0f, p.y - y);
+    return mix(mix(seed(id), seed(id + 1.0f), u), mix(seed(id + 73.0f), seed(id + 74.0f), u), v);
+}
+
+float wake(Scene s) {
+    float lo = min(s.x, s.lag), hi = max(s.x, s.lag);
+    return smoothstep(1.0f, 25.0f, hi - lo) * soft((s.p.x - clamp(s.p.x, lo, hi)) / 6.0f);
+}
+
+// A fingertip clears a rounded patch and leaves a smaller trace over
+// the glass it crossed. A second tap pushes the edge out and back.
+float wiped(Scene s) {
+    float2 q = float2((s.p.x - s.x) / s.reach, (s.p.y / s.size.y - 0.54f) * 2.1f);
+    float radius = 0.88f + 0.33f * s.arrival;
+    float clear = 1.0f - smoothstep(radius - 0.31f, radius + 0.14f, length(q));
+    return max(clear * s.light, wake(s) * soft(q.y * 1.8f));
+}

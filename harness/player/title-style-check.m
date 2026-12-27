@@ -28,8 +28,12 @@ BOOL SGRStarAddOn(void) { return starAdd; }
 SGRPlayerBackgroundKind SGRPlayerBackground(void) { return SGRPlayerBackgroundStill; }
 BOOL SGRPlayerLyricLineOn(void) { return NO; }
 BOOL SGRedesignedUI(void) { return YES; }
-static BOOL simplify;
-BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:SGKeyLyricsSimplifyTitles] ? simplify : fallback; }
+static BOOL simplify, useLoop;
+BOOL SGFlag(NSString *key, BOOL fallback) {
+    if ([key isEqual:SGKeyPlayerMarqueeLoop]) return useLoop;
+    return [key isEqual:SGKeyLyricsSimplifyTitles] ? simplify : fallback;
+}
+BOOL SGEnabled(NSString *key) { return SGFlag(key, YES); }
 static NSInteger badgeStyle = -1;
 static NSUInteger badgeReads;
 NSInteger SGInt(NSString *key, NSInteger fallback) {
@@ -47,7 +51,7 @@ SPTPlayerState *SGPlayerState(void) { return nil; }
 BOOL SGRPlayerPageOpen(void) { return lyricsOpen; }
 void SGRBackdropInkObserve(UIView *view, void (^changed)(void)) {}
 UIColor *SGRInkFor(UIView *view, CGFloat alpha, CGFloat lightAlpha, BOOL *plusL) {
-    if (plusL) *plusL = NO;
+    if (plusL) *plusL = YES;
     return [UIColor colorWithWhite:1 alpha:alpha];
 }
 BOOL SGRPlayerTwoColumns(void) { return NO; }
@@ -353,6 +357,9 @@ static BOOL shownWhole(UIView *view) {
 }
 
 static void checkQuietFade(UIView *view, NSArray<NSNumber *> *steps) {
+    // A main-queue barrier alone does not commit the previous stack layout and its bounds notifications.
+    [view.window layoutIfNeeded];
+    [CATransaction flush];
     settle();
     NSUInteger before = badgeReads;
     for (NSNumber *step in steps) {
@@ -562,11 +569,51 @@ static void runRow(UIWindow *window) {
           [NSString stringWithFormat:@"a long title with both of Spotify's marks ends before one circled mark, the mark before the ⋯ (marquee to %.1f, mark %.1f-%.1f, ⋯ at %.1f)",
            CGRectGetMaxX(marqueeInRow), CGRectGetMinX(markInRow), CGRectGetMaxX(markInRow), CGRectGetMinX(r.more.frame)]);
     CGRect closedMark = markInRow;
+    check(!r.title.label.layer.mask && !r.artist.label.layer.mask, @"default bounce leaves Encore drawing");
+    r.artist.label.text = @"A long artist credit with several additional featured performers";
+    CGSize measured = r.title.label.intrinsicContentSize;
+    useLoop = YES;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerMarqueeDidChange object:nil];
+    SGMarqueeLabel *loopTitle = nil, *loopArtist = nil;
+    for (SGMarqueeLabel *line in allViews(r.container)) {
+        if (![line isKindOfClass:SGMarqueeLabel.class]) continue;
+        if ([line.text isEqual:r.title.label.text]) loopTitle = line;
+        if ([line.text isEqual:r.artist.label.text]) loopArtist = line;
+    }
+    check(loopTitle && loopArtist && !loopTitle.bounces && !loopArtist.bounces &&
+          r.title.label.layer.mask && r.artist.label.layer.mask && CGSizeEqualToSize(measured, r.title.label.intrinsicContentSize),
+          @"loop replaces only the drawing of both overflowing labels");
+    check(loopTitle.accessibilityElementsHidden && loopArtist.accessibilityElementsHidden &&
+          CGRectGetMaxX(inRow(r, loopTitle)) < CGRectGetMinX(markInRow), @"loop keeps one spoken title and clears the mark");
+    check([loopArtist.textColor isEqual:r.artist.label.textColor] &&
+          (UIAccessibilityDarkerSystemColorsEnabled() ? !loopArtist.layer.compositingFilter : [loopArtist.layer.compositingFilter isEqual:@"plusL"]),
+          @"loop uses the artist's backdrop ink");
+    r.artist.label.hidden = YES;
+    settle();
+    check(loopArtist.hidden && loopArtist.scrollingPaused, @"hidden artist stops the loop");
+    r.artist.label.hidden = NO;
+    settle();
+    check(!loopArtist.hidden && !loopArtist.scrollingPaused, @"revealed artist resumes the loop");
     // The lyrics open: the slid title is narrowed by as much, so the mark is whole and 12 pt short of the ⋯.
     slideRow(r, kLyricsSlide);
     markInRow = inRow(r, mark);
     marqueeInRow = inRow(r, r.title);
     CGFloat stop = CGRectGetMinX(r.more.frame) - 12;
+    check(loopTitle.font.pointSize == 17 && loopArtist.font.pointSize == 15 &&
+          CGRectEqualToRect(loopTitle.frame, r.title.frame), @"loops follow lyrics fonts and narrowing");
+    r.title.label.attributedText = [[NSAttributedString alloc] initWithString:@"The next track has another very long title and a featured artist"
+        attributes:@{NSKernAttributeName:@1}];
+    r.title.label.textColor = UIColor.orangeColor;
+    r.artist.label.text = @"Another very long artist credit with several additional featured performers";
+    settle();
+    check([loopTitle.text isEqual:r.title.label.text] && [loopArtist.text isEqual:r.artist.label.text] &&
+          [loopTitle.textColor isEqual:UIColor.orangeColor] &&
+          [[loopTitle.attributedText attribute:NSKernAttributeName atIndex:0 effectiveRange:NULL] isEqual:@1],
+          @"track changes replace both lines and retain attributes and color");
+    useLoop = NO;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerMarqueeDidChange object:nil];
+    check(!loopTitle.superview && !loopArtist.superview && !r.title.label.layer.mask && !r.artist.label.layer.mask,
+          @"switching back to Bounce immediately restores Encore");
     check(marksSeen(r) == 1 && [((UIImageView *)mark).image isEqual:[UIImage systemImageNamed:@"19.circle.fill"]] && shownWhole(mark)
           && CGRectGetMaxX(markInRow) <= stop + 0.5 && CGRectGetMaxX(markInRow) > stop - 1
           && fabs(CGRectGetMinX(markInRow) - CGRectGetMaxX(marqueeInRow) - mark.frame.size.width / 2) < 0.5,
@@ -852,6 +899,19 @@ static void runStar(UIWindow *window) {
         check(fabs(trailOf(element, rtl) - leadOf(star, rtl)) < 0.5,
               [NSString stringWithFormat:@"with Star add button %@ a short title's view reaches the star (%@, star %@)", name,
                NSStringFromCGRect(element), NSStringFromCGRect(star)]);
+        UIImageView *outgoing = [[UIImageView alloc] initWithFrame:element];
+        [r.row insertSubview:outgoing aboveSubview:r.element];
+        outgoing.transform = CGAffineTransformMakeScale(0.8, 0.8);
+        r.title.label.text = @"Do I Wanna Know?";
+        r.artist.label.text = @"Arctic Monkeys";
+        settle();
+        [outgoing removeFromSuperview];
+        [r.row layoutIfNeeded];
+        CGRect incoming = inRow(r, r.title), subtitle = inRow(r, r.artist), add = inRow(r, r.addSlot);
+        check(incoming.size.width == 242 && subtitle.size.width == 234 &&
+              trailOf(incoming, rtl) == leadOf(add, rtl) && trailOf(add, rtl) == leadOf(more, rtl),
+              [NSString stringWithFormat:@"after the outgoing track snapshot leaves %@, title %@ and artist %@ fill up to Add %@ beside ⋯ %@",
+               name, NSStringFromCGRect(incoming), NSStringFromCGRect(subtitle), NSStringFromCGRect(add), NSStringFromCGRect(more)]);
         [r.unit removeFromSuperview];
 
         r = buildRow(window, @"Holy Wars... The Punishment Due (Remastered 2004)", rtl, RowStar,
@@ -953,6 +1013,16 @@ static void runObservedRow(UIWindow *window, NSHashTable *lifetime) {
     settle();
     check(r.container.bounds.size.width == width && r.title.layer.mask && CGRectGetMinX(mark.frame) >= width,
           @"long plain text alone fades and moves the mark to the fixed marquee's end");
+    useLoop = YES;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerMarqueeDidChange object:nil];
+    artist.text = @"Long artist credit while Spotify owns the label's KVO subclass";
+    settle();
+    check(artist.layer.mask != nil, @"artist-only changes update the loop on a KVO-owned label");
+    artist.text = @"Metallica";
+    settle();
+    check(!artist.layer.mask, @"a short artist restores native drawing");
+    useLoop = NO;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerMarqueeDidChange object:nil];
     title.attributedText = [[NSAttributedString alloc] initWithString:@"Hi" attributes:@{NSFontAttributeName:title.font}];
     settle();
     check(r.container.bounds.size.width == width && !r.title.layer.mask && fabs(CGRectGetMinX(mark.frame) - shortX) < 1,

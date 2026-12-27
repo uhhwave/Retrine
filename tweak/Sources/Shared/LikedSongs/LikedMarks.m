@@ -4,7 +4,7 @@
 #import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
 
 @interface SGLikedTracks : NSObject
-+ (NSArray *)playlistRowsIn:(id)controller source:(id)source;
++ (NSArray *)playlistRowsIn:(id)controller source:(id)source filtered:(BOOL)filtered;
 @end
 
 NSString *SGLikedValidTrack(NSString *uri) {
@@ -13,7 +13,8 @@ NSString *SGLikedValidTrack(NSString *uri) {
 }
 
 NSArray<NSString *> *SGLikedPlaylistURIs(UICollectionView *list, id controller, NSArray<NSString *> *visible) {
-    NSArray *urls = [SGLikedTracks playlistRowsIn:controller source:list.dataSource];
+    BOOL filtered = [list.accessibilityIdentifier isEqual:SGLikedSearchListID];
+    NSArray *urls = [SGLikedTracks playlistRowsIn:controller source:list.dataSource filtered:filtered];
     NSMutableOrderedSet *tracks = [NSMutableOrderedSet orderedSet];
     for (id url in urls) {
         if (![url isKindOfClass:NSURL.class]) continue;

@@ -32,7 +32,54 @@
 // Over the album's own line, and between it and the copyright: the spacers they sat between are gone.
 static const CGFloat kLead = 16;
 
-static char kSettledKey; // the cell's settled height, its lead, and the width and text size it was measured at
+static char kSettledKey, kHiddenCopyrightKey;
+static NSHashTable<UICollectionView *> *sg_footerLists;
+
+static inline const void *footerOrigKey(void) { return sel_registerName("sgr_albumFooterOrigText"); }
+static inline const void *footerAppliedKey(void) { return sel_registerName("sgr_albumFooterAppliedText"); }
+
+static NSUInteger footerFilterMask(void) {
+    return (SGHidden(SGRKeyAlbumHideDate) ? 1u : 0u) |
+           (SGHidden(SGRKeyAlbumHideCount) ? 2u : 0u) |
+           (SGHidden(SGRKeyAlbumHideLength) ? 4u : 0u) |
+           (SGHidden(SGRKeyAlbumHideLabel) ? 8u : 0u);
+}
+
+static void restoreFooterLabels(UIView *root) {
+    SGForEachView(root, ^(UIView *v) {
+        if ([objc_getAssociatedObject(v, &kHiddenCopyrightKey) boolValue]) {
+            v.hidden = NO;
+            objc_setAssociatedObject(v, &kHiddenCopyrightKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (![v isKindOfClass:UILabel.class]) return;
+        UILabel *label = (UILabel *)v;
+        NSString *orig = objc_getAssociatedObject(label, footerOrigKey());
+        if (!orig) return;
+        NSString *applied = objc_getAssociatedObject(label, footerAppliedKey());
+        if (applied && (!label.text || [label.text isEqualToString:applied])) {
+            label.text = orig;
+        }
+        label.hidden = NO;
+        objc_setAssociatedObject(label, footerOrigKey(), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(label, footerAppliedKey(), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    });
+}
+
+static void refreshFooterLists(void) {
+    for (UICollectionView *list in sg_footerLists.allObjects) {
+        NSMutableArray<NSIndexPath *> *paths = [NSMutableArray array];
+        for (UICollectionViewCell *cell in list.visibleCells) {
+            UIView *content = cell.contentView.subviews.firstObject;
+            if (!SGRAlbumFooterContent(content)) continue;
+            NSIndexPath *path = [list indexPathForCell:cell];
+            if (!path) continue;
+            restoreFooterLabels(cell.contentView);
+            if (objc_getAssociatedObject(cell, &kSettledKey)) SGRRestoreCell(cell, &kSettledKey);
+            [paths addObject:path];
+        }
+        if (paths.count) SGRRefitItems(list, paths);
+    }
+}
 
 void SGRAlbumNotesChanged(UIView *page) {
     SGForEachView(page, ^(UIView *view) {
@@ -50,19 +97,63 @@ void SGRAlbumNotesChanged(UIView *page) {
 }
 
 // The two the album says about itself, restyled as it is kept: Spotify draws both in white, and under a
-// track list they are a footnote, not a line to read.
-static BOOL isKept(UIView *content) {
-    UIView *kept = nil;
-    for (NSString *identifier in @[@"Album.ConsumptionExperience", @"Album.Copyright"]) {
-        kept = kept ?: SGRFindByIdentifier(content, identifier, NULL);
-    }
+// track list they are a footnote, not a line to read. Respects the granular footer hide toggles.
+static BOOL isKept(UIView *content, UICollectionViewCell *cell, CGFloat width) {
+    UIView *consumption = SGRFindByIdentifier(content, @"Album.ConsumptionExperience", NULL);
+    UIView *copyright = consumption ? nil : SGRFindByIdentifier(content, @"Album.Copyright", NULL);
+    UIView *kept = consumption ?: copyright;
     if (!kept) return NO;
-    SGForEachView(kept, ^(UIView *v) {
+    if (copyright) {
+        BOOL hideLabel = SGHidden(SGRKeyAlbumHideLabel);
+        if (hideLabel) {
+            CGFloat notesHeight = cell ? SGRAlbumNotesFooterHeight(cell, width) : 0;
+            if (notesHeight <= 0) return NO;
+            copyright.hidden = YES;
+            objc_setAssociatedObject(copyright, &kHiddenCopyrightKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return YES;
+        }
+        if ([objc_getAssociatedObject(copyright, &kHiddenCopyrightKey) boolValue]) {
+            copyright.hidden = NO;
+            objc_setAssociatedObject(copyright, &kHiddenCopyrightKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        SGForEachView(copyright, ^(UIView *v) {
+            if (![v isKindOfClass:UILabel.class]) return;
+            UILabel *label = (UILabel *)v;
+            if (![label.textColor isEqual:SGRPageSecondary()]) label.textColor = SGRPageSecondary();
+        });
+        return YES;
+    }
+    BOOL hideDate = SGHidden(SGRKeyAlbumHideDate);
+    BOOL hideCount = SGHidden(SGRKeyAlbumHideCount);
+    BOOL hideLength = SGHidden(SGRKeyAlbumHideLength);
+    __block BOOL anyVisible = NO;
+    __block BOOL sawLabel = NO;
+    SGForEachView(consumption, ^(UIView *v) {
         if (![v isKindOfClass:UILabel.class]) return;
         UILabel *label = (UILabel *)v;
+        NSString *original = SGRAlbumUnfilteredLabelText(label);
+        if (!original.length) return;
+        sawLabel = YES;
         if (![label.textColor isEqual:SGRPageSecondary()]) label.textColor = SGRPageSecondary();
+        if (!hideDate && !hideCount && !hideLength) {
+            if (objc_getAssociatedObject(label, footerOrigKey())) {
+                if (![label.text isEqualToString:original]) label.text = original;
+                label.hidden = NO;
+                objc_setAssociatedObject(label, footerOrigKey(), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                objc_setAssociatedObject(label, footerAppliedKey(), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            anyVisible = YES;
+            return;
+        }
+        NSString *filtered = SGRAlbumFilterFooterText(original, hideDate, hideCount, hideLength);
+        objc_setAssociatedObject(label, footerOrigKey(), original, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        NSString *shownText = filtered ?: @"";
+        objc_setAssociatedObject(label, footerAppliedKey(), shownText, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        if (![label.text isEqualToString:shownText]) label.text = shownText;
+        label.hidden = !filtered.length;
+        if (filtered.length) anyVisible = YES;
     });
-    return YES;
+    return !sawLabel || anyVisible;
 }
 
 // The height a settled cell answers at: what it measured plus the gap over it, or nothing at all when dropped.
@@ -73,9 +164,9 @@ static CGFloat settledHeight(CGFloat natural, CGFloat lead) {
 // The content laid at `lead` down the cell, at the height it measured at, and the cell sized for both.
 // Kept on the cell with the width and the text size it was measured at, so its own passes, which size the
 // content to the cell again, do not undo it, and a second ask at that width answers without measuring it.
-static void settle(UICollectionViewCell *cell, CGFloat natural, CGFloat lead, CGFloat width, NSString *textSize) {
+static void settle(UICollectionViewCell *cell, CGFloat natural, CGFloat lead, CGFloat width, NSString *textSize, NSUInteger mask) {
     UIView *content = cell.contentView;
-    objc_setAssociatedObject(cell, &kSettledKey, @[@(natural), @(lead), @(width), textSize ?: @""],
+    objc_setAssociatedObject(cell, &kSettledKey, @[@(natural), @(lead), @(width), textSize ?: @"", @(mask)],
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     SGRHoldContent(cell, CGRectMake(0, lead, cell.bounds.size.width, natural));
     BOOL dropped = lead == 0;
@@ -254,19 +345,28 @@ static NSMutableSet<NSString *> *sg_loggedMessages;
     // Cells are reused across kinds, and one settled before can hold a track row now.
     if (!SGRAlbumFooterContent(content) || !SGRAlbumPageOf(cell)) {
         SGRAlbumNotesForgetFooter(cell);
+        restoreFooterLabels(cell.contentView);
         if (objc_getAssociatedObject(cell, &kSettledKey)) SGRRestoreCell(cell, &kSettledKey);
         return %orig;
+    }
+    for (UIView *v = cell.superview; v; v = v.superview) {
+        if ([v isKindOfClass:UICollectionView.class]) {
+            [sg_footerLists addObject:(UICollectionView *)v];
+            break;
+        }
     }
     // Asked again at the width and text size it was settled at: the content is pinned, so measuring it again
     // answers another height every pass and the list never settles. Answer what was settled instead, unless
     // what the cell is has changed since -- a switch turned back on, or the content swapped under it.
     NSArray *settled = objc_getAssociatedObject(cell, &kSettledKey);
     NSString *textSize = cell.traitCollection.preferredContentSizeCategory ?: @"";
-    if (settled && ABS(attributes.size.width - [settled[2] doubleValue]) <= 0.5 && [(NSString *)settled[3] isEqual:textSize]) {
+    NSUInteger mask = footerFilterMask();
+    if (settled && ABS(attributes.size.width - [settled[2] doubleValue]) <= 0.5 && [(NSString *)settled[3] isEqual:textSize] &&
+        settled.count >= 5 && [settled[4] unsignedIntegerValue] == mask) {
         BOOL kept = [settled[1] doubleValue] > 0;
         // shown() records what the cell is for its section and reads what the switches say, as its own %orig
         // path does on every pass, so re-asking it here costs no more than the measure the cache replaces.
-        BOOL stillKept = isKept(content);
+        BOOL stillKept = isKept(content, cell, attributes.size.width);
         BOOL visible = shown(cell, content, attributes.indexPath, stillKept);
         BOOL holds = kept == stillKept && !visible;
         CGFloat notesHeight = SGRAlbumNotesFooterHeight(cell, attributes.size.width);
@@ -278,20 +378,24 @@ static NSMutableSet<NSString *> *sg_loggedMessages;
         }
         SGRRestoreCell(cell, &kSettledKey);
     }
+    BOOL keptNow = isKept(content, cell, attributes.size.width);
     UICollectionViewLayoutAttributes *result = %orig;
     CGFloat natural = MAX(1, result.size.height);
     CGFloat width = attributes.size.width;
-    if (isKept(content)) {
+    if (keptNow) {
         shown(cell, content, attributes.indexPath, YES);
-        CGFloat lead = kLead + SGRAlbumNotesFooterHeight(cell, width);
-        settle(cell, natural, lead, width, textSize);
-        result.size = CGSizeMake(result.size.width, natural + lead);
+        CGFloat notesHeight = SGRAlbumNotesFooterHeight(cell, width);
+        CGFloat lead = kLead + notesHeight;
+        BOOL copyrightHidden = SGHidden(SGRKeyAlbumHideLabel) && SGRFindByIdentifier(content, @"Album.Copyright", NULL) != nil;
+        CGFloat bodyHeight = copyrightHidden ? 0 : natural;
+        settle(cell, bodyHeight, lead, width, textSize, mask);
+        result.size = CGSizeMake(result.size.width, bodyHeight + lead);
         SGLogOnce(&sg_loggedMessages, @"the album's own line and its copyright kept under the tracks", kLogFormat);
     } else if (shown(cell, content, attributes.indexPath, NO)) {
         if (objc_getAssociatedObject(cell, &kSettledKey)) SGRRestoreCell(cell, &kSettledKey);
         SGLogOnce(&sg_loggedMessages, @"a section under the tracks shown, its switch off", kLogFormat);
     } else {
-        settle(cell, natural, 0, width, textSize);
+        settle(cell, natural, 0, width, textSize, mask);
         result.size = CGSizeMake(result.size.width, 0);
         SGLogOnce(&sg_loggedMessages, @"the sections under the tracks dropped", kLogFormat);
     }
@@ -304,12 +408,14 @@ static NSMutableSet<NSString *> *sg_loggedMessages;
     SGRAlbumNotesObserveCell((UICollectionViewCell *)self);
     NSArray *settled = objc_getAssociatedObject(self, &kSettledKey);
     if (settled) settle((UICollectionViewCell *)self, [settled[0] doubleValue], [settled[1] doubleValue],
-                        [settled[2] doubleValue], (NSString *)settled[3]);
+                        [settled[2] doubleValue], (NSString *)settled[3],
+                        settled.count >= 5 ? [settled[4] unsignedIntegerValue] : footerFilterMask());
 }
 
 - (void)prepareForReuse {
     %orig;
     SGRAlbumNotesForgetFooter((UICollectionViewCell *)self);
+    restoreFooterLabels(((UICollectionViewCell *)self).contentView);
     if (objc_getAssociatedObject(self, &kSettledKey)) SGRRestoreCell((UICollectionViewCell *)self, &kSettledKey);
 }
 %end
@@ -408,6 +514,18 @@ static NSMutableSet<NSString *> *sg_loggedMessages;
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    sg_footerLists = [NSHashTable weakObjectsHashTable];
+    __block NSUInteger lastMask = footerFilterMask();
+    [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
+                                                usingBlock:^(NSNotification *note) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGPrefsChanged();
+            NSUInteger mask = footerFilterMask();
+            if (mask == lastMask) return;
+            lastMask = mask;
+            refreshFooterLists();
+        });
+    }];
     Class collection = UICollectionView.class;
     Class cell = NSClassFromString(@"_TtC12Element_List18CollectionViewCell");
 #ifdef SG_ALBUM_NOTES_TEST_PROBE

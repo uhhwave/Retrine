@@ -5,9 +5,11 @@ SRC=$(cd "$HERE/../../tweak/Sources" && pwd)
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/live-radio.XXXXXX")
 trap 'rm -rf "$OUT"' EXIT
 SDK=$(xcrun --sdk macosx --show-sdk-path)
+sed -n '/^static NSDictionary \*radioInfo(/,/^}/p' "$SRC/Redesigned/Radio/RadioStream.m" > "$OUT/radio-info.inc"
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
-    -I"$SRC" -fobjc-arc -Wall -Werror "$HERE/check.m" \
+    -I"$SRC" -I"$OUT" -fobjc-arc -Wall -Werror "$HERE/check.m" \
     "$SRC/Redesigned/Radio/RadioCatalog.m" "$SRC/Redesigned/Radio/RadioPlayer.m" \
-    -framework Foundation -o "$OUT/live-radio"
-"$OUT/live-radio"
+    "$SRC/Redesigned/Radio/RadioTransport.m" "$SRC/Redesigned/Radio/RadioDirectory.m" -framework Network -framework Security \
+    -framework Foundation -framework MediaPlayer -framework AVFoundation -framework CoreMedia -lz -o "$OUT/live-radio"
+CFFIXED_USER_HOME="$OUT" "$OUT/live-radio"

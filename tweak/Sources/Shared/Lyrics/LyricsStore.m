@@ -88,6 +88,7 @@ static NSDictionary *encodeLine(SGKaraokeLine *line, NSUInteger depth) {
         if (line.groupNumber) record[@"groupNumber"] = @(line.groupNumber);
     }
     if (line.note) record[@"note"] = line.note;
+    if (line.givenText) record[@"givenText"] = line.givenText;
     NSString *translation = line.translationMade ? nil : optionalText(line.translation);
     if (translation) record[@"translation"] = translation;
     NSString *language = translation ? optionalText(line.translationLanguage) : nil;
@@ -160,6 +161,7 @@ static SGKaraokeLine *decodeLine(id record, NSUInteger depth) {
     }
     line.align = [record[@"align"] unsignedIntegerValue]; line.timing = [record[@"timing"] unsignedIntegerValue];
     line.voice = record[@"voice"]; line.note = record[@"note"];
+    line.givenText = optionalText(record[@"givenText"]);
     id index = record[@"voiceIndex"], group = record[@"groupNumber"];
     if (index) {
         if (!line.voice.length || !integer(index, 0, NSIntegerMax) ||
@@ -551,6 +553,9 @@ static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *cre
         record[@"starsMatcher"] = @(kMatcherForms);
     }
     if (origin.lineSource) record[@"lineSource"] = origin.lineSource;
+    if (origin.agreed) record[@"agreed"] = @YES;
+    if (origin.askAgain) record[@"askAgain"] = origin.askAgain;
+    if (!origin.unspaced && [credit hasSuffix:@"NetEase"]) record[@"spaced"] = @YES;
     if (origin.seconds > 0 && origin.seconds <= SGKaraokeMaxTimeMs / 1000)
         record[@"recordingSeconds"] = @(origin.seconds);
     if (origin.recordID) record[@"recordID"] = origin.recordID;
@@ -823,6 +828,9 @@ void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *,
                 if ([record[@"pickMissedAt"] isKindOfClass:NSDate.class]) metadata.pickMissedAt = record[@"pickMissedAt"];
             }
             metadata.lineSource = optionalText(record[@"lineSource"]);
+            metadata.agreed = integer(record[@"agreed"], 0, 1) && [record[@"agreed"] boolValue];
+            if ([record[@"askAgain"] isKindOfClass:NSDate.class]) metadata.askAgain = record[@"askAgain"];
+            metadata.unspaced = [credit hasSuffix:@"NetEase"] && !record[@"spaced"];
             if (integer(record[@"recordingSeconds"], 1, SGKaraokeMaxTimeMs / 1000))
                 metadata.seconds = [record[@"recordingSeconds"] integerValue];
             if ([record[@"starsMatcher"] isEqual:@(kMatcherForms)] && [record[@"starsAskAgain"] isKindOfClass:NSDate.class])
@@ -836,7 +844,7 @@ void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *,
             if (identified) metadata.destination.identity = identity;
             NSArray *tuple = record[@"selection"];
             if (identified && !metadata.sourceChoice && !metadata.recordID &&
-                [tuple isKindOfClass:NSArray.class] && tuple.count == 4 && [tuple[0] isKindOfClass:NSArray.class] &&
+                [tuple isKindOfClass:NSArray.class] && (tuple.count == 4 || tuple.count == 5) && [tuple[0] isKindOfClass:NSArray.class] &&
                 [record[@"fetchedAt"] isKindOfClass:NSDate.class]) {
                 BOOL valid = YES;
                 for (id key in tuple[0]) if (!optionalText(key)) valid = NO;
@@ -872,7 +880,9 @@ void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *,
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             // Check at delivery, not on the I/O queue: the selection may change during a read.
-            done(SGLyricsProviderTranslationsForLanguage(lines, SGLyricsTranslationLanguage()), credit, metadata);
+            NSString *language = SGLyricsTranslationLanguage();
+            if (!language.length) SGKaraokeDropForeignTranslations(lines);
+            done(SGLyricsProviderTranslationsForLanguage(lines, language), credit, metadata);
         });
     });
 }

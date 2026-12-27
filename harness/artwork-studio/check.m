@@ -51,6 +51,7 @@ NSString *const SGFlagOverridePrefix = @"spotifyglass.flag.";
 BOOL SGPrivatePreferenceKey(NSString *key) { return NO; }
 BOOL SGIsMenuLayoutKey(NSString *key) { return NO; }
 BOOL SGRMenuLayoutValid(NSString *key, NSDictionary *layout) { HARNESS_FAIL(@"unexpected menu key"); }
+BOOL SGRMenuHighlightValueValid(NSString *key, NSObject *value) { HARNESS_FAIL(@"unexpected menu highlight key"); }
 NSDictionary *SGDSPBackupPresets(id presets, BOOL importing) { HARNESS_FAIL(@"unexpected preset key"); }
 
 static NSURL *file(NSString *path) { return [home URLByAppendingPathComponent:path]; }

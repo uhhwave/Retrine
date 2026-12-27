@@ -65,6 +65,8 @@ void SGPlayerSetGain(float gain);
 BOOL SGPlayerFades(void);
 void SGPlayerSpeak(NSData *samples, double rate, BOOL alone);
 double SGPlayerSaid(void);
+// The number of the last voice asked for, with its samples. 0 when none was, or it was ended. Main queue.
+uint32_t SGPlayerSpoken(NSData **samples, double *rate);
 // Any thread. Silence final buffers on every output without interrupting their gain envelopes.
 void SGPlayerSetHoldMuted(BOOL muted);
 // Main thread. The render callback applies this deadline to the selected output only.
@@ -96,6 +98,8 @@ void SGPlayerStylePanel(UIView *content);
 typedef OSStatus (*SGPlayerPull)(void *context, UInt32 frames, AudioBufferList *data, UInt32 *sounding);
 typedef OSStatus (*SGPlayerStage)(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context, bool gap);
 void SGPlayerSetStage(SGPlayerStage stage);
+typedef OSStatus (*SGPlayerMixStage)(UInt32 frames, AudioBufferList *data, UInt32 *sounding, SGPlayerPull pull, void *context);
+void SGPlayerSetMixStage(SGPlayerMixStage stage);
 // From the stage callback only: whether the final output limits peaks in this buffer.
 bool SGPlayerStageHasOutputLimiter(void *context);
 @class SPTPlayerState;

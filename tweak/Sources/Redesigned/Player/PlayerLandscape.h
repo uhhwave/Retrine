@@ -6,6 +6,7 @@
 // one, else the cover.
 @interface SGRLandscapeCover : UIView
 @property (nonatomic) BOOL framed;
+@property (nonatomic) BOOL suppressesClip;
 - (void)fadeFromRight:(BOOL)right enabled:(BOOL)enabled;
 @end
 

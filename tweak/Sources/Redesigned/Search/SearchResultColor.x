@@ -16,6 +16,7 @@
 // The list owns the displayed color across typing updates. A refresh invalidates the pending read, not the surface
 // behind the next result. Leaving the page or a layout with no results releases both stretches and the card.
 #import "Core/SGCore.h"
+#import "Redesigned/Kit/SGRModeFinish.h"
 #import "Redesigned/Kit/SGRPalette.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "Redesigned/Kit/SGRRestingCovers.h"
@@ -26,6 +27,7 @@
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Search.h"
+#import "SearchGlowView.h"
 
 // The wash fades out this far below the top of the list, drawn in this many stops of the ease per stretch.
 static const CGFloat kWashHeight = 480;
@@ -47,9 +49,10 @@ static NSString *const kSuggestionRow = @"Components.UI.AutocompleteRowSearch";
 static NSString *const kRecentRow = @"Components.UI.RecentItemRowSearch";
 static NSString *const kScrimClass = @"_TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView";
 
-static char kState, kRow, kQuery, kLine, kHeaderWash;
+static char kState, kRow, kQuery, kLine, kHeaderWash, kHiddenResultKey, kResultGlowKey;
 static Class sg_listClass, sg_headerClass, sg_scrimClass;
-static BOOL sg_color, sg_topCard, sg_completion;
+static BOOL sg_color, sg_topCard;
+static SGRSearchSuggestionsMode sg_suggestionsMode;
 static char kCardNatural, kPillNatural;
 
 @class SGRSearchWash, SGRSearchCard;
@@ -189,7 +192,81 @@ static BOOL rowHeight(UICollectionViewCell *cell) {
 }
 
 static BOOL resultRow(UICollectionViewCell *cell) {
-    return rowHeight(cell) && !queryRow(cell);
+    return !objc_getAssociatedObject(cell, &kHiddenResultKey) && rowHeight(cell) && !queryRow(cell);
+}
+
+static void collapseHiddenResultCell(UICollectionViewCell *cell, CGFloat natural) {
+    objc_setAssociatedObject(cell, &kHiddenResultKey, @(natural), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SGRHoldContent(cell, CGRectMake(0, 0, cell.bounds.size.width, natural));
+    cell.contentView.hidden = YES;
+    cell.clipsToBounds = YES;
+    cell.accessibilityElementsHidden = YES;
+}
+
+static BOOL shouldHideResultCell(UICollectionView *list, UICollectionViewCell *cell, UIView *query) {
+    NSString *qid = query.accessibilityIdentifier;
+    if ([qid isEqualToString:kSuggestionRow]) {
+        return sg_suggestionsMode == SGRSearchSuggestionsOff;
+    }
+    BOOL hideRecents = [NSUserDefaults.standardUserDefaults boolForKey:SGRKeySearchHideRecents];
+    if ([qid isEqualToString:kRecentRow]) {
+        return hideRecents;
+    }
+    if (!query && hideRecents) {
+        UIView *clearRecents = SGFirstView(cell.contentView, ^BOOL(UIView *v) {
+            NSString *ident = v.accessibilityIdentifier ?: @"";
+            return [ident isEqualToString:@"Components.UI.ClearRecentSearchesButton"] ||
+                   [ident.lowercaseString containsString:@"clearrecent"];
+        });
+        if (clearRecents) return YES;
+    }
+    if (query) return NO;
+    __block NSString *rowIdentifier = nil;
+    NSMutableArray<NSString *> *texts = [NSMutableArray array];
+    SGForEachView(cell.contentView, ^(UIView *v) {
+        NSString *ident = v.accessibilityIdentifier;
+        if (!rowIdentifier && ident.length &&
+            ([ident hasSuffix:@"RowSearch"] || [ident containsString:@"CardSearch"] ||
+             [ident containsString:@"EditorialCard"] || [ident containsString:@"FeaturingCard"])) {
+            rowIdentifier = ident;
+        }
+        if ([v isKindOfClass:UILabel.class] && !v.hidden && v.alpha > 0 && ((UILabel *)v).text.length && texts.count < 3) {
+            [texts addObject:((UILabel *)v).text];
+        }
+    });
+    NSString *subtitle = texts.count > 1 ? texts[1] : texts.firstObject;
+    SGRSearchContentKind kind = SGRSearchClassifyResult(rowIdentifier, subtitle);
+    return kind != SGRSearchContentUnknown && SGRSearchHidesKind(kind);
+}
+
+static UIView *headerOf(UICollectionView *list);
+
+static void updateResultGlow(UICollectionView *list, UIColor *color) {
+    UIView *header = headerOf(list);
+    UIView *host = list.superview;
+    while (host && header && ![header isDescendantOfView:host]) host = host.superview;
+    if (!host) return;
+    SGRSearchGlowView *glow = objc_getAssociatedObject(host, &kResultGlowKey);
+    if (!SGEnabled(SGRKeySearchGlow)) {
+        if (glow) {
+            [glow removeFromSuperview];
+            objc_setAssociatedObject(host, &kResultGlowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return;
+    }
+    if (!glow) {
+        Class glowClass = NSClassFromString(@"SGRSearchGlowView");
+        if (!glowClass) return;
+        glow = [glowClass new];
+        objc_setAssociatedObject(host, &kResultGlowKey, glow, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (glow.superview != host) [host insertSubview:glow atIndex:0];
+    CGFloat listTop = CGRectGetMinY([list convertRect:list.bounds toView:host]);
+    CGFloat h = MAX(listTop + 60, host.safeAreaInsets.top + 160);
+    CGRect frame = CGRectMake(0, 0, host.bounds.size.width, h);
+    if (!CGRectEqualToRect(glow.frame, frame)) glow.frame = frame;
+    glow.glowColor = color;
+    [glow refreshAppearance];
 }
 
 // A refresh can leave a long list of queries with only its first screen materialized. During scrolling, instead,
@@ -463,7 +540,15 @@ static BOOL isCover(UIView *view) {
 
 // Spotify gives a cover square corners and an artist's picture a circle, on the image view or on a holder of its
 // size around it. Only the square takes the thumbnail radius.
+static BOOL shapingResult;
 static void roundCover(UIView *art, UIView *cell) {
+    if (SGCurrentVisualMode()) {
+        shapingResult = YES;
+        if (((UIImageView *)art).image.isSymbolImage) SGRModeRemoveReflection(art);
+        else SGRModeFinishCover(art);
+        shapingResult = NO;
+        return;
+    }
     CGSize size = art.bounds.size;
     CGFloat side = MIN(size.width, size.height);
     NSMutableArray<UIView *> *frames = [NSMutableArray arrayWithObject:art];
@@ -526,7 +611,8 @@ static void fitCard(SGRSearchCard *card) {
     });
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-    if ([path isEqual:@"cornerRadius"] && [change[NSKeyValueChangeNewKey] doubleValue] == SGRRadiusThumb) return;
+    if ([path isEqual:@"cornerRadius"] && (SGCurrentVisualMode() ? (NSThread.isMainThread && shapingResult) :
+        [change[NSKeyValueChangeNewKey] doubleValue] == SGRRadiusThumb)) return;
     if (NSThread.isMainThread) [self refresh:path];
     else dispatch_async(dispatch_get_main_queue(), ^{ [self refresh:path]; });
 }
@@ -831,7 +917,10 @@ static void styleRow(UICollectionViewCell *cell) {
         if (!(wash.row == cell && wash.card.superview == cell))
             themeResultRow(cell, query, nil, sg_color && [query.accessibilityIdentifier isEqual:kSuggestionRow] ? nil : linesIn(cell));
     }
-    if (!sg_color && !sg_topCard) return;
+    if (!sg_color && !sg_topCard) {
+        if (result && SGCurrentVisualMode()) roundCovers(cell);
+        return;
+    }
     if (sg_color) styleSuggestion(cell, objc_getAssociatedObject(cell, &kPillNatural) ? nil : text, field.text);
     SGRSearchWash *wash = objc_getAssociatedObject(cell, &kRow);
     if (wash.row == cell) styleCard(wash, result);
@@ -957,10 +1046,18 @@ static NSHashTable<UICollectionView *> *resultLists;
     %orig;
     UICollectionView *list = (UICollectionView *)self;
     if (SGRThemeStyle && resultList(list)) themeResultList(list);
-    if (!hasResults(list)) { removeCompletion(list); clear(list); return; }
+    if (!hasResults(list)) {
+        removeCompletion(list);
+        clear(list);
+        if (resultList(list)) updateResultGlow(list, nil);
+        return;
+    }
     [resultLists addObject:list];
     updateCompletion(list);
-    if (!sg_color && !sg_topCard) return;
+    if (!sg_color && !sg_topCard) {
+        updateResultGlow(list, nil);
+        return;
+    }
     BOOL none = NO;
     NSIndexPath *path = topPath(list, &none);
     UICollectionViewCell *row = path ? [list cellForItemAtIndexPath:path] : nil;
@@ -968,11 +1065,13 @@ static NSHashTable<UICollectionView *> *resultLists;
     if (!row) {
         if (none) clear(list);
         else if (wash.refreshing) detachRow(wash);
+        updateResultGlow(list, nil);
         return;
     }
     if (wash.row == row && !wash.refreshing) {
         wash.resultPath = path;
         show(wash, NO);
+        updateResultGlow(list, wash.color);
         return;
     }
     if (sg_color && list.backgroundView && list.backgroundView != wash.lower) return;
@@ -993,6 +1092,7 @@ static NSHashTable<UICollectionView *> *resultLists;
     inspect(wash, row, nil);
     wash.refreshing = NO;
     show(wash, NO);
+    updateResultGlow(list, wash.color);
 }
 // Another tab, the page popped or covered: nothing of the wash waits off screen for the list to come back.
 - (void)didMoveToWindow {
@@ -1063,6 +1163,16 @@ static NSHashTable<UICollectionView *> *resultLists;
     if (![list isKindOfClass:sg_listClass] || !resultList(list)) return result;
     NSIndexPath *path = attributes.indexPath;
     UIView *query = queryRow(cell);
+    BOOL hiddenCell = shouldHideResultCell(list, cell, query);
+    if (hiddenCell) {
+        unfold(cell);
+        objc_setAssociatedObject(cell, &kTopKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(cell, &kCardNatural, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        collapseHiddenResultCell(cell, MAX(1, result.size.height));
+        result.size = CGSizeMake(result.size.width, 0);
+        return result;
+    }
+    if (objc_getAssociatedObject(cell, &kHiddenResultKey)) SGRRestoreCell(cell, &kHiddenResultKey);
     BOOL suggestion = [query.accessibilityIdentifier isEqual:kSuggestionRow];
     BOOL top = sg_topCard && isTopResult(list, path, suggestion);
     objc_setAssociatedObject(cell, &kTopKey, top ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1070,7 +1180,7 @@ static NSHashTable<UICollectionView *> *resultLists;
         return [v.accessibilityIdentifier hasSuffix:@"RowSearch"];
     });
     objc_setAssociatedObject(cell, &kCardNatural, enlarge ? @(result.size.height) : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (sg_completion && suggestion && autocomplete(list) && path.section == 0 && suggestionLabel(query) && searchField(list)) {
+    if (sg_suggestionsMode == SGRSearchSuggestionsChips && suggestion && autocomplete(list) && path.section == 0 && suggestionLabel(query) && searchField(list)) {
         objc_setAssociatedObject(cell, &kPillNatural, @(MAX(1, result.size.height)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         result.size = CGSizeMake(result.size.width, path.item == 0 ? kPillsHeight : 0);
     } else {
@@ -1107,9 +1217,14 @@ static NSHashTable<UICollectionView *> *resultLists;
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
     UICollectionView *list = (UICollectionView *)cell.superview;
     if ([list isKindOfClass:sg_listClass] && resultList(list)) {
+        NSNumber *hiddenNatural = objc_getAssociatedObject(cell, &kHiddenResultKey);
+        if (hiddenNatural) {
+            collapseHiddenResultCell(cell, hiddenNatural.doubleValue);
+            return;
+        }
         NSNumber *natural = objc_getAssociatedObject(cell, &kPillNatural);
         if (natural) {
-            if ([queryRow(cell).accessibilityIdentifier isEqual:kSuggestionRow]) {
+            if (sg_suggestionsMode == SGRSearchSuggestionsChips && [queryRow(cell).accessibilityIdentifier isEqual:kSuggestionRow]) {
                 SGRHoldContent(cell, CGRectMake(0, 0, cell.bounds.size.width, natural.doubleValue));
                 cell.contentView.hidden = YES;
                 cell.clipsToBounds = YES;
@@ -1122,10 +1237,18 @@ static NSHashTable<UICollectionView *> *resultLists;
 }
 - (void)prepareForReuse {
     UICollectionViewCell *cell = (id)self;
-    if (SGRThemeStyle && [cell.superview isKindOfClass:sg_listClass] && resultList((id)cell.superview))
-        SGForEachView(cell, ^(UIView *view) { SGRThemeStyle(view, nil, nil); });
+    if ((SGRThemeStyle || SGCurrentVisualMode()) && [cell.superview isKindOfClass:sg_listClass] && resultList((id)cell.superview))
+        SGForEachView(cell, ^(UIView *view) {
+            if (SGRThemeStyle) SGRThemeStyle(view, nil, nil);
+            if (SGCurrentVisualMode() && [view isKindOfClass:UIImageView.class]) {
+                shapingResult = YES;
+                SGRModeRemoveReflection(view);
+                shapingResult = NO;
+            }
+        });
     resetActions((UICollectionViewCell *)self);
     unfold(cell);
+    if (objc_getAssociatedObject(cell, &kHiddenResultKey)) SGRRestoreCell(cell, &kHiddenResultKey);
     objc_setAssociatedObject(cell, &kTopKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(cell, &kCardNatural, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     SGRSearchWash *wash = objc_getAssociatedObject(self, &kRow);
@@ -1159,7 +1282,7 @@ static NSHashTable<UICollectionView *> *resultLists;
     if (!SGRedesignedUI()) return;
     sg_color = SGEnabled(SGRKeySearchResultColor);
     sg_topCard = SGEnabled(SGRKeySearchTopCard);
-    sg_completion = SGEnabled(SGRKeySearchCompletion);
+    sg_suggestionsMode = SGRSearchSuggestionsModeNow();
     sg_listClass = NSClassFromString(@"_TtC18Search_FeatureImpl29TouchCancellingCollectionView");
     sg_headerClass = NSClassFromString(@"_TtC18Search_FeatureImpl20HeaderViewController");
     sg_scrimClass = NSClassFromString(kScrimClass);
@@ -1171,8 +1294,22 @@ static NSHashTable<UICollectionView *> *resultLists;
                 for (UICollectionView *list in resultLists.allObjects) SGRRefreshSearchResults(list);
             }];
         }
+        [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                sg_suggestionsMode = SGRSearchSuggestionsModeNow();
+                for (UICollectionView *list in resultLists.allObjects) {
+                    if (sg_suggestionsMode != SGRSearchSuggestionsChips) removeCompletion(list);
+                    for (UICollectionViewCell *cell in list.visibleCells) {
+                        if (sg_suggestionsMode != SGRSearchSuggestionsChips) unfold(cell);
+                        if (objc_getAssociatedObject(cell, &kHiddenResultKey)) SGRRestoreCell(cell, &kHiddenResultKey);
+                    }
+                    SGRRefreshSearchResults(list);
+                    [list.collectionViewLayout invalidateLayout];
+                }
+            });
+        }];
         %init(ResultLists, SGRResultList = sg_listClass);
-        if (sg_color || sg_topCard) {
+        if (sg_color || sg_topCard || SGCurrentVisualMode()) {
             %init(ResultImages);
         }
     }

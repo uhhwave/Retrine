@@ -11,13 +11,13 @@ claims about rights or policy.
 ## Building
 
 ```sh
-make release                                # primary Spotify 9.2.6
-make release IPA=ipa/Spotify-9.2.10.ipa     # experimental compatibility lane
+make release                                # primary Spotify 9.2.10
+make release IPA=ipa/Spotify-9.2.6.ipa      # compatibility lane
 make release IPA=ipa/Spotify-9.2.0.ipa      # compatibility lane
 ```
 
 These produce `out/retrine-<version>-pixie.ipa`,
-`out/retrine-<version>-pixie-spotify-9.1.90.ipa` and `out/retrine-<version>-pixie-spotify-9.2.0.ipa`, separately from the input and ordinary
+`out/retrine-<version>-pixie-spotify-9.2.6.ipa` and `out/retrine-<version>-pixie-spotify-9.2.0.ipa`, separately from the input and ordinary
 Retrine output. An explicit `IPA=` overrides the Pixie primary target.
 `make build` and `make install` use the same overlay (the latter also signs and installs).
 The direct pipeline includes Pixie unless given `--no-pixie` or `PIXIE=0`.
@@ -25,9 +25,9 @@ The direct pipeline includes Pixie unless given `--no-pixie` or `PIXIE=0`.
 
 ## Supported targets
 
-Packaging accepts the exact decrypted Spotify **9.2.6** (`920602785`), **9.2.0**
-(`920002054`), **9.2.2** (`920202587`), **9.2.4** (`920402656`), **9.2.10**
-(`921003040`) and **9.1.90** (`919002269`) profiles. Main and SpotifyShared UUIDs are
+Packaging accepts the exact decrypted Spotify **9.2.10** (`921003040`), **9.2.0**
+(`920002054`), **9.2.2** (`920202587`), **9.2.4** (`920402656`), **9.2.6**
+(`920602785`) and **9.1.90** (`919002269`) profiles. Main and SpotifyShared UUIDs are
 recorded in `NativeDownloads/targets/spotify-<version>.json`.
 Version, build, both UUIDs, instruction windows, import bindings and unused executable
 padding are checked before the base build; requested Pixie mismatches fail closed.
@@ -59,7 +59,7 @@ profile adds `layout_entry` and `layout_helper` windows: the header generator re
 descriptor offset through the helper, and the key observer checks both windows at runtime.
 On a phone, a single track downloaded on both builds; on 9.2.6 (iOS 27.2.1), download persistence across cold restart, offline playback in both Spotify's offline mode and 100% packet loss, export, and sustained foreground/background CPU and thermal checks all passed.
 
-**9.2.10 is an experimental compatibility target.** It restructured the offline manager so the setter
+**9.2.10 is the primary release target.** It restructured the offline manager so the setter
 and reservation compares load each limit/counter through a pointer field and dereference
 it, instead of reading inline integers. Its profile uses `runtime-1.3.json` with
 `quota_indirect`, moving the quota block to the pointer-array base `0x200`; the runtime

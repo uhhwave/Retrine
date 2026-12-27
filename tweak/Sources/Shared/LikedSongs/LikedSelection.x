@@ -15,6 +15,7 @@
 
 @interface SGLikedTracks : NSObject
 + (id)playlistModel:(id)controller;
++ (UITextField *)searchFieldIn:(id)controller;
 + (BOOL)isSupplementary:(NSIndexPath *)path inList:(UICollectionView *)list;
 + (id)renderedTrackIn:(UIView *)content disabled:(BOOL *)disabled;
 + (id)legacyTrackIn:(UIView *)view disabled:(BOOL *)disabled;
@@ -88,6 +89,10 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
 @property (nonatomic, weak) UIViewController *artistEntry;
 @property (nonatomic, strong) SGArtistControls *controls;
 @property (nonatomic, strong) SGLikedSearch *search;
+@property (nonatomic, weak) UITextField *nativeField;
+@property (nonatomic, strong) UIView *originalLeft;
+@property (nonatomic) UITextFieldViewMode originalMode;
+@property (nonatomic, strong) UIButton *nativeSelect;
 @property (nonatomic) BOOL liked;
 @property (nonatomic, copy) NSString *album;
 @property (nonatomic, copy) NSArray *albumTracks;
@@ -204,9 +209,43 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
     if (![left isEqualToArray:item.leftBarButtonItems]) item.leftBarButtonItems = left.count ? left : nil;
 }
 
+- (void)queryChanged {
+    if (self.selecting) [self cancel];
+    self.nativeSelect.enabled = self.nativeField.text.length > 0;
+}
+
+- (void)installNativeSearch {
+    UITextField *field = self.nativeField;
+    if (!self.nativeSelect) {
+        self.originalLeft = field.leftView;
+        self.originalMode = field.leftViewMode;
+        UIButton *button = self.nativeSelect = [UIButton buttonWithType:UIButtonTypeSystem];
+        button.accessibilityIdentifier = @"Retrine.Tracks.Select";
+        button.tintColor = field.textColor;
+        [button addTarget:self action:@selector(begin) forControlEvents:UIControlEventTouchUpInside];
+        [field addTarget:self action:@selector(queryChanged) forControlEvents:UIControlEventEditingChanged];
+    }
+    UIButton *button = self.nativeSelect;
+    button.enabled = field.text.length > 0;
+    button.menu = self.selecting ? self.actions.menu : nil;
+    button.showsMenuAsPrimaryAction = self.selecting;
+    if (!self.selecting) {
+        [button setTitle:nil forState:UIControlStateNormal];
+        [button setImage:[UIImage systemImageNamed:@"checkmark.circle"] forState:UIControlStateNormal];
+        button.accessibilityLabel = SGL(@"settings.pixie.library.select", @"Select");
+        button.frame = CGRectMake(0, 0, 44, 36);
+    }
+    field.leftView = button;
+    field.leftViewMode = UITextFieldViewModeAlways;
+}
+
 - (void)install {
+    if (self.nativeField) {
+        [self installNativeSearch];
+        return;
+    }
     if (self.liked && !self.choices && !self.search && [self.list isKindOfClass:UICollectionView.class])
-        self.search = [[SGLikedSearch alloc] initWithPage:self.page list:(id)self.list];
+        self.search = [[SGLikedSearch alloc] initWithPage:self.page list:(id)self.list selection:self];
     if (!self.selectButton) {
         self.supplementsBack = self.navigation.leftItemsSupplementBackButton;
         self.selectButton = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.circle"]
@@ -222,6 +261,13 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
 - (void)updateCount {
     self.actions.title = [NSString stringWithFormat:@"%lu ▾", (unsigned long)self.selected.count];
     self.actions.accessibilityLabel = [NSString stringWithFormat:SGL(@"liked.selected", @"Selected: %lu"), (unsigned long)self.selected.count];
+    if (self.nativeSelect) {
+        [self.nativeSelect setImage:nil forState:UIControlStateNormal];
+        [self.nativeSelect setTitle:self.actions.title forState:UIControlStateNormal];
+        self.nativeSelect.accessibilityLabel = self.actions.accessibilityLabel;
+        self.nativeSelect.frame = CGRectMake(0, 0, MAX(44, self.nativeSelect.intrinsicContentSize.width + 12), 36);
+        [self.nativeField setNeedsLayout];
+    }
 }
 
 - (void)observeAccent:(SGAccentReader)reader notification:(NSNotificationName)notification {
@@ -232,8 +278,10 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
     if (self.panel.results.hidden) [self.panel dismiss];
     else if (self.panel && !self.panel.matches.count) return;
     [NSNotificationCenter.defaultCenter postNotificationName:SGEffectiveAccentRequested object:self];
-    [self.search detach];
-    self.search = nil;
+    if (!self.panel) {
+        [self.search detach];
+        self.search = nil;
+    }
     UIScrollView *list = self.panel.results ?: self.list;
     self.choices = [[SGLikedMarks alloc] initWithList:list];
     self.marks = [NSHashTable weakObjectsHashTable];
@@ -293,6 +341,10 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
     NSArray *uris = [self bulkTracks:&complete];
     NSMutableArray *actions = [NSMutableArray array];
     __weak typeof(self) weakSelf = self;
+    if (self.nativeField) {
+        [actions addObject:[UIAction actionWithTitle:SGL(@"common.cancel", @"Cancel") image:[UIImage systemImageNamed:@"xmark"]
+            identifier:nil handler:^(UIAction *action) { [weakSelf cancel]; }]];
+    }
     if ((!uris && self.album) || (uris.count && ![self.choices allSelected:uris])) {
         NSString *title = complete ? SGL(@"liked.all", @"Select All") : SGL(@"liked.visible", @"Select Visible Songs");
         [actions addObject:[UIAction actionWithTitle:title image:[UIImage systemImageNamed:@"checkmark.circle"]
@@ -341,9 +393,18 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
     [self install];
 }
 - (void)uninstall {
+    [self end];
     [self.search detach];
     self.search = nil;
-    [self end];
+    if (self.nativeSelect) {
+        [self.nativeField removeTarget:self action:@selector(queryChanged) forControlEvents:UIControlEventEditingChanged];
+        if (self.nativeField.leftView == self.nativeSelect) {
+            self.nativeField.leftView = self.originalLeft;
+            self.nativeField.leftViewMode = self.originalMode;
+        }
+        self.nativeSelect = nil;
+        self.originalLeft = nil;
+    }
     [self showButtons:@[]];
 }
 
@@ -433,7 +494,10 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
     NSArray *urls = self.selectedURLs;
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.remove", @"Remove") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         if (SGRemoveLikedTracks(urls, ^(BOOL removed) {
-            if (!removed) dispatch_async(dispatch_get_main_queue(), ^{ [self failed]; });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (removed) [self.panel removeTracks:[urls valueForKey:@"absoluteString"]];
+                else [self failed];
+            });
         })) [self cancel];
         else [self failed];
     }]];
@@ -454,9 +518,15 @@ static void detach(UIViewController *page) {
 static SGLikedSelection *prepareSelection(UIViewController *page, BOOL artist) {
     SGLikedSelection *selection = objc_getAssociatedObject(page, &pageKey);
     UIScrollView *list = (id)SGFindIdentifier(page.viewIfLoaded, artist ? @"CollectionArtistView.tableView" : @"SPTFreeTierPlaylistTableView", &listKey);
+    UITextField *field = nil;
+    if (!artist && !list) {
+        list = (id)SGFindIdentifier(page.viewIfLoaded, SGLikedSearchListID, &listKey);
+        field = [SGLikedTracks searchFieldIn:page];
+        if (!field) return nil;
+    }
     if (![list isKindOfClass:artist ? UITableView.class : UICollectionView.class]) return nil;
     SGArtistControls *previous = nil;
-    if (selection && selection.list != list) {
+    if (selection && (selection.list != list || selection.nativeField != field)) {
         previous = selection.controls;
         detach(page);
         selection = nil;
@@ -465,6 +535,7 @@ static SGLikedSelection *prepareSelection(UIViewController *page, BOOL artist) {
         selection = [SGLikedSelection new];
         selection.page = page;
         selection.list = list;
+        selection.nativeField = field;
         selection.controls = previous;
         objc_setAssociatedObject(page, &pageKey, selection, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -482,7 +553,6 @@ static SGLikedSelection *prepareSelection(UIViewController *page, BOOL artist) {
 
 static void attach(UIViewController *page, BOOL artist) {
     UINavigationItem *item = page.navigationController.navigationBar.topItem;
-    if (!item) return;
     BOOL liked = artist || SGLikedPlaylist(page);
     if (!liked) {
         id model = [SGLikedTracks playlistModel:page];
@@ -494,8 +564,13 @@ static void attach(UIViewController *page, BOOL artist) {
         }
     }
     SGLikedSelection *selection = prepareSelection(page, artist);
-    if (selection.navigation && selection.liked != liked) [selection uninstall];
+    if ((selection.navigation || selection.nativeSelect) && selection.liked != liked) [selection uninstall];
     selection.liked = liked;
+    if (selection.nativeField) {
+        [selection install];
+        return;
+    }
+    if (!item) return;
     if (selection.navigation != item) {
         if (selection.navigation) [selection showButtons:@[]];
         selection.selectButton = nil;
@@ -543,6 +618,25 @@ SGLikedMarks *SGArtistSelection(UITableView *table) {
 - (void)viewDidDisappear:(BOOL)animated {
     if (!coveredBySheet((id)self)) detach((id)self);
     %orig;
+}
+%end
+
+%hook _TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    attach((id)self, NO);
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    if (!coveredBySheet((id)self)) detach((id)self);
+    %orig;
+}
+%end
+
+%hook _TtC35ListUXPlatform_FreeTierPlaylistImpl25FTPCollectionViewDelegate
+- (void)collectionView:(UICollectionView *)list willDisplayCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path {
+    %orig;
+    SGLikedSelection *selection = objc_getAssociatedObject(list, &selectionKey);
+    if (selection.nativeField) [selection markCell:cell uri:[selection uriForCell:cell]];
 }
 %end
 

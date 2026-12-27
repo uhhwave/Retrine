@@ -133,7 +133,10 @@ static void removeCompletion(UICollectionView *list) {
 }
 
 static void updateCompletion(UICollectionView *list) {
-    if (!sg_completion) return;
+    if (sg_suggestionsMode != SGRSearchSuggestionsChips) {
+        removeCompletion(list);
+        return;
+    }
     SGRSearchHint *hint = objc_getAssociatedObject(list, &kHint);
     UICollectionViewCell *row = nil;
     NSIndexPath *selected = nil;
@@ -242,7 +245,7 @@ static BOOL currentWinner(SGRSearchHint *hint, UICollectionView *list) {
 
 // A sibling can lay out before the winning cell processes a Spotify edit.
 static void updateRowCompletion(UICollectionView *list, UICollectionViewCell *cell, UILabel *text, UITextView *field) {
-    if (!sg_completion) return;
+    if (sg_suggestionsMode != SGRSearchSuggestionsChips) return;
     SGRSearchHint *hint = objc_getAssociatedObject(list, &kHint);
     if (!list.window || !autocomplete(list)) {
         if (hint) removeCompletion(list);

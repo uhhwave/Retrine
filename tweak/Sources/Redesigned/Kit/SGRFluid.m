@@ -143,6 +143,43 @@ void SGRResetFluidSettings(void) {
     [NSNotificationCenter.defaultCenter postNotificationName:SGRFluidSettingsDidChangeNotification object:nil];
 }
 
+static const NSInteger kPresetValues[][SGRFluidSettingCount] = {
+    [SGRFluidPresetDefault] = {100, 100, 24, 110, 100, 100},
+    [SGRFluidPresetSoft]    = {60, 65, 30, 90, 90, 80},
+    [SGRFluidPresetVivid]   = {150, 100, 18, 170, 115, 110},
+};
+enum { kPresetCount = sizeof(kPresetValues) / sizeof(kPresetValues[0]) };
+
+NSArray<NSString *> *SGRFluidPresetNames(void) {
+    return @[SGL(@"settings.player.fluid.preset.default", @"Default"),
+             SGL(@"settings.player.fluid.preset.soft", @"Soft"),
+             SGL(@"settings.player.fluid.preset.vivid", @"Vivid")];
+}
+
+NSInteger SGRFluidPresetIndex(void) {
+    for (NSInteger p = 0; p < kPresetCount; p++) {
+        BOOL match = YES;
+        for (NSInteger i = 0; i < SGRFluidSettingCount; i++) {
+            if (SGRFluidValue((SGRFluidSetting)i) != kPresetValues[p][i]) {
+                match = NO;
+                break;
+            }
+        }
+        if (match) return p;
+    }
+    return -1;
+}
+
+void SGRApplyFluidPreset(SGRFluidPreset preset) {
+    if (preset < 0 || preset >= kPresetCount) preset = SGRFluidPresetDefault;
+    if (preset == SGRFluidPresetDefault) {
+        SGRResetFluidSettings();
+        return;
+    }
+    for (NSInteger i = 0; i < SGRFluidSettingCount; i++) SGSetInt(kSetting[i].key, kPresetValues[preset][i]);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRFluidSettingsDidChangeNotification object:nil];
+}
+
 static NSString *const kRendererKey = @"spotifyglass.redesign.fluid.renderer";
 
 SGRFluidRenderer SGRFluidRendererChosen(void) {

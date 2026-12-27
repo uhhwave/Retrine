@@ -123,6 +123,17 @@ static UIView *restingRail(UISlider *slider) {
                 NSUInteger outside = tailLinks.count;
                 [slider removeFromSuperview]; mount(rtl,0);
                 cut(303.9,@"accepted native start outside 2pt");
+                NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+                [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+                slider.value = 5;
+                [center postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+                cut(5,@"foreground paints the new native position before activation");
+                slider.value = 10;
+                [slider layoutSubviews];
+                cut(10,@"foreground layout follows later slider writes without a clock");
+                [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+                slider.value = 303.9;
+                writes = slider.valueWrites;
                 HARNESS_CHECK(tailLinks.count == outside && (!outside || tailLinks.lastObject.invalid));
                 NSUInteger prior = tailLinks.count;
                 incoming(mini,305,306,1,NO);

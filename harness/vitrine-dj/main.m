@@ -7,6 +7,9 @@
 #import "talk.h"
 #import "memory.h"
 #import "learn.h"
+#import "replay.h"
+int DJHybridChecks(void);
+void DJPickerChecks(void);
 #import "Shared/ListeningStats/SGPlayLog.h"
 #import "Shared/VitrineDJ/SGDJMessages.h"
 
@@ -203,6 +206,19 @@ int main(int argc, const char **argv) {
             }
             return 0;
         }
+        if (argc > 3 && !strcmp(argv[1], "replay")) return DJReplay(@(argv[2]), @(argv[3]));
+        if (argc > 3 && !strcmp(argv[1], "listeners")) return DJListeners(atoi(argv[2]), atoi(argv[3]), argc > 4 ? [@(argv[4]) componentsSeparatedByString:@","] : nil, argc > 5 ? atof(argv[5]) : 0);
+        if (argc > 4 && !strcmp(argv[1], "ways")) {
+            NSMutableArray<NSString *> *ways = [NSMutableArray array];
+            for (int i = 4; i < argc; i++) [ways addObject:@(argv[i])];
+            return DJWays(atoi(argv[2]), atoi(argv[3]), ways);
+        }
+        if (argc > 3 && !strcmp(argv[1], "own")) return DJOwnPlays(atoi(argv[2]), atoi(argv[3]));
+        if (argc > 3 && !strcmp(argv[1], "rooms")) return DJRooms(atoi(argv[2]), atoi(argv[3]));
+        if (argc > 4 && !strcmp(argv[1], "listener")) {   // a history of one who cares about a feature, to try "replay" on
+            DJWriteListener(@(argv[2]), @(argv[3]), atoi(argv[4]));
+            return 0;
+        }
         if (argc > 2 && !strcmp(argv[1], "heard")) {   // what is made of recorded answers
             for (NSDictionary *one in [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@(argv[2])] options:0 error:nil]) {
                 SGDJRequest *request = SGDJRead(one[@"ask"]);
@@ -212,6 +228,7 @@ int main(int argc, const char **argv) {
             }
             return 0;
         }
+        DJPickerChecks();
         double (^first)(void) = ^{ return 0.0; };
         double (^last)(void) = ^{ return 0.999999; };
 
@@ -839,6 +856,14 @@ int main(int argc, const char **argv) {
         sFailed += DJMatchChecks();
         sFailed += DJOrderChecks();
         sFailed += DJQueueChecks();
+        sFailed += DJHybridChecks();
+        Queued *pick = [Queued new], *user = [Queued new], *albumTrack = [Queued new];
+        pick.provider = user.provider = @"queue";
+        albumTrack.provider = @"context";
+        NSArray *original = @[user, albumTrack];
+        CHECK(([SGDJPlayNextQueue(original, pick, YES, @"u", @"u") isEqual:@[pick, user, albumTrack]]), "Play Next keeps the listener's queue and album in order");
+        CHECK(!SGDJPlayNextQueue(original, pick, NO, @"u", @"u"), "a dismissed suggestion cannot queue after disabling suggestions");
+        CHECK(!SGDJPlayNextQueue(original, pick, YES, @"u", @"v"), "a stale pick cannot edit the next song's queue");
         printf(sFailed ? "%d FAILED\n" : "all passed\n", sFailed);
     }
     return sFailed ? 1 : 0;

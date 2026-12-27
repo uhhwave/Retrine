@@ -9,11 +9,66 @@ extern NSProgress *importLogoDraft(UIViewController *, NSURL *);
 #import "Redesigned/Kit/SGRLogoTrim.h"
 #import "Redesigned/Kit/SGRLogoPicture.h"
 #import "Redesigned/ArtworkStudio/SGRArtworkStudio.h"
+#import "Shared/ArtistProfile/SGArtistAIBadge.h"
 
 static UIButton *logoButton(UIView *parent, NSString *title) {
     if ([parent isKindOfClass:UIButton.class] && [[(UIButton *)parent configuration].title isEqual:title]) return (UIButton *)parent;
     for (UIView *v in parent.subviews) { UIButton *button = logoButton(v, title); if (button) return button; }
     return nil;
+}
+static UIContextMenuInteraction *logoInteraction(UIView *target) {
+    for (id interaction in target.interactions)
+        if ([interaction isKindOfClass:UIContextMenuInteraction.class]) return interaction;
+    return nil;
+}
+static UIAction *titleAction(UIView *target, NSString *name) {
+    UIContextMenuInteraction *menu = logoInteraction(target);
+    HARNESS_CHECK(menu && menu.view == target);
+    CGPoint center = CGPointMake(CGRectGetMidX(target.bounds), CGRectGetMidY(target.bounds));
+    UIContextMenuConfiguration *config = [menu.delegate contextMenuInteraction:menu configurationForMenuAtLocation:center];
+    UIContextMenuActionProvider provider = [config valueForKey:@"actionProvider"];
+    HARNESS_CHECK(provider);
+    for (UIMenuElement *item in provider(@[]).children)
+        if ([item isKindOfClass:UIAction.class] && [item.title isEqual:name]) return (UIAction *)item;
+    HARNESS_FAIL(@"Missing title action: %@", name);
+}
+static void verifyTitleControls(UIViewController *root, UIView *header, SGRHeaderInfo *info, UIScrollView *scroll, NSString *uri) {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    NSDictionary *overrides = [prefs dictionaryForKey:SGKeyArtistAIOverrides];
+    NSNumber *enabled = [prefs objectForKey:SGKeyArtistAIBadge];
+    UILabel *title = [info valueForKey:@"title"];
+    [info layoutIfNeeded];
+    for (NSNumber *mark in @[@YES, @NO]) {
+        UIView *target = [info hitTest:title.center withEvent:nil];
+        titleAction(target, @"Choose Logo");
+        UIAction *toggle = titleAction(target, mark.boolValue ? @"Mark as AI artist" : @"Unmark as AI artist");
+        [toggle performWithSender:target target:nil];
+        [header layoutIfNeeded]; [info layoutIfNeeded];
+        UIView *badge = SGFirstView(info, ^BOOL(UIView *view) { return [view.accessibilityIdentifier isEqual:SGKeyArtistAIBadge]; });
+        HARNESS_CHECK((badge && !badge.hidden) == mark.boolValue);
+        HARNESS_CHECK([[prefs dictionaryForKey:SGKeyArtistAIOverrides][uri] isEqual:mark]);
+    }
+    [prefs setObject:overrides forKey:SGKeyArtistAIOverrides];
+    SGSetEnabled(SGKeyArtistAIBadge, NO);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRArtistLookDidChange object:nil];
+    [header layoutIfNeeded]; [info layoutIfNeeded];
+    UIView *target = [info hitTest:title.center withEvent:nil];
+    HARNESS_CHECK(target && !logoInteraction(target));
+    UILongPressGestureRecognizer *hold = nil;
+    for (UIGestureRecognizer *gesture in target.gestureRecognizers) {
+        if ([gesture isKindOfClass:UILongPressGestureRecognizer.class] && gesture.enabled) hold = (id)gesture;
+    }
+    HARNESS_CHECK(hold && [hold.delegate gestureRecognizer:hold shouldRecognizeSimultaneouslyWithGestureRecognizer:scroll.panGestureRecognizer]);
+    hold.state = UIGestureRecognizerStateBegan;
+    HARNESS_AWAIT(root.presentedViewController.viewIfLoaded.window && !root.presentedViewController.isBeingPresented);
+    hold.state = UIGestureRecognizerStateEnded;
+    HARNESS_CHECK(logoButton(root.presentedViewController.view, @"Choose from Files"));
+    [root dismissViewControllerAnimated:NO completion:nil];
+    HARNESS_AWAIT(!root.presentedViewController);
+    [prefs setObject:enabled forKey:SGKeyArtistAIBadge];
+    SGPrefsChanged();
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRArtistLookDidChange object:nil];
+    [header layoutIfNeeded]; [info layoutIfNeeded];
 }
 static NSData *logoRegion(UIView *view, CGRect rect) {
     size_t w = ceil(rect.size.width), h = ceil(rect.size.height);
@@ -119,6 +174,7 @@ static void verifyLogoHero(UIView *header, SGRHeaderInfo *info, UIScrollView *sc
     HARNESS_CHECK(playInStack.y > expectedArt && playInStack.y < CGRectGetMinY(tabs.frame));
     UIView *hit = [stack hitTest:playInStack withEvent:nil];
     HARNESS_CHECK(hit == play || [hit isDescendantOfView:play]);
+    verifyArtistBadge(header, info, [info valueForKey:@"title"]);
 
     UIView *titleLabel = [info valueForKey:@"title"];
     HARNESS_CHECK(CGRectGetMinY([stack convertRect:titleLabel.bounds fromView:titleLabel]) < expectedArt);
@@ -203,11 +259,9 @@ static void verifyInvisibleDraft(UIViewController *root, SGRHeaderInfo *info, NS
     info.bounds = wide; [info layoutIfNeeded]; HARNESS_CHECK([logoRegion(info,ordinary) isEqual:namePixels]);
     UIView *top = [info hitTest:CGPointMake(CGRectGetMidX(play.frame),CGRectGetMinY(play.frame)+1) withEvent:nil];
     HARNESS_CHECK(top == play || [top isDescendantOfView:play]);
-    UILongPressGestureRecognizer *hold = (id)[info hitTest:title.center withEvent:nil].gestureRecognizers.firstObject;
-    HARNESS_CHECK([hold isKindOfClass:UILongPressGestureRecognizer.class]);
-    hold.state = UIGestureRecognizerStateBegan;
+    UIView *target = [info hitTest:title.center withEvent:nil];
+    [titleAction(target, @"Choose Logo") performWithSender:target target:nil];
     HARNESS_AWAIT(root.presentedViewController.viewIfLoaded.window);
-    hold.state = UIGestureRecognizerStateEnded;
     UIViewController *sheet = [(UINavigationController *)root.presentedViewController topViewController];
     [logoButton(sheet.view,@"Edit Logo") sendActionsForControlEvents:UIControlEventTouchUpInside];
     HARNESS_AWAIT(sheet.navigationItem.rightBarButtonItem.enabled);
@@ -218,13 +272,20 @@ static void verifyInvisibleDraft(UIViewController *root, SGRHeaderInfo *info, NS
     [sheet.view layoutIfNeeded];
     CGRect shown = [previewTitle convertRect:previewTitle.bounds toView:preview.superview];
     HARNESS_CHECK(CGRectGetMinY(shown) >= 0 && CGRectGetMaxY(shown) <= preview.superview.bounds.size.height);
+    void (^removeDraft)(SGArtistLogoEdit *) = ^(SGArtistLogoEdit *stored) {
+        // A pending render also clears titleImage, so observe the saved image before its removal.
+        HARNESS_AWAIT(title.isAccessibilityElement && [info valueForKey:@"titleImage"]);
+        HARNESS_CHECK([stored remove:nil]);
+        HARNESS_AWAIT(![info valueForKey:@"titleImage"] && !title.maskView);
+        [info layoutIfNeeded];
+        HARNESS_CHECK([logoRegion(info,ordinary) isEqual:namePixels]);
+    };
     if (fixture == FaintPixel) {
         SGArtistLogoEdit *stored = [SGArtistLogoEdit beginForArtist:uri error:nil];
         HARNESS_CHECK(stored.adjustments.scale == 0.5 && fabs(stored.trimRect.size.width * 1200 - 1) < 0.001);
         [root dismissViewControllerAnimated:NO completion:nil];
         HARNESS_AWAIT(!root.presentedViewController);
-        HARNESS_CHECK([stored remove:nil]);
-        HARNESS_AWAIT(![info valueForKey:@"titleImage"]);
+        removeDraft(stored);
         return;
     }
     UISlider *slider = [sheet valueForKey:@"scale"];
@@ -239,10 +300,10 @@ static void verifyInvisibleDraft(UIViewController *root, SGRHeaderInfo *info, NS
     slider.value = 2; [slider sendActionsForControlEvents:UIControlEventValueChanged];
     UIBarButtonItem *save = sheet.navigationItem.rightBarButtonItem;
     [UIApplication.sharedApplication sendAction:save.action to:save.target from:save forEvent:nil];
-    HARNESS_AWAIT(!root.presentedViewController && title.isAccessibilityElement);
+    HARNESS_AWAIT(!root.presentedViewController);
     SGArtistLogoEdit *stored = [SGArtistLogoEdit beginForArtist:uri error:nil];
-    HARNESS_CHECK(stored.revisionID && stored.adjustments.scale == 2 && [stored remove:nil]);
-    HARNESS_AWAIT(![info valueForKey:@"titleImage"]);
+    HARNESS_CHECK(stored.revisionID && stored.adjustments.scale == 2);
+    removeDraft(stored);
 }
 static void verifyMovingChoice(UIViewController *root, SGRHeaderInfo *info, NSString *uri) {
     NSURL *pick = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
@@ -354,9 +415,6 @@ static void verifyLogos(MockArtistPageController *root, UIView *header, UIScroll
     HARNESS_CHECK([hit isDescendantOfView:scroll]);
     HARNESS_CHECK(title.isAccessibilityElement);
     HARNESS_CHECK(title.accessibilityCustomActions.count == 1);
-    UIGestureRecognizer *hold = hit.gestureRecognizers.firstObject;
-    HARNESS_CHECK([hold isKindOfClass:UILongPressGestureRecognizer.class] &&
-        [hold.delegate gestureRecognizer:hold shouldRecognizeSimultaneouslyWithGestureRecognizer:scroll.panGestureRecognizer]);
     SGRHeaderInfo *plain = [[SGRHeaderInfo alloc] initWithFrame:info.bounds];
     [plain showTitle:@"Record" creator:nil length:@"12 songs" about:nil]; [plain layoutIfNeeded];
     UILabel *plainTitle = [plain valueForKey:@"title"];
@@ -376,6 +434,7 @@ static void verifyLogos(MockArtistPageController *root, UIView *header, UIScroll
     }];
     NSString *uri = SGRArtistURI(info, identifier);
     [UIView setAnimationsEnabled:NO];
+    verifyTitleControls(root, header, info, scroll, uri);
     verifyInvisibleDraft(root,info,uri,TopStrip);
     verifyInvisibleDraft(root,info,uri,SparseStrips);
     verifyInvisibleDraft(root,info,uri,FaintPixel);

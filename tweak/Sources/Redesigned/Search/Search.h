@@ -17,6 +17,8 @@
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI).
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
+#import "Core/SGPrefs.h"
+#import "SearchRules.h"
 
 // Read at launch, each on until switched off (SearchSettings.m). SearchSections.x: the watch feed carousels collapse,
 // and every other kind but the category cards (promos, showcases, anything new) does.
@@ -30,6 +32,51 @@
 // Off until switched on, read on every layout of the page (SearchPage.x): Spotify's camera, which scans a Spotify Code,
 // beside the avatar on one glass capsule with it, its action Spotify's.
 #define SGRKeySearchSpotifyCodes @"spotifyglass.redesign.search.spotifyCodes"
+// Subtle ambient Liquid Glass glow behind the search bar / top of Search; default ON.
+#define SGRKeySearchGlow @"spotifyglass.redesign.search.glow"
+// Suggestions mode while typing (0 Chips, 1 Rows, 2 Off). Falls back to legacy SGRKeySearchCompletion when unset.
+#define SGRKeySearchSuggestions @"spotifyglass.redesign.search.suggestions"
+
+// Open keyboard automatically on Search tab visit (once per visit, avoiding back-navigation loops); default OFF.
+#define SGRKeySearchOpensKeyboard @"spotifyglass.redesign.search.opensKeyboard"
+// Hide recent searches; default shown (NO).
+#define SGRKeySearchHideRecents @"spotifyglass.redesign.search.hide.recents"
+// Granular Search content show/hide toggles (all default shown / SGShownRow).
+#define SGRKeySearchHideSongs @"spotifyglass.redesign.search.hide.songs"
+#define SGRKeySearchHideArtists @"spotifyglass.redesign.search.hide.artists"
+#define SGRKeySearchHideAlbums @"spotifyglass.redesign.search.hide.albums"
+#define SGRKeySearchHidePlaylists @"spotifyglass.redesign.search.hide.playlists"
+#define SGRKeySearchHidePodcasts @"spotifyglass.redesign.search.hide.podcasts"
+#define SGRKeySearchHideAudiobooks @"spotifyglass.redesign.search.hide.audiobooks"
+#define SGRKeySearchHideProfiles @"spotifyglass.redesign.search.hide.profiles"
+#define SGRKeySearchHideGenres @"spotifyglass.redesign.search.hide.genres"
+#define SGRKeySearchHideCards @"spotifyglass.redesign.search.hide.cards"
+
+static inline SGRSearchSuggestionsMode SGRSearchSuggestionsModeNow(void) {
+    NSNumber *stored = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeySearchSuggestions];
+    return SGRSearchResolveSuggestionsMode(stored, SGEnabled(SGRKeySearchCompletion));
+}
+
+static inline BOOL SGRSearchHidesKind(SGRSearchContentKind kind) {
+    NSString *key = nil;
+    switch (kind) {
+        case SGRSearchContentSong: key = SGRKeySearchHideSongs; break;
+        case SGRSearchContentArtist: key = SGRKeySearchHideArtists; break;
+        case SGRSearchContentAlbum: key = SGRKeySearchHideAlbums; break;
+        case SGRSearchContentPlaylist: key = SGRKeySearchHidePlaylists; break;
+        case SGRSearchContentPodcast: key = SGRKeySearchHidePodcasts; break;
+        case SGRSearchContentAudiobook: key = SGRKeySearchHideAudiobooks; break;
+        case SGRSearchContentProfile: key = SGRKeySearchHideProfiles; break;
+        case SGRSearchContentGenre: key = SGRKeySearchHideGenres; break;
+        case SGRSearchContentCard: key = SGRKeySearchHideCards; break;
+        default: return NO;
+    }
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSNumber *stored = [defaults objectForKey:key];
+    BOOL homeHidePodcasts = [defaults boolForKey:@"spotifyglass.redesign.home.hidePodcasts"];
+    return SGRSearchResolveHidesKind(kind, stored, homeHidePodcasts);
+}
+
 @class SGRPagePreview, SGModSection;
 SGRPagePreview *SGRSearchPreview(void);
 NSArray<SGModSection *> *SGRSearchSections(void);

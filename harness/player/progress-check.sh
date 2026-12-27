@@ -26,9 +26,19 @@ sed -n '/^UIFont \*SGMonospacedDigitsFont(/,/^}/p' "$SRC/Settings/SGPageStyle.m"
 sed -n -e '/^static BOOL subclassable(/,/^#pragma mark - the class itself/p' \
        -e '/^static BOOL hasMonospacedDigits(/,/^void SGRTimeLabelLit(/{ /^void SGRTimeLabelLit(/!p; }' \
        "$SRC/Redesigned/Kit/SGRRestyle.m" >> "$OUT/digits.inc"
+xcrun swiftc -target $(uname -m)-apple-ios17.0-macabi -sdk "$SDK" -parse-as-library -emit-object \
+    -module-name RiveRuntime -o "$OUT/rive.o" - <<'SWIFT'
+import Foundation
+
+final class RiveCADisplayLink: NSObject {
+    @objc private(set) var fires = 0
+    @objc func _tick() { fires += 1 }
+}
+SWIFT
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$OUT" -I"$SRC" -I"$SRC/Redesigned/Player" \
-    "$HERE/progress-check.m" -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$OUT/progress"
+    "$OUT/rive.o" -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/maccatalyst" -L"$SDK/usr/lib/swift" \
+    "$HERE/progress-check.m" "$SRC/Core/SGVisualMode.m" -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$OUT/progress"
 "$OUT/progress"
 
 python3 - "$SRC/Redesigned/Player/PlayerField.x" "$HERE/settled-field-check.x" "$OUT/field.m" <<'PY'

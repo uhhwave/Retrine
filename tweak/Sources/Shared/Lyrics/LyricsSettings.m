@@ -63,11 +63,19 @@ NSArray<SGModSection *> *SGLyricsSourcesSections(BOOL namingSource) {
         return count ? @(count).stringValue : SGL(@"settings.lyrics.imported_lrc.value.none", @"None");
     };
     SGModRow *words = SGAppliesAtOnce(SGOptionRow(SGL(@"settings.lyrics.prefer_words.title", @"Prefer word-by-word timing"), SGL(@"settings.lyrics.prefer_words.note", @"When asking in order, try each source for word timing before settling for whole lines."), SGKeyLyricsPreferWordTiming));
+    words.changed = ^(BOOL on) { SGLyricsWordTimingChanged(); };
+    SGModRow *joined = SGAppliesAtOnce(SGOptionRow(SGL(@"settings.lyrics.join_pair.title", @"Musixmatch's words on NetEase's timing"),
+        SGL(@"settings.lyrics.join_pair.subtitle", @"Corrects misheard words in NetEase's lyrics"), SGKeyLyricsJoinPair));
+    joined.info = SGL(@"settings.lyrics.join_pair.info", @"Where one of these two sources would be used, both are asked, and NetEase's lyrics show with Musixmatch's words "
+                      @"where a word differs. It only helps with songs NetEase has word timing for; others stay as they are. Both have "
+                      @"to be on in Lyrics sources, and sources above them still come first. Starred-out "
+                      @"words are left to Fill in censored words.");
+    joined.changed = ^(BOOL on) { SGLyricsWordTimingChanged(); };
     NSMutableArray *files = [NSMutableArray arrayWithObjects:imported, offline, SGDeleteSavedLyricsRow(nil), nil];
     SGModRow *fill = SGSwitchRow(SGL(@"settings.lyrics.fill_words.title", @"Fill in censored words"),
         SGL(@"settings.lyrics.fill_words.subtitle", @"Use other enabled sources to fill in words hidden by asterisks or dashes"), SGKeyLyricsFillWords);
     fill.changed = ^(BOOL on) { SGLyricsFillWordsChanged(); };
-    NSMutableArray<SGModRow *> *rows = [NSMutableArray arrayWithObjects:sources, SGLyricsTypesRow(), words, fill,
+    NSMutableArray<SGModRow *> *rows = [NSMutableArray arrayWithObjects:sources, SGLyricsTypesRow(), words, joined, fill,
         SGNeedsRestart(SGSwitchRow(SGL(@"settings.lyrics.all_tracks.title", @"Lyrics for every track"), SGL(@"settings.lyrics.all_tracks.subtitle", @"Even where Spotify has none"), SGKeyLyricsAllTracks)), nil];
     // Spicy Lyrics' terms ask for its credit wherever its lines show (Shared/LyricsSources/SpicyLyrics.m), so the switch
     // says so, or its credit under the lyrics reads as the switch not working (issue #20).
@@ -109,7 +117,7 @@ SGModRow *SGLyricsTranslationLanguageRow(void) {
         [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsTranslationsDidChangeNotification object:nil];
     };
     row.info = SGL(@"settings.lyrics.translation_language.footer", @"A language brings Musixmatch's community translations to lyrics that have none, "
-                       @"which sends Musixmatch each song's ID. Any shows the first translation the lyrics come with. "
+                       @"which sends Musixmatch each song's ID. Any shows the translation the lyrics come with when it is in one of the iPhone's languages. "
                        @"It is also the language the lyrics' translate menu translates into, offered only for songs in another one; "
                        @"with Any, the iPhone's own language.");
     return row;

@@ -121,7 +121,7 @@ static void runVolumeOnMain(dispatch_block_t work) {
     NSUInteger _lockGeneration;
     CFTimeInterval _lockSince;          // when the row was first found without a slider of its own, 0 while it has one
     UIColor *_paintedFill, *_paintedTrack;  // the colors the tracks' images were last drawn in
-    UIColor *_ink, *_empty;
+    UIColor *_ink, *_empty, *_glyphInk;
 }
 
 + (void)load {
@@ -412,7 +412,7 @@ static UIImageView *glyph(NSString *symbol) {
     // In the backdrop's hue (SGRInkPlainColor), as the Music app's bar and speakers are over a colored cover.
     UIColor *fillColor = _ink ?: SGRPlayerBarFillOver(self, NO, YES), *trackColor = _empty ?: SGRPlayerBarTrackOver(self);
     // The speaker glyphs stand where the bar's fill does (measured: 0.46 added), so they follow the backdrop the same way.
-    UIColor *ink = SGRThemeForPage(@"player").primary ?: SGRInkPlainColor(self, kGlyphInkAlpha, kGlyphInkAdd);
+    UIColor *ink = _glyphInk ?: SGRThemeForPage(@"player").primary ?: SGRInkPlainColor(self, kGlyphInkAlpha, kGlyphInkAdd);
     if (![_quiet.tintColor isEqual:ink]) _quiet.tintColor = ink;
     if (![_loud.tintColor isEqual:ink]) _loud.tintColor = ink;
     // A reading that leaves the colors as they were draws no image (a drifting field reports several a second).
@@ -499,8 +499,9 @@ static UIImageView *glyph(NSString *symbol) {
     _needsLayout = NO;
     CGRect bounds = self.bounds;
     CGFloat side = kRowHeight, middle = CGRectGetMidY(bounds);
-    CGFloat left = _ink ? 0 : side / 2 + kGlyphSize / 2 + kGlyphGap;
-    CGFloat right = _ink ? CGRectGetMaxX(bounds) : CGRectGetMaxX(bounds) - side / 2 - kGlyphSize - kGlyphGap;
+    BOOL speakers = _quiet.superview != nil;
+    CGFloat left = speakers ? side / 2 + kGlyphSize / 2 + kGlyphGap : 0;
+    CGFloat right = speakers ? CGRectGetMaxX(bounds) - side / 2 - kGlyphSize - kGlyphGap : CGRectGetMaxX(bounds);
     // MPVolumeView draws its slider at the top of its bounds, not in the middle: it gets the slider's own height,
     // centered, so the track lines up with the glyphs (it sat 9pt above them).
     CGFloat sliderHeight = MIN(side, [_volume sizeThatFits:CGSizeMake(MAX(0, right - left), side)].height ?: side);
@@ -546,6 +547,13 @@ static UIImageView *glyph(NSString *symbol) {
     [_remote setThumbImage:nil forState:UIControlStateNormal];
 }
 
+- (void)setInk:(UIColor *)ink empty:(UIColor *)empty glyphs:(UIColor *)glyphs {
+    _ink = ink;
+    _empty = empty;
+    _glyphInk = glyphs;
+    [self paint];
+}
+
 @end
 
 UIView *SGRPlayerMakeVolumeRow(void) {
@@ -556,6 +564,10 @@ UIView *SGRPlayerVolumeRowInked(UIColor *ink, UIColor *empty) {
     SGRVolumeRow *row = [SGRVolumeRow new];
     [row setInk:ink empty:empty];
     return row;
+}
+
+void SGRPlayerInkVolumeRow(UIView *row, UIColor *ink, UIColor *empty, UIColor *glyphs) {
+    [(SGRVolumeRow *)row setInk:ink empty:empty glyphs:glyphs];
 }
 
 static char kVolumeKey, kPlayKey, kSettleKey;

@@ -11,6 +11,6 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK
     -Wno-unused-parameter -I"$SRC" -I"$HERE/.." \
     "$HERE/main.m" "$SRC/Redesigned/Player/PlayerLyricFit.m" \
     "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/AdBlock/Protobuf.m" \
-    -framework UIKit -framework Foundation \
+    -framework UIKit -framework CoreGraphics -framework Foundation \
     -o "$OUT/player-lyric-line"
 "$OUT/player-lyric-line"

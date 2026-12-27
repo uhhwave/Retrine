@@ -22,6 +22,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
+#import "Core/SGPowerMode.h"
 #import "Settings/SGPage.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
@@ -39,6 +40,13 @@ SGFlagCatalog SGGetFlagCatalog(void) {
 }
 #import "Shared/Gestures/Gestures.h"
 #import "App/About/About.h"
+#import "App/RootHeader.h"
+#import "App/Onboarding/Onboarding.h"
+#import "Redesigned/Kit/SGRLayout.h"
+#import "Redesigned/Kit/SGRAccent.h"
+#import "Redesigned/Kit/SGRGlass.h"
+#import "Shared/AutoMix/AutoMix.h"
+#import "Shared/VitrineDJ/VitrineDJ.h"
 #import "App/Pages.h"
 #import "Shared/LocalFiles/LocalAudioImport.h"
 #import "Shared/LocalFiles/LocalMusicStore.h"
@@ -218,6 +226,9 @@ static NSUInteger searchPlacesChecks(void) {
             if (hit.place.count == 1 && [hit.place.firstObject isEqual:hit.title]) titled = YES;
         }
         check(!titled, @"no place is a row's title");
+        NSArray *jamPlace = @[look.boolValue ? @"page.player.redesigned" : @"page.player.native", SGKeyHideJam];
+        check([[[index hitsForQuery:@"Jam"] valueForKey:@"place"] containsObject:jamPlace],
+              @"Disable Jam is searchable under Player in either look");
         NSArray *place = look.boolValue ? @[@"page.appearance.redesigned"] : @[@"page.appearance.native"];
         check([hits.firstObject.place isEqualToArray:place], @"the Appearance row's place names the stored look");
         NSString *venue = [NSString stringWithFormat:@"%@ %@", SGL(@"settings.main.sing.title", @"Karaoke"), SGL(@"settings.stage.venue", @"Venue")];
@@ -462,6 +473,25 @@ static void refactorChecks(void) {
     UINavigationController *root = [[UINavigationController alloc] initWithRootViewController:home];
     SGOpenModSettings(home.view);
     HARNESS_CHECK([root.topViewController.title isEqualToString:@"Retrine"]);
+    SGModPage *page = (SGModPage *)root.topViewController;
+    page.view.traitOverrides.displayScale = 2;
+    SGRootHeader *header = (id)SGFirstView(page.tableView.tableHeaderView, ^BOOL(UIView *v) {
+        return [v isKindOfClass:SGRootHeader.class];
+    });
+    HARNESS_CHECK([header.accessibilityLabel hasPrefix:@"Retrine. "]);
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id originalDJ = [defaults objectForKey:SGKeyVitrineDJ], originalMix = [defaults objectForKey:SGKeyAutoMix];
+    SGSetEnabled(SGKeyVitrineDJ, YES);
+    SGSetEnabled(SGKeyAutoMix, YES);
+    [header refresh];
+    HARNESS_CHECK([header.accessibilityLabel hasSuffix:SGL(@"settings.root.status.both_on", @"The DJ and AutoMix are on.")]);
+    [defaults setObject:originalDJ forKey:SGKeyVitrineDJ];
+    [defaults setObject:originalMix forKey:SGKeyAutoMix];
+    SGPrefsChanged();
+    SGModRow *layout = nil;
+    for (SGModSection *section in page.sections) for (SGModRow *row in section.rows)
+        if ([row.searchIdentifier isEqual:SGRKeyHomeLayout]) layout = row;
+    HARNESS_CHECK(layout && layout.visible() == SGRedesignedUIStored() && [layout.page() isKindOfClass:SGLayoutChoiceController.class]);
 
     // A deeper stack in the first child's subtree wins over a shallower later sibling.
     UIViewController *container = [UIViewController new], *wrapper = [UIViewController new];
@@ -510,9 +540,14 @@ static void findViews(UIView *root, Class kind, NSMutableArray *found) {
 // names, made before ModSettings.x's %ctor hooks them (constructor priorities hold within this binary).
 static const char *const kDrawerClass = "_TtC23SideDrawer_ListPageImplP33_EC26843CE7F7B34D401C435D0D00839328SideDrawerListCollectionView";
 static const char *const kSettingsClass = "_TtC21Settings_PlatformImpl26SettingsListViewController";
+static const char *const kDrawerController = "_TtC23SideDrawer_ListPageImpl18ListViewController";
 
 __attribute__((constructor(101))) static void harnessClasses(void) {
     if (![NSProcessInfo.processInfo.arguments containsObject:@"rows"]) return;
+    BOOL redesign = [NSProcessInfo.processInfo.arguments containsObject:@"redesign"];
+    SGSetEnabled(SGKeyRedesign, redesign);
+    SGSetEnabled(SGKeyRedesignUntested, redesign);
+    objc_registerClassPair(objc_allocateClassPair(UIViewController.class, kDrawerController, 0));
     objc_registerClassPair(objc_allocateClassPair(UICollectionView.class, kDrawerClass, 0));
     objc_registerClassPair(objc_allocateClassPair(UIViewController.class, kSettingsClass, 0));
 }
@@ -572,7 +607,29 @@ static NSString *styleName(UIUserInterfaceStyle style) {
 }
 @end
 
-static void rowChecks(void) {
+static void rowChecks(SGModPage *root) {
+    NSUInteger look = [root.sections indexOfObjectPassingTest:^BOOL(SGModSection *section, NSUInteger idx, BOOL *stop) {
+        return [section.title isEqual:SGL(@"settings.main.look.header", @"Look & navigation")];
+    }];
+    HARNESS_CHECK(look != NSNotFound);
+    NSArray<SGModRow *> *rows = root.sections[look].rows;
+    HARNESS_CHECK(rows.count == 5);
+    SGModRow *power = nil;
+    for (SGModRow *row in rows) {
+        HARNESS_CHECK([row.tint isEqual:UIColor.systemIndigoColor]);
+        if ([row.key isEqual:SGKeyOptimizeLowPower]) power = row;
+    }
+    HARNESS_CHECK([power.symbol isEqual:@"battery.75percent"]);
+    UIListContentConfiguration *optimized = nil;
+    for (NSInteger i = 0; i < [root.tableView numberOfRowsInSection:look]; i++) {
+        NSIndexPath *path = [NSIndexPath indexPathForRow:i inSection:look];
+        UITableViewCell *cell = [root tableView:root.tableView cellForRowAtIndexPath:path];
+        UIListContentConfiguration *content = (id)cell.contentConfiguration;
+        if ([content.text isEqual:power.title]) optimized = content;
+    }
+    UIImage *indigo = SGTileImageTinted(@"battery.75percent", UIColor.systemIndigoColor);
+    HARNESS_CHECK(optimized.image && [UIImagePNGRepresentation(optimized.image) isEqual:UIImagePNGRepresentation(indigo)]);
+
     NSString *key = [@"spotifyglass.harness." stringByAppendingString:NSUUID.UUID.UUIDString];
     SGModRow *hidden = SGHiddenAtFirstRow(@"Art", nil, key);
     SGModRow *pick = SGPickRow(@"Size", nil, [key stringByAppendingString:@".size"], @[@"Small", @"Large"], 1);
@@ -985,7 +1042,7 @@ static void addBars(UIWindow *window) {
     } else if ([verb isEqualToString:@"gated"]) {
         [self.nav pushViewController:gatedPage() animated:NO];
     } else if ([verb isEqualToString:@"row-checks"]) {
-        rowChecks();
+        rowChecks((SGModPage *)self.nav.topViewController);
     } else if ([verb isEqualToString:@"alerts"]) {
         [self.nav pushViewController:alertsPage() animated:NO];
     } else if ([verb isEqualToString:@"info"]) {
@@ -1045,11 +1102,41 @@ static void addBars(UIWindow *window) {
         };
         UICollectionView *drawer = [[NSClassFromString(@(kDrawerClass)) alloc] initWithFrame:CGRectMake(0, 0, 390, 600)
                                                                          collectionViewLayout:[UICollectionViewFlowLayout new]];
-        [self.window addSubview:drawer];
+        BOOL redesigned = [NSProcessInfo.processInfo.arguments containsObject:@"redesign"];
+        HARNESS_CHECK(SGRedesignedUI() == redesigned);
+        UIViewController *side = [NSClassFromString(@(kDrawerController)) new];
+        UIColor *grey = [UIColor colorWithWhite:31.0/255 alpha:1];
+        side.view.backgroundColor = drawer.backgroundColor = grey;
+        [side.view addSubview:drawer];
+        [self.window addSubview:side.view];
+        [side viewDidLayoutSubviews];
         [drawer layoutIfNeeded];
         HARNESS_CHECK(count(drawer) == 1 && drawer.contentInset.top == 56);
+        UIControl *entry = (id)SGFirstView(drawer, ^BOOL(UIView *v) { return SGClassIs(v.class, @"SGModSettingsRow"); });
+        HARNESS_CHECK(entry && CGRectGetMinY(entry.frame) == -56);
+        entry.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+        [entry setNeedsLayout];
+        [entry layoutIfNeeded];
+        UIImageView *glyph = nil;
+        for (UIView *v in entry.subviews)
+            if ([v isKindOfClass:UIImageView.class] && !v.hidden) glyph = (id)v;
+        HARNESS_CHECK(glyph && CGRectGetMaxX(glyph.frame) == 374);
+        UIView *first = entry.subviews.firstObject;
+        if (redesigned) {
+            HARNESS_CHECK([side.view.backgroundColor isEqual:UIColor.blackColor] && !SGIsVisibleColor(drawer.layer.backgroundColor));
+            HARNESS_CHECK(SGRIsGlassShape(first) && CGPointEqualToPoint(first.center, glyph.center));
+            CGFloat r, g, b;
+            HARNESS_CHECK([glyph.tintColor getRed:&r green:&g blue:&b alpha:NULL] && lround(r*255) == 55 && lround(g*255) == 242);
+            SGSetInt(SGRKeyAccent, 0x3366FF);
+            SGRAccentPreferencesChanged();
+            HARNESS_CHECK([glyph.tintColor getRed:&r green:&g blue:&b alpha:NULL] && lround(r*255) == 51 && lround(b*255) == 255);
+        } else {
+            HARNESS_CHECK([side.view.backgroundColor isEqual:grey] && [drawer.backgroundColor isEqual:grey]);
+            HARNESS_CHECK(!SGRIsGlassShape(first) && [glyph.tintColor isEqual:UIColor.whiteColor]);
+        }
         empty(drawer);
         HARNESS_CHECK(count(drawer) == 1 && drawer.contentInset.top == 56);
+        HARNESS_CHECK(entry.superview == drawer && entry.subviews.firstObject == first);
         UIViewController *settings = [NSClassFromString(@(kSettingsClass)) new];
         UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 390, 600) collectionViewLayout:[UICollectionViewFlowLayout new]];
         list.contentInset = UIEdgeInsetsMake(2, 3, 17, 5);
@@ -1076,7 +1163,7 @@ static void addBars(UIWindow *window) {
             HARNESS_CHECK(count(list) == 1 && list.contentInset.bottom == (replacement.boolValue ? 129 : 73));
         }
         HARNESS_CHECK(count(drawer) == 1 && drawer.contentInset.top == 56);
-        [drawer removeFromSuperview];
+        [side.view removeFromSuperview];
         fprintf(stderr, "[harness] rows PASS: restored 17, preserved 42, reattached 73/129, drawer 56\n");
         if ([NSProcessInfo.processInfo.arguments.lastObject isEqual:@"rows"]) exit(0);
     } else if ([verb isEqualToString:@"styles"]) {

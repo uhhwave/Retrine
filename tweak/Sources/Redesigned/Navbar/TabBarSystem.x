@@ -28,12 +28,13 @@ typedef _TtC23NavigationUI_TabBarImpl21NativeTabBarContainer SGRNativeContainer;
 @property (nonatomic, copy) NSArray<UITab *> *stock;
 @property (nonatomic, copy) NSString *prominent;
 @property (nonatomic, copy) NSDictionary<NSString *, UITab *> *added;
+@property (nonatomic, weak) UITab *lastStock;
 @property (nonatomic) BOOL applying, started, leaving, holding;
 @property (nonatomic, strong) UIControl *launch;
 @end
 
 static __weak SGRSystemTabs *current;
-static char kState, kTitle, kImage, kSelected, kEntry, kLink, kHold;
+static char kState, kTitle, kImage, kSelected, kEntry, kLink, kHold, kSwipeUp, kSwipeLeft, kSwipeRight;
 
 BOOL SGRSystemTabBarOn(void) {
     return current.container != nil;
@@ -127,6 +128,7 @@ static UITab *tabForButton(UIView *button) {
     NSString *ident = entry[SGRNavbarID];
     UITab *tab = self.added[ident];
     if (!tab) tab = [[UITab alloc] initWithTitle:@"" image:nil identifier:ident viewControllerProvider:^UIViewController *(UITab *made) {
+        if ([made.identifier isEqual:SGRRadioTabID]) return [SGRRadioBrowser new];
         return [UIViewController new];
     }];
     NSDictionary *old = objc_getAssociatedObject(tab, &kEntry);
@@ -178,6 +180,8 @@ static UITab *tabForButton(UIView *button) {
     self.leaving = self.started && pageTab(open) && [self.stock containsObject:open] && ![tabs containsObject:open];
     if (self.leaving) [tabs addObject:open];
     self.started = YES;
+    if ([open.identifier isEqual:SGRRadioTabID] && ![tabs containsObject:open] && first)
+        container.selectedTab = [tabs containsObject:self.lastStock] ? self.lastStock : first;
     if (first && ![container.tabs isEqualToArray:tabs]) {
         if (container.view.window && [[NSSet setWithArray:container.tabs] isEqualToSet:[NSSet setWithArray:tabs]]) {
             // A sidebar ignores a pure reorder until a tab appears or disappears.
@@ -188,7 +192,8 @@ static UITab *tabForButton(UIView *button) {
         }
         container.tabs = tabs;
     }
-    if (first && (![tabs containsObject:container.selectedTab] || !pageTab(container.selectedTab))) container.selectedTab = first;
+    if ([open.identifier isEqual:SGRRadioTabID] && [tabs containsObject:open]) container.selectedTab = open;
+    else if (first && (![tabs containsObject:container.selectedTab] || !pageTab(container.selectedTab))) container.selectedTab = first;
     if (@available(iOS 27.0, *)) {
         if (prominent != container.prominentTabIdentifier && ![prominent isEqual:container.prominentTabIdentifier])
             container.prominentTabIdentifier = prominent;
@@ -198,14 +203,34 @@ static UITab *tabForButton(UIView *button) {
     self.applying = NO;
 }
 
+- (BOOL)selectRadio:(UITab *)tab tapped:(BOOL)tapped {
+    if (SGRRadioLocation() != SGRRadioTab) return NO;
+    UITab *previous = self.container.selectedTab;
+    if (previous == tab) {
+        if (tapped) [(SGRRadioBrowser *)tab.viewController scrollToTop];
+        return NO;
+    }
+    if (pageTab(previous)) self.lastStock = previous;
+    SGRNavbarForgetTab();
+    if (tapped) SGRPlayTabSelection();
+    return YES;
+}
+
 - (void)open:(UITab *)tab tapped:(BOOL)tapped {
     SGRNativeContainer *container = self.container;
     if (![container.tabs containsObject:tab]) return;
     NSDictionary *entry = objc_getAssociatedObject(tab, &kEntry);
     if (entry) {
         UIControl *link = objc_getAssociatedObject(tab, &kLink);
-        if (!link) SGRShowRadio(container.view.window);
-        else {
+        if (!link) {
+            if ([self selectRadio:tab tapped:tapped]) container.selectedTab = tab;
+        } else {
+            if ([container.selectedTab.identifier isEqual:SGRRadioTabID]) {
+                UITab *stock = self.lastStock;
+                if (![container.tabs containsObject:stock])
+                    for (UITab *candidate in container.tabs) if (pageTab(candidate)) { stock = candidate; break; }
+                container.selectedTab = stock;
+            }
             if (tapped && link != SGRNavbarLitTab()) SGRPlayTabSelection();
             [link sendActionsForControlEvents:UIControlEventTouchUpInside];
         }
@@ -281,6 +306,24 @@ static UITab *tabForButton(UIView *button) {
     }
 }
 
+- (void)swiped:(UISwipeGestureRecognizer *)swipe {
+    if (swipe.state != UIGestureRecognizerStateEnded) return;
+    NSString *ident = place(tabForButton(swipe.view));
+    SGTapKind kind = swipe.direction == UISwipeGestureRecognizerDirectionUp ? SGTapSwipeUp : SGTapSwipeSide;
+    SGTapSwiped(ident, kind);
+}
+
+- (void)syncSwipeOn:(UIView *)button direction:(UISwipeGestureRecognizerDirection)direction key:(const void *)key enabled:(BOOL)enabled {
+    UISwipeGestureRecognizer *swipe = objc_getAssociatedObject(button, key);
+    if (!swipe && enabled) {
+        swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(swiped:)];
+        swipe.direction = direction;
+        objc_setAssociatedObject(button, key, swipe, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [button addGestureRecognizer:swipe];
+    }
+    if (swipe && swipe.enabled != enabled) swipe.enabled = enabled;
+}
+
 - (void)layout {
     if (self.applying) return;
     SGRNativeContainer *container = self.container;
@@ -298,6 +341,11 @@ static UITab *tabForButton(UIView *button) {
             [button addGestureRecognizer:hold];
         }
         if (hold.enabled != wanted) hold.enabled = wanted;
+        BOOL wantUp = SGTapActionOf(ident, SGTapSwipeUp) != SGGestureNothing;
+        BOOL wantSide = SGTapActionOf(ident, SGTapSwipeSide) != SGGestureNothing;
+        [self syncSwipeOn:button direction:UISwipeGestureRecognizerDirectionUp key:&kSwipeUp enabled:wantUp];
+        [self syncSwipeOn:button direction:UISwipeGestureRecognizerDirectionLeft key:&kSwipeLeft enabled:wantSide];
+        [self syncSwipeOn:button direction:UISwipeGestureRecognizerDirectionRight key:&kSwipeRight enabled:wantSide];
         UIView *plate = button.superview;
         while (plate && !SGClassNamed(plate.class, @"PlatterView")) plate = plate.superview;
         while (plate && SGClassNamed(plate.superview.class, @"PlatterView")) plate = plate.superview;
@@ -353,10 +401,14 @@ static SGRSystemTabs *state(SGRNativeContainer *container) {
 }
 - (BOOL)tabBarController:(UITabBarController *)controller shouldSelectTab:(UITab *)tab {
     SGRSystemTabs *owner = state(self);
-    if (owner.applying) return %orig;
+    if (owner.applying) {
+        if (objc_getAssociatedObject(tab, &kEntry)) return [tab.identifier isEqual:SGRRadioTabID];
+        return %orig;
+    }
     if (owner.holding) return NO;
     __weak SGRSystemTabs *weakOwner = owner;
     if (SGTapWaits(place(tab), ^{ [weakOwner open:tab tapped:YES]; }, nil)) return NO;
+    if ([tab.identifier isEqual:SGRRadioTabID]) return [owner selectRadio:tab tapped:YES];
     if (objc_getAssociatedObject(tab, &kEntry)) {
         [owner open:tab tapped:YES];
         return NO;
@@ -371,8 +423,11 @@ static SGRSystemTabs *state(SGRNativeContainer *container) {
     return opens;
 }
 - (void)tabBarController:(UITabBarController *)controller didSelectTab:(UITab *)tab previousTab:(UITab *)previous {
-    %orig;
     SGRSystemTabs *owner = state(self);
+    if (!objc_getAssociatedObject(tab, &kEntry)) {
+        UITab *prior = objc_getAssociatedObject(previous, &kEntry) ? owner.lastStock : previous;
+        %orig(controller, tab, prior);
+    }
     if (owner.leaving) dispatch_async(dispatch_get_main_queue(), ^{ [owner refresh]; });
 }
 %end

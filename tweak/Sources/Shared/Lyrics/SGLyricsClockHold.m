@@ -1,4 +1,5 @@
 #import "SGLyricsClockHold.h"
+#import "Core/SGRuntime.h"
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
@@ -191,7 +192,7 @@ static void installClockFactory(Class cls, const SGLyricsClockOps *cOps) {
         CADisplayLink *l = make(receiver, factory, target, sel);
         BOOL lyrics = isLyricsProgressClock(target, sel);
         BOOL rive = sel == @selector(_tick) && target &&
-            object_getClass(target) == objc_lookUpClass("_TtC11RiveRuntime17RiveCADisplayLink");
+            object_getClass(target) == SGClassOnce(objc_lookUpClass("_TtC11RiveRuntime17RiveCADisplayLink"));
         if (!l || (!lyrics && !rive) || objc_getAssociatedObject(l, &kLyricsClock)) return l;
         SGLyricsClock *c = [SGLyricsClock new];
         c->ops = cOps;

@@ -79,7 +79,7 @@ static void checkCountdownLayout(UIWindow *window, BOOL full, BOOL beside) {
     UIView *play = [info valueForKey:@"play"];
     UIButton *preSave = [[UIButton alloc] initWithFrame:CGRectMake(16, CGRectGetHeight(original) - 44, 100, 44)];
     [f.element addSubview:preSave];
-    label.text = @"2096-02-29";
+    label.text = full ? @"Album · February 29, 2096" : @"2096-02-29";
     layoutAlbumFixture(f); layoutAlbumFixture(f);
     HARNESS_CHECK(stack.arrangedSubviews.count == 3);
     UIView *badge = stack.arrangedSubviews[1];

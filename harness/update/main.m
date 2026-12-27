@@ -8,9 +8,19 @@
 #import "App/About/About.h"
 #import "Core/SGLocalize.h"
 #import "Settings/SGPageStyle.h"
+#import "Shared/AppBackground/SGBackgroundContrast.h"
 #import "../harness-wait.h"
 #import "../timer-lifecycle.h"
 #import "cache-check.inc"
+
+static NSInteger opaqueRGB(UIColor *color, UIView *view) {
+    CGFloat r, g, b, a;
+    UIColor *resolved = [color resolvedColorWithTraitCollection:view.traitCollection];
+    if (![resolved getRed:&r green:&g blue:&b alpha:&a] || a != 1)
+        HARNESS_FAIL(@"Expected opaque sRGB on %@, got %@ (resolved %@)", view.class, color, resolved);
+    return (lround(r * 255) << 16) | (lround(g * 255) << 8) | lround(b * 255);
+}
+
 #import "installer-check.inc"
 
 // Spotify's welcome tour is not built here, and nothing holds the screen against the notice.
@@ -18,10 +28,62 @@ BOOL SGOnboardingShowing(void) {
     return NO;
 }
 
-// The Community section as it is on screen, between the switches and the changelog; taps both rows.
+NSString *SGSpotifyVersion(void) {
+    return [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+}
+
+@interface UpdateLightTheme : NSObject <SGPageTheme>
+@end
+@implementation UpdateLightTheme
+- (UIUserInterfaceStyle)style { return UIUserInterfaceStyleLight; }
+- (UIColor *)canvas { return SGColorRGB(0xF2F4F8); }
+- (UIColor *)card { return UIColor.whiteColor; }
+- (UIColor *)primary { return SGColorRGB(0x15171A); }
+- (UIColor *)secondary { return SGColorRGB(0x515865); }
+- (UIColor *)accent { return SGColorRGB(0x00652C); }
+- (UIColor *)hairline { return UIColor.grayColor; }
+@end
+
+static void checkContrast(UIView *view, UIColor *ink) {
+    HARNESS_CHECK(view.window && !view.hidden && !CGRectIsEmpty(view.bounds));
+    UIView *surface = view.superview;
+    while (surface && (!surface.backgroundColor ||
+        CGColorGetAlpha([surface.backgroundColor resolvedColorWithTraitCollection:surface.traitCollection].CGColor) < 1))
+        surface = surface.superview;
+    CGFloat fg = SGLuminanceRGB(opaqueRGB(ink, view));
+    CGFloat bg = SGLuminanceRGB(opaqueRGB(surface.backgroundColor, surface));
+    HARNESS_CHECK((MAX(fg, bg) + 0.05) / (MIN(fg, bg) + 0.05) >= 4.5);
+}
+
+static void checkAppearance(UITableViewController *page, BOOL light) {
+    [page.view layoutIfNeeded];
+    HARNESS_CHECK(page.traitCollection.userInterfaceStyle == (light ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark));
+    UITableView *table = page.tableView;
+    UIColor *expected = light ? SGColorRGB(0xF2F4F8) : UIColor.blackColor;
+    if (![page.view.backgroundColor isEqual:expected])
+        NSLog(@"Updates %@ %@: root %@ (%@), table %@, expected %@, glass %d",
+              page.navigationController.presentingViewController ? @"modal" : @"pushed", light ? @"Light" : @"Dark",
+              page.view.class, page.view.backgroundColor, table.backgroundColor, expected, SGOnGlassSheet(page));
+    HARNESS_CHECK(opaqueRGB(table.backgroundColor, table) == (light ? 0xF2F4F8 : 0));
+    UILabel *hero = visibleNote(page.view, @"Retrine 1.0.0-beta.37");
+    UILabel *status = visibleNote(page.view, @"Update available · Spotify 1.0");
+    UIImageView *badge = (id)SGFirstView(status.superview, ^BOOL(UIView *view) {
+        return [view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image;
+    });
+    UILabel *tick = (id)SGFirstView(page.view, ^BOOL(UIView *view) {
+        return [view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqual:@"1.0.0-beta.37"];
+    });
+    UILabel *certificate = visibleNote(page.view, @"Certificate");
+    checkContrast(hero, hero.textColor);
+    checkContrast(status, status.textColor);
+    checkContrast(badge, badge.tintColor);
+    checkContrast(tick, tick.textColor);
+    checkContrast(certificate, certificate.textColor);
+}
+
 static void checkCommunity(UITableView *table) {
     BOOL korean = [NSUserDefaults.standardUserDefaults integerForKey:SGKeyLanguage] == 2;
-    HARNESS_CHECK([table numberOfSections] == 4 && [table numberOfRowsInSection:2] == 2);
+    HARNESS_CHECK([table numberOfSections] == 3 && [table numberOfRowsInSection:2] == 2);
     UILabel *header = [table.delegate tableView:table viewForHeaderInSection:2].subviews.firstObject;
     HARNESS_CHECK([header.text isEqualToString:korean ? @"커뮤니티" : @"Community"]);
     NSArray<NSArray<NSString *> *> *rows = @[
@@ -105,12 +167,15 @@ static UIViewController *plainScreen(void) {
         [domain addEntriesFromDictionary:@{
             @"spotifyglass.update.checkedBuild": @(SG_VERSION),
             @"spotifyglass.update.checked": @(NSDate.date.timeIntervalSince1970),
-            @"spotifyglass.update.releases": @[
-                @{@"version": @"99.0.0", @"notes": @"### Fixes\n* A cached fix"}
-            ],
+            @"spotifyglass.update.releases": @[entry(@"99.0.0", @"A cached fix")],
         }];
         if (installer) {
-            domain[@"spotifyglass.update.releases"] = @[entry(@"99.0.0", @"Stable fix"), entry(@(SG_VERSION), @"Beta fix")];
+            interceptChecks();
+            [domain removeObjectForKey:@"spotifyglass.update.releases"];
+            NSMutableDictionary *beta = [entry(@(SG_VERSION), @"Beta fix") mutableCopy];
+            [beta removeObjectForKey:@"kitDigests"];
+            [NSUserDefaults.standardUserDefaults setObject:@[entry(@"99.0.0", @"Stable fix"), beta,
+                entry(@"0.9.1", @"Old fix"), entry(@"0.9.0", @"First fix")] forKey:@"spotifyglass.update.releases"];
             [NSUserDefaults.standardUserDefaults setBool:YES forKey:SGKeyUpdateBetas];
         }
         [NSUserDefaults.standardUserDefaults setVolatileDomain:domain forName:NSArgumentDomain];
@@ -131,7 +196,7 @@ static UIViewController *plainScreen(void) {
             return YES;
         }
         NSInteger sections = [table.dataSource numberOfSectionsInTableView:table];
-        HARNESS_CHECK(sections == 4);
+        HARNESS_CHECK(sections == 3);
         for (NSInteger section = 0; section < sections; section++) {
             HARNESS_CHECK([table.delegate tableView:table viewForFooterInSection:section] == nil);
             HARNESS_CHECK([table.delegate tableView:table heightForFooterInSection:section] == CGFLOAT_MIN);
@@ -260,27 +325,61 @@ static UIViewController *plainScreen(void) {
     BOOL notice = noticeCache || [arguments containsObject:@"notice"];
     if (noticeCache) {
         NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
-        [store setObject:@[entry(@"1.0.0-beta.33", @"Cached")] forKey:@"spotifyglass.update.releases"];
-        [store setObject:@"1.0.0-beta.33" forKey:@"spotifyglass.update.told"];
+        [store setObject:@[entry(@"1.0.0-beta.36", @"Cached")] forKey:@"spotifyglass.update.releases"];
+        [store setObject:@"1.0.0-beta.36" forKey:@"spotifyglass.update.told"];
         [store setBool:YES forKey:SGKeyUpdateBetas];
         [store setBool:YES forKey:SGKeyUpdateNotice];
         [store removeObjectForKey:@"spotifyglass.update.checked"];
-        HARNESS_CHECK([SGUpdateVersion() isEqual:@"1.0.0-beta.33"]);
-        NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-        config.protocolClasses = @[CacheReply.class];
-        method_setImplementation(class_getClassMethod(NSURLSessionConfiguration.class, @selector(ephemeralSessionConfiguration)),
-                                 imp_implementationWithBlock(^id(id receiver) { return config; }));
-        [NSNotificationCenter.defaultCenter addObserverForName:SGUpdateCheckedNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                HARNESS_CHECK([SGUpdateVersion() isEqual:@"1.0.0-beta.34"]);
-                HARNESS_CHECK([[store stringForKey:@"spotifyglass.update.told"] isEqual:@"1.0.0-beta.34"]);
-                HARNESS_CHECK([self.window.rootViewController.presentedViewController isKindOfClass:UIAlertController.class]);
-                puts("PASS already-told cached release followed by a new release sheet");
-                exit(0);
+        HARNESS_CHECK([SGUpdateVersion() isEqual:@"1.0.0-beta.36"]);
+        interceptChecks();
+        HarnessWhen(@"new release announcement", ^BOOL {
+            UIViewController *shown = self.window.rootViewController.presentedViewController;
+            return shown.viewIfLoaded.window && !shown.transitionCoordinator;
+        }, ^{
+            UIViewController *root = self.window.rootViewController;
+            UIView *sheet = root.presentedViewController.view;
+            HARNESS_CHECK([SGUpdateVersion() isEqual:@"1.0.0-beta.37"]);
+            HARNESS_CHECK([[store stringForKey:@"spotifyglass.update.told"] isEqual:@"1.0.0-beta.37"]);
+            HARNESS_CHECK(visibleNote(sheet, @"Retrine update available") && visibleNote(sheet, @"Beta"));
+            HARNESS_CHECK(visibleNote(sheet, @"1.0.0-beta.35 → 1.0.0-beta.37"));
+            HARNESS_CHECK([visibleNote(sheet, @"New fix").text isEqual:@"New fix"] && visibleNote(sheet, @"Third"));
+            HARNESS_CHECK(!visibleNote(sheet, @"Fourth") && visibleNote(sheet, @"and 2 more improvements"));
+            HARNESS_CHECK(visibleNote(sheet, @"Spotify 1.0") && control(sheet, @"Not now").enabled);
+            UIButton *update = control(sheet, @"Update");
+            HARNESS_CHECK(update.window && update.enabled && CGRectGetHeight(update.bounds) >= 48);
+            SGPageColors = [UpdateLightTheme new];
+            [update sendActionsForControlEvents:UIControlEventTouchUpInside];
+            HarnessWhen(@"announcement replaced by modal installer", ^BOOL {
+                UIViewController *modal = root.presentedViewController;
+                return [modal isKindOfClass:UINavigationController.class] && !modal.transitionCoordinator &&
+                    visibleNote(modal.viewIfLoaded, @"Retrine 1.0.0-beta.37");
+            }, ^{
+                UINavigationController *nav = (id)root.presentedViewController;
+                HARNESS_CHECK(nav.topViewController.navigationItem.leftBarButtonItem && !sheet.window);
+                UITableViewController *modal = (id)nav.topViewController;
+                checkAppearance(modal, YES);
+                SGPageColors = nil;
+                [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:nil];
+                checkAppearance(modal, NO);
+                [root dismissViewControllerAnimated:NO completion:^{
+                    UITableViewController *pushed = (id)SGUpdatePage();
+                    [(UINavigationController *)root pushViewController:pushed animated:NO];
+                    HarnessWhen(@"pushed Updates page", ^BOOL {
+                        return pushed.viewIfLoaded.window && !pushed.transitionCoordinator;
+                    }, ^{
+                        checkAppearance(pushed, NO);
+                        SGPageColors = [UpdateLightTheme new];
+                        [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:nil];
+                        checkAppearance(pushed, YES);
+                        puts("PASS new release sheet opens Updates; Light and Dark contrast in modal and pushed pages");
+                        exit(0);
+                    });
+                }];
             });
-        }];
+        });
     }
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.traitOverrides.displayScale = 2;
     UINavigationController *stack = [[UINavigationController alloc] initWithRootViewController:notice ? plainScreen() : SGUpdatePage()];
     stack.navigationBar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.window.rootViewController = stack;
@@ -298,6 +397,6 @@ static UIViewController *plainScreen(void) {
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
-        return UIApplicationMain(argc, argv, nil, NSStringFromClass(Delegate.class));
+        return UIApplicationMain(argc, argv, NSStringFromClass(UpdateApplication.class), NSStringFromClass(Delegate.class));
     }
 }

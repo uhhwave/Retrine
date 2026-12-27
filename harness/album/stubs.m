@@ -10,6 +10,9 @@
 #import "Redesigned/ArtworkStudio/SGRArtworkStudio.h"
 void SGROpenAlbumStudio(UIViewController *owner, NSString *uri, NSString *title, NSString *artist, SGArtworkKind kind) {}
 void SGRBindAlbumLogo(SGRHeaderInfo *info, NSString *uri, NSString *title, NSString *artist) {}
+#import "Redesigned/Artist/ArtistLogoEffect.h"
+SGRLogoEffect SGRAlbumLogoEffect(void) { return SGRLogoEffectOff; }
+void SGRLogoEffectApply(SGRHeaderInfo *info, SGRLogoEffect effect) {}
 UIImage *SGRDesignCover(UIImageView *view, NSString *uri, UIImage *source) { return source; }
 void SGRDesignMotion(CALayer *motion, NSString *uri) {}
 NSString *fixtureEditionURI;

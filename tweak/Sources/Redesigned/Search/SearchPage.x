@@ -17,10 +17,13 @@
 // its avatar moves to the trailing edge by the row's layout direction, as on Home. The title's text is Spotify's own
 // label's, so it follows the app's language.
 #import "Core/SGCore.h"
+#import "Core/SGPageWash.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRFocus.h"
 #import "Redesigned/Kit/SGRHeaderLayout.h"
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Search.h"
+#import "SearchGlowView.h"
 #import "Redesigned/Kit/SGRPass.h"
 
 // Layout passes without the header before that is logged.
@@ -31,7 +34,8 @@ static const CGFloat kCameraGap = 4, kGroupHeight = 44, kGroupPad = 4;
 // The capsule's material goes and comes back over this long as Spotify fades the row out and in.
 static const NSTimeInterval kGlassFade = 0.15;
 
-static char kTitleKey, kGroupKey;
+static char kTitleKey, kGroupKey, kGlowKey, kPushedChildKey;
+static NSHashTable<SGRSearchGlowView *> *sg_browseGlows;
 
 static __weak UICollectionView *sg_list;
 static __weak UIStackView *sg_row;
@@ -48,6 +52,61 @@ static UIView *findOutsideList(UIView *view, NSString *identifier) {
     return nil;
 }
 
+static void layoutBrowseGlow(UIView *view) {
+    SGRSearchGlowView *glow = objc_getAssociatedObject(view, &kGlowKey);
+    BOOL want = SGEnabled(SGRKeySearchGlow);
+    if (!want) {
+        if (glow) {
+            [glow removeFromSuperview];
+            objc_setAssociatedObject(view, &kGlowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return;
+    }
+    if (!glow) {
+        Class glowClass = NSClassFromString(@"SGRSearchGlowView");
+        if (!glowClass) return;
+        glow = [glowClass new];
+        objc_setAssociatedObject(view, &kGlowKey, glow, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [sg_browseGlows addObject:glow];
+    }
+    if (glow.superview != view) {
+        NSUInteger idx = sg_list && sg_list.superview == view ? [view.subviews indexOfObjectIdenticalTo:sg_list] + 1 : 0;
+        [view insertSubview:glow atIndex:MIN(idx, view.subviews.count)];
+    }
+    CGFloat height = view.safeAreaInsets.top + 180;
+    CGRect frame = CGRectMake(0, 0, view.bounds.size.width, height);
+    if (!CGRectEqualToRect(glow.frame, frame)) glow.frame = frame;
+    [glow refreshAppearance];
+}
+
+static BOOL windowHasFirstResponder(UIView *root) {
+    if (!root) return NO;
+    return SGFirstView(root, ^BOOL(UIView *v) {
+        return v.isFirstResponder;
+    }) != nil;
+}
+
+static void activateSearchBarIfNeeded(UIViewController *controller) {
+    if (!SGHidden(SGRKeySearchOpensKeyboard)) return;
+    if (controller.presentedViewController || controller.navigationController.viewControllers.count > 1) return;
+    UIView *view = controller.viewIfLoaded;
+    if (!view.window || windowHasFirstResponder(view.window)) return;
+    UIView *bar = findOutsideList(view, @"SearchHeaderFind.SearchBar");
+    if (!bar) return;
+    __weak UIView *weakBar = bar;
+    __weak UIViewController *weakVC = controller;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *liveBar = weakBar;
+        UIViewController *liveVC = weakVC;
+        if (!liveBar.window || !liveVC || liveVC.presentedViewController || windowHasFirstResponder(liveBar.window)) return;
+        UIView *input = SGFirstView(liveBar, ^BOOL(UIView *v) {
+            return [v isKindOfClass:UITextField.class] || [v isKindOfClass:UITextView.class];
+        });
+        if (input && [input canBecomeFirstResponder]) [input becomeFirstResponder];
+        else SGRActivate(liveBar);
+    });
+}
+
 // The page's parts, found once per page: the page lays out on every step of its header sliding. A miss costs a walk of the
 // header alone, so the page keeps looking while it loads.
 static BOOL findParts(UIView *view) {
@@ -57,7 +116,7 @@ static BOOL findParts(UIView *view) {
         if ([sub isKindOfClass:UICollectionView.class] && [sub.accessibilityIdentifier isEqualToString:SGRSearchListIdentifier]) {
             sg_list = (UICollectionView *)sub;
         }
-        UIView *scrim = SGRChildOfClass(sub, NSClassFromString(@"_TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView"));
+        UIView *scrim = SGRChildOfClass(sub, SGClassOnce(NSClassFromString(@"_TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView")));
         if (scrim) sg_scrim = scrim;
     }
     UIView *row = findOutsideList(view, @"SearchToolBar.Header");
@@ -168,7 +227,7 @@ static void layoutHeader(UIStackView *row) {
         title.text = text;
         title.accessibilityLabel = text;
     }
-    UIFont *font = SGCategoryCappedFont(UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
+    UIFont *font = SGCategoryCappedFont(SGRFocus() ? UIFontTextStyleTitle2 : UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
     if (![title.font isEqual:font]) title.font = font;
 
     CGRect group = codes ? CGRectInset(camera.frame, -kGroupPad, 0) : face.frame;
@@ -188,6 +247,21 @@ static void layoutHeader(UIStackView *row) {
 }
 
 %hook _TtC21Browse_BrowsePageImpl24BrowsePageViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    BOOL returnedFromChild = [objc_getAssociatedObject(self, &kPushedChildKey) boolValue];
+    objc_setAssociatedObject(self, &kPushedChildKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!returnedFromChild) activateSearchBarIfNeeded((UIViewController *)self);
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    %orig;
+    UIViewController *vc = (UIViewController *)self;
+    BOOL pushedChild = vc.navigationController && vc.navigationController.viewControllers.count > 1 &&
+                       vc.navigationController.topViewController != vc;
+    objc_setAssociatedObject(self, &kPushedChildKey, pushedChild ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 - (void)viewDidLayoutSubviews {
     %orig;
     UIView *view = ((UIViewController *)self).viewIfLoaded;
@@ -199,6 +273,7 @@ static void layoutHeader(UIStackView *row) {
         SGRThemeStyle(sg_list, nil, canvas);
     }
     if (!ready) return;
+    layoutBrowseGlow(view);
     layoutHeader(sg_row);
     if (SGBelowiOS26()) {
         UIView *block = sg_row;
@@ -211,6 +286,7 @@ static void layoutHeader(UIStackView *row) {
         }
     }
     SGRSearchCloseGap(sg_list);
+    SGApplyPageWash(sg_list, sg_row);
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
@@ -221,6 +297,15 @@ static void layoutHeader(UIStackView *row) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    sg_browseGlows = [NSHashTable weakObjectsHashTable];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
+                                                usingBlock:^(NSNotification *note) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGPrefsChanged();
+            for (SGRSearchGlowView *glow in sg_browseGlows.allObjects) [glow refreshAppearance];
+            [sg_row.superview.superview setNeedsLayout];
+        });
+    }];
     %init;
     SGRequireClasses(@[
         @"_TtC21Browse_BrowsePageImpl24BrowsePageViewController",

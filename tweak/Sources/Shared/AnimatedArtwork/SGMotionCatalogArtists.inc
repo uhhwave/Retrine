@@ -27,12 +27,12 @@ static NSURL *logoURL(id logo, CGFloat pixels) {
 }
 
 void SGMotionArtistLogo(NSString *artist, CGFloat pixels, void (^done)(UIImage *logo)) {
-    SGMotionArtistLogoLookup(artist, pixels, ^(UIImage *logo, BOOL definitive) { done(logo); });
+    SGMotionArtistLogoLookup(artist, pixels, nil, ^(UIImage *logo, BOOL definitive) { done(logo); });
 }
 
-void SGMotionArtistLogoLookup(NSString *artist, CGFloat pixels, void (^done)(UIImage *logo, BOOL definitive)) {
+void SGMotionArtistLogoLookup(NSString *artist, CGFloat pixels, void (^uncached)(void), void (^done)(UIImage *logo, BOOL definitive)) {
     if (!NSThread.isMainThread) {
-        dispatch_async(dispatch_get_main_queue(), ^{ SGMotionArtistLogoLookup(artist, pixels, done); });
+        dispatch_async(dispatch_get_main_queue(), ^{ SGMotionArtistLogoLookup(artist, pixels, uncached, done); });
         return;
     }
     NSString *artistKey = SGMotionNameKey(artist);
@@ -75,13 +75,22 @@ void SGMotionArtistLogoLookup(NSString *artist, CGFloat pixels, void (^done)(UII
             });
         });
     };
-    lookUpWithStatus(key, done, ^(void (^answer)(id, BOOL)) {
+    void (^lookup)(void) = ^{
+        if (!sg_kept[key] && uncached) uncached();
+        lookUpWithStatus(key, done, ask);
+    };
+    if (sg_kept[key] || sg_waiting[key]) { lookup(); return; }
+    // Coalesce disk reads separately so each waiting header learns about a miss.
+    lookUpWithStatus([@"disk\n" stringByAppendingString:key], ^(id saved, BOOL kept) {
+        if (generation != sg_generation) { done(nil, NO); return; }
+        if (saved) done(saved == NSNull.null ? nil : saved, YES);
+        else lookup();
+    }, ^(void (^answer)(id, BOOL)) {
         SGCatalogRead(key, 30 * 24 * 3600, ^id(id saved) {
             return [saved isKindOfClass:NSData.class] ? [UIImage imageWithData:saved] : nil;
         }, ^(UIImage *logo, BOOL found) {
-            if (generation != sg_generation) answer(nil, NO);
-            else if (found) answer(logo, YES);
-            else ask(answer);
+            if (found && generation == sg_generation) keepValue(key, logo);
+            answer(found ? logo ?: (id)NSNull.null : nil, NO);
         });
     });
 }

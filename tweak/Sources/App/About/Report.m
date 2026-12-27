@@ -14,6 +14,7 @@
 #import "Settings/SGModPage.h"
 #import "About.h"
 #import "ReportFolder.h"
+#import "SGBugTrimPage.h"
 
 static NSString *const kReportFile = @"report.json";
 static NSString *const kDiagnosticsFile = @"diagnostics.txt";
@@ -83,6 +84,17 @@ static void appendRecording(NSString *identifier, NSString *name) {
     writeMeta(folder, meta);
 }
 
+static void removeRecording(NSString *identifier, NSString *name) {
+    NSURL *folder = reportFolder(identifier);
+    [NSFileManager.defaultManager removeItemAtURL:[folder URLByAppendingPathComponent:name] error:nil];
+    NSMutableDictionary *meta = [readMeta(folder) mutableCopy];
+    if (!meta) return;
+    NSMutableArray<NSString *> *recordings = [recordingsIn(meta) mutableCopy];
+    [recordings removeObject:name];
+    meta[@"recordings"] = recordings;
+    writeMeta(folder, meta);
+}
+
 // Every report on the phone, newest first: report.json's created date is ISO 8601 in UTC, so the
 // strings sort as the times do. A folder without a report.json is a recording that never finished.
 static NSArray<NSDictionary *> *allReports(void) {
@@ -143,12 +155,16 @@ static UIButton *sg_capsuleStop;
 static SGReportPage *sg_recordingPage;   // kept while a recording runs, so Stop can go back to it
 static NSString *sg_recordingReport;
 static NSString *sg_recordingName;
+static NSTimer *sg_capsuleTimer;
+static NSDate *sg_recordingStartedAt;
 
 @interface SGReportPage : SGPage <UITextViewDelegate>
 // nil opens a new report; an identifier opens one kept before, to add to it or send it again.
 - (instancetype)initWithReport:(NSString *)identifier;
 - (void)recordingSaved:(NSString *)name;
 - (void)recordingFailed:(NSString *)message;
+- (void)presentTrimForRecording:(NSString *)name;
+- (void)deleteRecordingNamed:(NSString *)name;
 @end
 
 // A window this level covers Spotify's, so only the capsule under the finger takes the touch and
@@ -177,7 +193,24 @@ static CAShapeLayer *reportRedSquare(UIButton *button) {
 static void stopReportRecording(void);
 static void showCapsule(void);
 
+static void updateCapsuleTitle(void) {
+    if (!sg_capsuleStop) return;
+    NSTimeInterval elapsed = sg_recordingStartedAt ? MAX(0.0, -[sg_recordingStartedAt timeIntervalSinceNow]) : 0.0;
+    NSString *title = [NSString stringWithFormat:@"%@  %@",
+                       SGL(@"settings.report.recording.stop", @"Stop"),
+                       SGBugTrimFormatElapsed(elapsed)];
+    UIButtonConfiguration *look = sg_capsuleStop.configuration;
+    if (!look) return;
+    look.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{
+        NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightSemibold],
+        NSForegroundColorAttributeName: UIColor.whiteColor,
+    }];
+    sg_capsuleStop.configuration = look;
+}
+
 static void hideCapsule(void) {
+    [sg_capsuleTimer invalidate];
+    sg_capsuleTimer = nil;
     UIWindow *window = sg_capsuleWindow;
     sg_capsuleWindow = nil;
     sg_capsuleStop = nil;
@@ -228,15 +261,10 @@ static void showCapsule(void) {
     root.view.backgroundColor = UIColor.clearColor;
     UIButton *stop = [UIButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *look = [UIButtonConfiguration filledButtonConfiguration];
-    look.title = SGL(@"settings.report.recording.stop", @"Stop");
     look.baseBackgroundColor = SGRed();
     look.baseForegroundColor = UIColor.whiteColor;
     look.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     look.contentInsets = NSDirectionalEdgeInsetsMake(0, 30, 0, 16);
-    look.attributedTitle = [[NSAttributedString alloc] initWithString:look.title attributes:@{
-        NSFontAttributeName: [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold],
-        NSForegroundColorAttributeName: UIColor.whiteColor,
-    }];
     stop.configuration = look;
     stop.accessibilityLabel = SGL(@"settings.report.recording.stop.label", @"Stop recording");
     stop.accessibilityHint = SGL(@"settings.report.recording.stop.hint", @"Ends the recording and goes back to the report.");
@@ -258,6 +286,11 @@ static void showCapsule(void) {
     window.hidden = NO;
     sg_capsuleWindow = window;
     sg_capsuleStop = stop;
+    updateCapsuleTitle();
+    sg_capsuleTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+        (void)timer;
+        updateCapsuleTitle();
+    }];
     UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, stop);
 }
 
@@ -274,6 +307,7 @@ static void clearRecording(void) {
     sg_recordingReport = nil;
     sg_recordingName = nil;
     sg_recordingPage = nil;
+    sg_recordingStartedAt = nil;
     hideCapsule();
 }
 
@@ -318,6 +352,9 @@ static void finishRecording(NSString *identifier, NSString *name, NSURL *url, NS
         [page recordingSaved:name];
     }
     returnToReportPage(page);
+    if (!error && page && page.viewIfLoaded.window && SGBugTrimVideoDuration(url) > SGBugTrimMinDuration) {
+        [page presentTrimForRecording:name];
+    }
 }
 
 static void stopReportRecording(void) {
@@ -383,6 +420,7 @@ static void startReportRecording(RPScreenRecorder *recorder, NSString *identifie
             }
             BOOL stopPending = sg_recordingState == SGReportRecordingStopPending;
             sg_recordingState = SGReportRecordingRecording;
+            sg_recordingStartedAt = NSDate.date;
             if (stopPending) stopReportRecording();
             else showCapsule();
         });
@@ -391,7 +429,14 @@ static void startReportRecording(RPScreenRecorder *recorder, NSString *identifie
 
 // ---- the report page -----------------------------------------------------------------------------------
 
-enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGReportSectionDelete };
+enum {
+    SGReportSectionText,
+    SGReportSectionActions,
+    SGReportSectionRecordings,
+    SGReportSectionList,
+    SGReportSectionDelete,
+    SGReportSectionCount
+};
 
 @implementation SGReportPage {
     NSString *_identifier;                 // nil until this report is first written to disk
@@ -500,6 +545,28 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
     if (_deleted) return;
     _createdForRecording = NO;
     _recordingStatus = SGL(@"settings.report.recording.saved", @"Recording saved to this report.");
+    [self updateMeta:nil];
+    [self reloadList];
+}
+
+- (void)presentTrimForRecording:(NSString *)name {
+    if (_deleted || !_identifier || !name.length) return;
+    NSURL *url = [reportFolder(_identifier) URLByAppendingPathComponent:name];
+    if (SGBugTrimVideoDuration(url) <= 0.0) return;
+    if (!SGDiagnosticsCanPresentFrom(self)) return;
+    __weak SGReportPage *weakSelf = self;
+    [SGBugTrimPage presentFrom:self recordingURL:url onComplete:^(BOOL didTrim) {
+        if (!didTrim) return;
+        SGReportPage *strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_deleted) return;
+        strongSelf->_recordingStatus = SGL(@"settings.report.trim.saved", @"Trimmed recording saved.");
+        [strongSelf reloadList];
+    }];
+}
+
+- (void)deleteRecordingNamed:(NSString *)name {
+    if (_deleted || !_identifier || !name.length) return;
+    removeRecording(_identifier, name);
     [self updateMeta:nil];
     [self reloadList];
 }
@@ -655,18 +722,23 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
 
 // ---- the table ----
 
+- (NSArray<NSString *> *)currentRecordings {
+    return _identifier ? recordingsIn(_meta) : @[];
+}
+
 - (NSDictionary *)metaForRow:(NSInteger)row {
     return row >= 0 && row < (NSInteger)_reports.count ? _reports[(NSUInteger)row] : nil;
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
-    return 4;
+    return SGReportSectionCount;
 }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
     switch (section) {
         case SGReportSectionText: return 1;
         case SGReportSectionActions: return 2;
+        case SGReportSectionRecordings: return (NSInteger)[self currentRecordings].count;
         case SGReportSectionList: return (NSInteger)_reports.count;
         default: return _identifier ? 1 : 0;   // a report with nothing on disk yet cannot be deleted
     }
@@ -675,6 +747,8 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
     switch (section) {
         case SGReportSectionText: return SGL(@"settings.report.what.title", @"What went wrong");
+        case SGReportSectionRecordings:
+            return [self currentRecordings].count ? SGL(@"settings.report.recordings.title", @"Recordings") : nil;
         case SGReportSectionList: return SGL(@"settings.report.list.title", @"Your reports");
         default: return nil;
     }
@@ -683,6 +757,8 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
     switch (section) {
         case SGReportSectionText: return SGL(@"settings.report.what.note", @"What you were doing, which song, and what the screen did. It stays on this phone until you send it.");
+        case SGReportSectionRecordings:
+            return [self currentRecordings].count ? SGL(@"settings.report.recordings.note", @"Tap a recording to preview or trim it. Swipe to remove.") : nil;
         case SGReportSectionList:
             return _reports.count ? nil : SGL(@"settings.report.list.empty", @"No reports on this phone yet.");
         default: return nil;
@@ -755,9 +831,28 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
     return cell;
 }
 
+- (UITableViewCell *)recordingCellFor:(UITableView *)table at:(NSIndexPath *)path {
+    UITableViewCell *cell = SGDequeueCell(table, @"report-recording");
+    NSArray<NSString *> *recs = [self currentRecordings];
+    if (path.row < 0 || path.row >= (NSInteger)recs.count) return cell;
+    NSString *name = recs[(NSUInteger)path.row];
+    NSURL *url = [reportFolder(_identifier) URLByAppendingPathComponent:name];
+    NSTimeInterval duration = SGBugTrimVideoDuration(url);
+    NSString *title = [NSString stringWithFormat:SGL(@"settings.report.recordings.row_format", @"Recording %lu"),
+                       (unsigned long)(path.row + 1)];
+    NSString *subtitle = duration > 0.0
+        ? [NSString stringWithFormat:SGL(@"settings.report.recordings.detail_format", @"%@ · Tap to trim"), SGBugTrimFormatTime(duration)]
+        : SGL(@"settings.report.recordings.tap_trim", @"Tap to trim");
+    SGFillCell(cell, title, subtitle, nil, nil);
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    cell.accessoryView = SGChevronView();
+    return cell;
+}
+
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section == SGReportSectionText) return [self textCell];
     if (path.section == SGReportSectionActions) return [self actionCellFor:table at:path];
+    if (path.section == SGReportSectionRecordings) return [self recordingCellFor:table at:path];
     if (path.section == SGReportSectionDelete) {
         UITableViewCell *cell = SGDequeueCell(table, @"report-delete");
         SGFillCell(cell, SGL(@"settings.report.delete.title", @"Delete report"), nil, SGRed(), nil);
@@ -790,6 +885,13 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
             _shareFrom = [table cellForRowAtIndexPath:path];
             if (path.row == 0) [self record]; else [self send];
             break;
+        case SGReportSectionRecordings: {
+            NSArray<NSString *> *recs = [self currentRecordings];
+            if (path.row >= 0 && path.row < (NSInteger)recs.count) {
+                [self presentTrimForRecording:recs[(NSUInteger)path.row]];
+            }
+            break;
+        }
         case SGReportSectionList: {
             NSString *identifier = [self metaForRow:path.row][@"id"];
             if (identifier) [self openReport:identifier];
@@ -800,6 +902,18 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
             break;
         default:
             break;
+    }
+}
+
+- (BOOL)tableView:(UITableView *)table canEditRowAtIndexPath:(NSIndexPath *)path {
+    return path.section == SGReportSectionRecordings;
+}
+
+- (void)tableView:(UITableView *)table commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)path {
+    if (style != UITableViewCellEditingStyleDelete || path.section != SGReportSectionRecordings) return;
+    NSArray<NSString *> *recs = [self currentRecordings];
+    if (path.row >= 0 && path.row < (NSInteger)recs.count) {
+        [self deleteRecordingNamed:recs[(NSUInteger)path.row]];
     }
 }
 

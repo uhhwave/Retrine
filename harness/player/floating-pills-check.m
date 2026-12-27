@@ -81,6 +81,7 @@ BOOL SGRStarAddOn(void) { return sg_starAdd; }
 SGRPlayerBackgroundKind SGRPlayerBackground(void) { return SGRPlayerBackgroundStill; }
 SGAppFont SGAppFontDrawn(void) { return SGAppFontSystem; }
 BOOL SGEnabled(NSString *key) { return NO; }
+void SGSetEnabled(NSString *key, BOOL on) { [NSUserDefaults.standardUserDefaults setBool:on forKey:key]; }
 BOOL SGFlag(NSString *key, BOOL fallback) {
     if ([key isEqualToString:SGKeyHideVideoSwitch]) return sg_hideVideoSwitch;
     return fallback;
@@ -158,7 +159,7 @@ UIView *SGRPlayerCoverList(void) { return nil; }
 CGRect SGRPlayerNormalCover(UIView *host, UIView *tilt, CGFloat maxSide) {
     return host && tilt && [tilt isDescendantOfView:host] ? CGRectMake(24, 95, maxSide, maxSide) : CGRectNull;
 }
-void SGRPlayerReserveCover(UIView *tilt, CGFloat reserve) {
+void SGRPlayerReserveCover(UIView *tilt, CGFloat reserve, BOOL animated) {
     sg_reservedTilt = tilt;
     sg_reservedSide = reserve;
 }

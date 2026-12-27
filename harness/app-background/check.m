@@ -6,6 +6,7 @@
 #import "Native/Appearance/Appearance.h"
 #import "Native/Album/Album.h"
 #import "Core/SGBackdrop.h"
+#import "Redesigned/Kit/SGRBarTitle.h"
 #import "../album-covers/automatic-stills.h"
 #import "../harness-wait.h"
 #import <sys/stat.h>
@@ -51,6 +52,9 @@ void SGPickColor(NSString *name, NSInteger initial, void (^picked)(NSInteger)) {
 
 id<SGPageTheme> SGPageColors;
 BOOL SGNativeUI(void) { return YES; }
+BOOL SGRedesignedUI(void) { return NO; }
+NSBundle *SGResourceBundle(void) { return NSBundle.mainBundle; }
+BOOL SGEnabled(NSString *key) { return SGFlag(key, YES); }
 BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:SGKeyAmoled] || [key isEqual:SGKeyAlbumBackdrop] || fallback; }
 BOOL SGHidden(NSString *key) { return NO; }
 BOOL SGAlbumDownloadMoves(UIView *more, UIView *download) { return NO; }
@@ -87,6 +91,12 @@ NSNotificationName const SGLocalFileEditsDidChangeNotification = @"local-edit";
 
 @interface SGHomeGradientView : UIView @end
 @implementation SGHomeGradientView @end
+@interface SGRArtworkField : UIView
+@property (nonatomic, weak) UIView *accentPage;
+@end
+@implementation SGRArtworkField @end
+@interface _TtC32CreativeWorkPlatform_TemplateKit12TemplateView : UIView @end
+@implementation _TtC32CreativeWorkPlatform_TemplateKit12TemplateView @end
 @interface SearchContent : UIView @end
 @implementation SearchContent @end
 @interface _TtC18Search_FeatureImpl10SearchView : UIView @end
@@ -408,6 +418,28 @@ static void checkNativeAlbum(UIWindow *window) {
     puts("background: Native album installed late artwork above custom background and retained it on Default");
 }
 
+static void checkArtistShade(UIWindow *window) {
+    UIView *page = [[_TtC32CreativeWorkPlatform_TemplateKit12TemplateView alloc] initWithFrame:window.bounds];
+    page.accessibilityIdentifier = @"creator-page";
+    [window addSubview:page];
+    SGBackgroundSelect(SGBackgroundSolid);
+    SGRArtworkField *field = [[SGRArtworkField alloc] initWithFrame:page.bounds];
+    field.accentPage = page;
+    SGRColorBarShade(page, UIColor.blackColor, 0);
+    [page addSubview:field];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(60, 50, 240, 44)];
+    [page addSubview:title];
+    SGRColorBarShade(page, UIColor.redColor, 0);
+    SGRLayoutBarShade(title, YES);
+    CAGradientLayer *shade = SGRBarShade(page);
+    HARNESS_CHECK(shade.superlayer == page.layer && shade.hidden && field.hidden && !title.hidden);
+    SGBackgroundSelect(SGBackgroundDefault);
+    HARNESS_CHECK(!field.hidden && !shade.hidden && shade.opacity == 1 &&
+                  CGColorEqualToColor((__bridge CGColorRef)shade.colors.firstObject, UIColor.redColor.CGColor));
+    [page removeFromSuperview];
+    puts("background: artist shade follows custom background through late artwork and restores on Default");
+}
+
 static void check(UIView *home) {
     home.accessibilityIdentifier = @"HomePageView";
     home.backgroundColor = UIColor.blackColor;
@@ -490,6 +522,7 @@ static void check(UIView *home) {
     checkFirstLayout(home.window);
     checkSearch(home.window);
     checkNativeAlbum(home.window);
+    checkArtistShade(home.window);
     photoTest(home, page);
 }
 

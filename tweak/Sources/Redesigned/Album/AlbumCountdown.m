@@ -9,23 +9,6 @@
 static char kCountdown, kGlass, kScroll;
 enum { minute = 60, hour = 60 * minute, day = 24 * hour };
 
-// Never let a bare year, a track duration or a partial date acquire missing
-// components from the formatter. Spotify also uses dotted day/month/year.
-static NSDate *labelDate(NSString *text) {
-    if ([text containsString:@"T"]) return SGRAlbumReleaseDate(text);
-    NSDateFormatter *reader = [NSDateFormatter new];
-    reader.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
-    for (NSString *format in @[@"yyyy-MM-dd", @"d. M. yyyy", @"yyyy. M. d.",
-                               [NSDateFormatter dateFormatFromTemplate:@"yMd" options:0 locale:NSLocale.currentLocale],
-                               [NSDateFormatter dateFormatFromTemplate:@"yMMMd" options:0 locale:NSLocale.currentLocale],
-                               [NSDateFormatter dateFormatFromTemplate:@"yMMMMd" options:0 locale:NSLocale.currentLocale]]) {
-        reader.dateFormat = format;
-        NSDate *day = [reader dateFromString:text];
-        if (day && [[reader stringFromDate:day] isEqual:text]) return day;
-    }
-    return nil;
-}
-
 static NSDate *headerDate(NSArray<NSString *> *metadata) {
     static NSString *lastText;
     static NSDate *lastDate;
@@ -33,7 +16,7 @@ static NSDate *headerDate(NSArray<NSString *> *metadata) {
         if (part.length < 8 || [part rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet].location == NSNotFound) continue;
         if (![lastText isEqual:part]) {
             lastText = [part copy];
-            lastDate = labelDate(part);
+            lastDate = SGRAlbumLabelDate(part, NSDate.date);
         }
         if (lastDate) return lastDate;
     }

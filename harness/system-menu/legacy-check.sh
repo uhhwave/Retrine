@@ -23,7 +23,7 @@ for flags, cases in (
     ([], ["player-late-header-close", "player-late-header-pick", "player-late-header"]),
     ([], ["delayed-menu-pick", "delayed-menu-close", "player-presenter"]),
     ([], ["create", "layout-open"]),
-    ([], ["songs", "songcredits", "songreuse", "songnever"]),
+    ([], ["songs", "songcredits", "songreuse", "songnever", "songplayer"]),
     (legacy, ["legacy-create", "legacy-create-deferred", "legacy-create-replace", "legacy-create-naming"]),
     (legacy, ["legacy-create-direct-interrupt", "legacy-create-direct-hold", "legacy-create-direct-naming",
               "legacy-create-direct-wrapped-naming"]),

@@ -4,7 +4,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$(cd "$HERE/../../tweak/Sources" && pwd)
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/song-menu.XXXXXX")
 trap 'rm -rf "$OUT"' EXIT
-xcrun --sdk macosx swiftc -import-objc-header "$SRC/Shared/Player/SongMenuURI.h" \
+xcrun --sdk macosx swiftc -Xcc -I"$SRC" -import-objc-header "$SRC/Shared/SGSwiftBridge.h" \
     "$SRC/Shared/AlbumQueue/AlbumPage.swift" "$SRC/Shared/Player/SongMenuModel.swift" \
     "$HERE/song-model.swift" -o "$OUT/model"
 "$OUT/model"

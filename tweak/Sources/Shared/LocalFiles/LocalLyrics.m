@@ -372,7 +372,7 @@ static NSString *tagless(NSString *xml) {
 // no stamp for its lines; with no line either way it is refused.
 static SGImportedLyrics *sheetFromText(NSString *text) {
     if (looksLikeTTML(text)) {
-        NSArray<SGKaraokeLine *> *lines = SGTTMLLines(text);
+        NSArray<SGKaraokeLine *> *lines = SGTTMLLinesForImport(text);
         if (lines.count) {
             if (lines.count > SGFileLyricsMaxLines) return nil;
             NSUInteger chars = 0;

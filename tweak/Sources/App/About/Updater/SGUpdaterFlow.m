@@ -1,10 +1,12 @@
 #import "SGUpdaterFlow.h"
+#import "SGUpdaterViews.h"
 #import "SGUpdaterCertificate.h"
 #import "SGUpdaterKit.h"
 #import "SGUpdaterOTA.h"
 #import "Signer/SGUpdaterSigner.h"
 #import "../About.h"
-#import "Core/SGGlass.h"
+#import "Core/SGCore.h"
+#import "App/Onboarding/Onboarding.h"
 #import "Core/SGLocalize.h"
 #import "Settings/SGPageStyle.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -27,23 +29,32 @@ static dispatch_queue_t updateQueue(void) {
 
 // File providers may move or hydrate the selected file. Keep access open only for the coordinated read.
 static BOOL readDocument(NSURL *url, BOOL (^read)(NSURL *)) {
-    if (![url startAccessingSecurityScopedResource]) return NO;
+    BOOL scoped = [url startAccessingSecurityScopedResource];
     __block BOOL success = NO;
     NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
     [coordinator coordinateReadingItemAtURL:url options:0 error:nil byAccessor:^(NSURL *local) {
         success = read(local);
     }];
-    [url stopAccessingSecurityScopedResource];
+    if (scoped) [url stopAccessingSecurityScopedResource];
     return success;
 }
 
-static NSData *readCredential(NSURL *url) {
-    __block NSData *data;
-    readDocument(url, ^BOOL(NSURL *local) {
-        data = [NSData dataWithContentsOfURL:local];
-        return data != nil;
-    });
-    return data;
+static NSString *importMessage(SGUpdaterImportError error) {
+    switch (error) {
+        case SGUpdaterImportNone: return nil;
+        case SGUpdaterImportP12:
+            return SGL(@"updater.import_p12", @"Check the .p12 password or export the signing identity again with its private key.");
+        case SGUpdaterImportProfile:
+            return SGL(@"updater.import_profile", @"Choose a valid, unexpired iOS provisioning profile signed by Apple.");
+        case SGUpdaterImportCertificate:
+            return SGL(@"updater.import_certificate", @"Choose a .p12 with one valid signing certificate that matches this profile.");
+        case SGUpdaterImportTrust:
+            return SGL(@"updater.import_trust", @"Could not verify the certificate chain. Connect to the internet or include the Apple WWDR intermediate in the .p12.");
+        case SGUpdaterImportAccess:
+            return SGL(@"updater.import_access", @"This app cannot access its private Keychain group. Check the app’s signing entitlements.");
+        case SGUpdaterImportKeychain:
+            return SGL(@"updater.import_keychain", @"Could not save to Keychain. Set a device passcode, unlock the device and try again.");
+    }
 }
 
 static NSString *certificateDetails(SGUpdaterCertificate *certificate) {
@@ -59,60 +70,111 @@ static NSString *certificateDetails(SGUpdaterCertificate *certificate) {
         types[certificate.kind], date, certificate.pattern];
 }
 
-static UILabel *caption(void) {
-    UILabel *label = [UILabel new];
-    label.font = SGSubtitleFont();
-    label.textColor = SGGrey();
-    label.numberOfLines = 0;
-    return label;
-}
-
-static UIButton *choice(NSString *title, NSString *symbol) {
+static UIButton *actionButton(NSString *title, NSString *symbol, id target, SEL action) {
     UIButtonConfiguration *config = UIButtonConfiguration.plainButtonConfiguration;
     config.title = title;
-    config.image = SGTileImage(symbol);
-    config.imagePadding = 14;
-    config.titleAlignment = UIButtonConfigurationTitleAlignmentLeading;
+    if (symbol) config.image = [UIImage systemImageNamed:symbol];
+    config.imagePadding = 6;
+    config.titleAlignment = UIButtonConfigurationTitleAlignmentCenter;
     config.titleLineBreakMode = NSLineBreakByWordWrapping;
-    config.subtitleLineBreakMode = NSLineBreakByWordWrapping;
-    config.contentInsets = NSDirectionalEdgeInsetsMake(4, 0, 4, 0);
-    config.baseForegroundColor = SGPagePrimary();
+    config.contentInsets = NSDirectionalEdgeInsetsMake(4, 6, 4, 6);
+    config.baseForegroundColor = UIColor.systemBlueColor;
     config.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *attributes) {
-        return @{NSFontAttributeName: SGTitleFont()};
-    };
-    config.subtitleTextAttributesTransformer = ^NSDictionary *(NSDictionary *attributes) {
-        return @{NSFontAttributeName: SGSubtitleFont(), NSForegroundColorAttributeName: SGGrey()};
+        return @{NSFontAttributeName:SGPageFont(13, YES)};
     };
     UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:nil];
-    button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
-    button.showsMenuAsPrimaryAction = YES;
-    [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    [button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
+    NSLayoutConstraint *height = [button.heightAnchor constraintGreaterThanOrEqualToConstant:44];
+    height.priority = UILayoutPriorityRequired - 1;
+    height.active = YES;
     return button;
 }
 
-static void subtitle(UIButton *button, NSString *text) {
-    UIButtonConfiguration *config = button.configuration;
-    config.subtitle = text;
-    button.configuration = config;
+static UIStackView *across(NSArray *views, CGFloat spacing) {
+    UIStackView *row = SGUpdateStack(views, spacing);
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    return row;
 }
 
-static void glass(UIView *host) {
-    UIVisualEffectView *pane = [[UIVisualEffectView alloc] initWithEffect:SGGlassEffect()];
-    pane.userInteractionEnabled = NO;
-    pane.frame = host.bounds;
-    pane.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [host insertSubview:pane atIndex:0];
+static UIStackView *card(NSArray *views) {
+    UIStackView *stack = SGUpdateStack(views, 0);
+    stack.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(4, 16, 4, 16);
+    stack.layoutMarginsRelativeArrangement = YES;
+    SGUpdateGlass(stack, SGCardRadius);
+    stack.backgroundColor = [UIColor colorWithWhite:0.11 alpha:1];
+    return stack;
 }
 
-@interface SGUpdaterFlow () <UIDocumentPickerDelegate, UITextFieldDelegate>
+static UILabel *detail(void) {
+    UILabel *label = SGUpdateLabel(nil, 15, UIFontWeightRegular, UIColor.secondaryLabelColor);
+    label.textAlignment = SGAccessibilityTextSize() ? NSTextAlignmentNatural : NSTextAlignmentRight;
+    [label setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    return label;
+}
+
+static UIStackView *settingsRow(NSString *title, NSString *symbol, UIView *accessory, UILabel *warning) {
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol]];
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    icon.tintColor = UIColor.secondaryLabelColor;
+    [icon.widthAnchor constraintEqualToConstant:20].active = YES;
+    UILabel *name = SGUpdateLabel(title, 15, UIFontWeightRegular, UIColor.whiteColor);
+    UIStackView *labels = SGUpdateStack(warning ? @[name, warning] : @[name], 2);
+    UIStackView *pair = across(@[labels, accessory], 10);
+    if ([accessory isKindOfClass:UILabel.class]) {
+        if (SGAccessibilityTextSize()) {
+            pair.axis = UILayoutConstraintAxisVertical;
+            pair.spacing = 3;
+            pair.alignment = UIStackViewAlignmentFill;
+        } else {
+            [labels.widthAnchor constraintLessThanOrEqualToAnchor:pair.widthAnchor multiplier:0.48].active = YES;
+            [accessory setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
+        }
+    }
+    UIStackView *row = across(@[icon, pair], 12);
+    row.layoutMarginsRelativeArrangement = YES;
+    row.layoutMargins = UIEdgeInsetsMake(10, 0, 10, 0);
+    [row.heightAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
+    return row;
+}
+
+static UIButton *choice(NSString *title, NSString *symbol, UILabel *value, UILabel *warning, BOOL picker) {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.accessibilityLabel = title;
+    button.showsMenuAsPrimaryAction = YES;
+    UIStackView *row = settingsRow(title, symbol, value, warning);
+    UIImageView *end = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:picker ? @"chevron.up.chevron.down" : @"chevron.forward"
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]]];
+    end.tintColor = UIColor.tertiaryLabelColor;
+    [row addArrangedSubview:end];
+    row.userInteractionEnabled = NO;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [button addSubview:row];
+    [NSLayoutConstraint activateConstraints:@[
+        [row.leadingAnchor constraintEqualToAnchor:button.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:button.trailingAnchor],
+        [row.topAnchor constraintEqualToAnchor:button.topAnchor],
+        [row.bottomAnchor constraintEqualToAnchor:button.bottomAnchor]
+    ]];
+    return button;
+}
+
+static BOOL validBundle(NSString *bundle) {
+    return bundle.length && bundle.length <= 255 &&
+        [bundle rangeOfString:@"\\A[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+\\z" options:NSRegularExpressionSearch].location == 0;
+}
+
+@interface SGUpdaterFlow () <UIDocumentPickerDelegate>
 @end
 
 @implementation SGUpdaterFlow {
     __weak UITableViewController<SGUpdaterNotes> *_page;
-    UIButton *_release, *_notes, *_spotify, *_certificate, *_add, *_cancel, *_proceed;
-    UITextField *_bundle;
-    UILabel *_hint, *_slideText, *_status;
-    UISlider *_slide;
+    UIButton *_release, *_notes, *_external, *_spotify, *_certificate, *_bundleChoice, *_add, *_cancel, *_proceed;
+    UILabel *_hint, *_status, *_hero, *_summary, *_bundle, *_identity, *_music, *_warning;
+    UIImageView *_badge;
+    UIStackView *_timelineCard, *_settings;
+    SGVersionTimeline *_timeline;
+    SGInstallSlider *_slide;
     UIProgressView *_bar;
     NSArray<SGUpdateRelease *> *_releases;
     NSString *_version;
@@ -122,6 +184,8 @@ static void glass(UIView *host) {
     NSString *_spotifyVersion;
     void (^_picked)(NSURL *);
     NSProgress *_progress;
+    UIBackgroundTaskIdentifier _background;
+    NSString *_waitingVersion;
     BOOL _delivering;
     void (^_pending)(SGUpdaterFlow *, BOOL);
     BOOL _resizePending;
@@ -131,84 +195,96 @@ static void glass(UIView *host) {
     dispatch_async(dispatch_get_main_queue(), ^{ updateQueue(); });
 }
 
-- (instancetype)initWithPage:(UITableViewController<SGUpdaterNotes> *)page {
+- (instancetype)initWithPage:(UITableViewController<SGUpdaterNotes> *)page switches:(NSArray<SGModRow *> *)switches {
     if (!(self = [super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil])) return nil;
     _page = page;
-    self.backgroundColor = SGCardBackground();
+    _background = UIBackgroundTaskInvalid;
+    self.backgroundConfiguration = UIBackgroundConfiguration.clearConfiguration;
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.isAccessibilityElement = NO;
     self.selectionStyle = UITableViewCellSelectionStyleNone;
-    _release = choice(SGL(@"updater.release", @"Retrine version"), @"shippingbox");
-    _notes = [UIButton buttonWithType:UIButtonTypeSystem];
-    _notes.tintColor = SGAccentMark();
-    [_notes addTarget:self action:@selector(showNotes) forControlEvents:UIControlEventTouchUpInside];
-    _spotify = choice(SGL(@"updater.spotify", @"Spotify version"), @"music.note");
-    _certificate = choice(SGL(@"updater.certificate", @"Signing certificate"), @"checkmark.seal");
-    _add = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_add setTitle:SGL(@"updater.add", @"Add certificate") forState:UIControlStateNormal];
-    _add.tintColor = SGAccentMark();
-    [_add addTarget:self action:@selector(addCertificate) forControlEvents:UIControlEventTouchUpInside];
-    [_add.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    glass(_add);
-    UILabel *name = caption();
-    name.text = SGL(@"updater.bundle", @"Bundle ID");
-    _bundle = [UITextField new];
-    _bundle.accessibilityLabel = name.text;
+    _hero = SGUpdateLabel(nil, 30, UIFontWeightBold, SGPagePrimary());
+    _hero.textAlignment = NSTextAlignmentCenter;
+    _hero.accessibilityTraits = UIAccessibilityTraitHeader;
+    _badge = [UIImageView new];
+    _badge.contentMode = UIViewContentModeScaleAspectFit;
+    [_badge.widthAnchor constraintEqualToConstant:18].active = YES;
+    _summary = SGUpdateLabel(nil, 13, UIFontWeightMedium, SGAccentMark());
+    _summary.textAlignment = NSTextAlignmentCenter;
+    UIStackView *header = SGUpdateStack(@[_hero, across(@[_badge, _summary], 6)], 7);
+    header.alignment = UIStackViewAlignmentCenter;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateSummary)
+                                               name:SGPageThemeDidChange object:nil];
+
+    _timeline = [SGVersionTimeline new];
+    [_timeline addTarget:self action:@selector(selectedTick) forControlEvents:UIControlEventValueChanged];
+    _release = [UIButton buttonWithType:UIButtonTypeSystem];
+    _release.accessibilityLabel = _timeline.accessibilityLabel;
+    [_release setImage:[UIImage systemImageNamed:@"ellipsis.circle"] forState:UIControlStateNormal];
+    _release.tintColor = UIColor.secondaryLabelColor;
+    _release.showsMenuAsPrimaryAction = YES;
+    NSLayoutConstraint *width = [_release.widthAnchor constraintEqualToConstant:44];
+    width.priority = UILayoutPriorityRequired - 1;
+    width.active = YES;
+    [_release.heightAnchor constraintEqualToConstant:44].active = YES;
+    _notes = actionButton(nil, @"chevron.forward", self, @selector(showNotes));
+    _external = actionButton(SGL(@"updater.notes", @"Release Notes"), nil, self, @selector(openRelease));
+    UIStackView *links = across(@[_notes, _external], 4);
+    if (SGAccessibilityTextSize()) {
+        links.axis = UILayoutConstraintAxisVertical;
+        links.alignment = UIStackViewAlignmentFill;
+    } else {
+        _notes.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+        _external.contentHorizontalAlignment = UIControlContentHorizontalAlignmentTrailing;
+        [links setDistribution:UIStackViewDistributionFillEqually];
+    }
+    _timelineCard = card(@[across(@[_timeline, _release], 0), SGUpdateRule(), links]);
+    _timelineCard.clipsToBounds = YES;
+    _identity = detail();
+    _music = detail();
+    _warning = SGUpdateLabel(nil, 11, UIFontWeightRegular, UIColor.systemOrangeColor);
+    _certificate = choice(SGL(@"updater.certificate", @"Certificate"), @"checkmark.seal", _identity, _warning, NO);
+    _spotify = choice(@"Spotify", @"music.note", _music, nil, NO);
+    _bundle = detail();
     _bundle.text = NSBundle.mainBundle.bundleIdentifier;
-    _bundle.font = SGTitleFont();
-    _bundle.textColor = SGPagePrimary();
-    _bundle.clearButtonMode = UITextFieldViewModeWhileEditing;
-    _bundle.keyboardType = UIKeyboardTypeASCIICapable;
-    _bundle.autocorrectionType = UITextAutocorrectionTypeNo;
-    _bundle.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    _bundle.smartDashesType = UITextSmartDashesTypeNo;
-    _bundle.returnKeyType = UIReturnKeyDone;
-    _bundle.delegate = self;
-    [_bundle.heightAnchor constraintGreaterThanOrEqualToConstant:40].active = YES;
-    [_bundle addTarget:self action:@selector(validate) forControlEvents:UIControlEventEditingChanged];
-    _hint = caption();
-    UIView *track = [UIView new];
-    glass(track);
-    _slideText = caption();
-    _slideText.font = SGTitleFont();
-    _slideText.textAlignment = NSTextAlignmentCenter;
-    _slide = [UISlider new];
-    _slide.minimumTrackTintColor = _slide.maximumTrackTintColor = UIColor.clearColor;
+    _bundleChoice = choice(SGL(@"updater.bundle", @"Bundle ID"), @"tag", _bundle, nil, YES);
+    _settings = card(@[_certificate, SGUpdateRule(), _spotify]);
+    for (SGModRow *row in switches) {
+        UISwitch *toggle = [UISwitch new];
+        toggle.accessibilityLabel = row.title;
+        toggle.on = SGFlag(row.key, row.defaultOn);
+        [toggle addAction:[UIAction actionWithHandler:^(UIAction *action) {
+            BOOL on = [(UISwitch *)action.sender isOn];
+            SGSetEnabled(row.key, on);
+            if (row.changed) row.changed(on);
+        }] forControlEvents:UIControlEventValueChanged];
+        [_settings addArrangedSubview:SGUpdateRule()];
+        NSString *symbol = [row.key isEqual:SGKeyUpdateBetas] ? @"testtube.2" : @"bell";
+        [_settings addArrangedSubview:settingsRow(row.title, symbol, toggle, nil)];
+    }
+    [_settings addArrangedSubview:SGUpdateRule()];
+    [_settings addArrangedSubview:_bundleChoice];
+
+    _hint = SGUpdateLabel(nil, 12, UIFontWeightRegular, UIColor.systemOrangeColor);
+    _hint.textAlignment = NSTextAlignmentCenter;
+    _add = actionButton(SGL(@"updater.add", @"Add certificate"), @"checkmark.seal", self, @selector(addCertificate));
+    SGUpdateGlass(_add, 22);
+    UIStackView *add = SGUpdateStack(@[_add], 0);
+    add.alignment = UIStackViewAlignmentCenter;
+    _slide = [SGInstallSlider new];
     [_slide addTarget:self action:@selector(slid) forControlEvents:UIControlEventTouchUpInside];
     [_slide addTarget:self action:@selector(resetSlide) forControlEvents:UIControlEventTouchCancel | UIControlEventTouchUpOutside];
-    [track addSubview:_slideText];
-    [track addSubview:_slide];
-    _slide.translatesAutoresizingMaskIntoConstraints = _slideText.translatesAutoresizingMaskIntoConstraints = NO;
-    [NSLayoutConstraint activateConstraints:@[
-        [track.heightAnchor constraintGreaterThanOrEqualToConstant:48],
-        [_slideText.centerXAnchor constraintEqualToAnchor:track.centerXAnchor],
-        [_slideText.widthAnchor constraintEqualToAnchor:track.widthAnchor constant:-88],
-        [_slideText.topAnchor constraintEqualToAnchor:track.topAnchor constant:8],
-        [_slideText.bottomAnchor constraintEqualToAnchor:track.bottomAnchor constant:-8],
-        [_slide.leadingAnchor constraintEqualToAnchor:track.leadingAnchor constant:8],
-        [_slide.trailingAnchor constraintEqualToAnchor:track.trailingAnchor constant:-8],
-        [_slide.topAnchor constraintEqualToAnchor:track.topAnchor],
-        [_slide.bottomAnchor constraintEqualToAnchor:track.bottomAnchor]
-    ]];
-    _status = caption();
+    _status = SGUpdateLabel(nil, 14, UIFontWeightSemibold, UIColor.whiteColor);
+    _status.textAlignment = NSTextAlignmentCenter;
     _bar = [UIProgressView new];
     _bar.progressTintColor = SGGreen();
-    _cancel = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_cancel setTitle:SGL(@"common.cancel", @"Cancel") forState:UIControlStateNormal];
-    [_cancel addTarget:self action:@selector(cancel) forControlEvents:UIControlEventTouchUpInside];
-    _proceed = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_proceed setTitle:SGL(@"updater.continue", @"Continue without these features") forState:UIControlStateNormal];
-    _proceed.titleLabel.numberOfLines = 0;
-    _proceed.tintColor = SGAccentMark();
-    [_proceed addTarget:self action:@selector(proceed) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        _release, _notes, _spotify, _certificate, _add, name, _bundle, _hint, track, _status, _bar, _cancel, _proceed
-    ]];
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 6;
-    [stack setCustomSpacing:16 afterView:_add];
-    [stack setCustomSpacing:12 afterView:_hint];
+    _cancel = actionButton(SGL(@"common.cancel", @"Cancel"), nil, self, @selector(cancel));
+    _proceed = actionButton(SGL(@"updater.continue", @"Continue without these features"), nil, self, @selector(proceed));
+    UIStackView *stack = SGUpdateStack(@[header, _timelineCard, _settings, _hint, _status, _bar, _proceed, _cancel, add, _slide], 10);
+    [stack setCustomSpacing:20 afterView:header];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self.contentView addSubview:stack];
-    UILayoutGuide *guide = self.contentView.layoutMarginsGuide;
+    UIView *guide = self.contentView;
     [NSLayoutConstraint activateConstraints:@[
         [stack.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor],
         [stack.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor],
@@ -228,14 +304,6 @@ static void glass(UIView *host) {
     return self;
 }
 
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    for (UIView *host in @[_add, _slide.superview]) {
-        UIView *pane = host.subviews.firstObject;
-        SGShapeGlass(pane, CGRectGetHeight(host.bounds) / 2, YES);
-    }
-}
-
 - (void)resize {
     if (!self.window || _resizePending) return;
     _resizePending = YES;
@@ -248,46 +316,77 @@ static void glass(UIView *host) {
     });
 }
 
-- (void)showNotes {
+- (SGUpdateRelease *)currentRelease {
     for (SGUpdateRelease *release in _releases) {
-        if ([_version isEqual:release.version]) {
-            [_page showNotesForRelease:release];
-            break;
-        }
+        if ([_version isEqual:release.version]) return release;
     }
+    return nil;
+}
+
+- (void)showNotes { [_page showNotesForRelease:self.currentRelease]; }
+- (void)openRelease { SGOpenURL(self.currentRelease.url); }
+
+- (void)selectedTick {
+    [self selectRelease:_releases[_releases.count - 1 - _timeline.selection]];
 }
 
 - (void)setReleases:(NSArray<SGUpdateRelease *> *)releases {
+    BOOL latest = [_version isEqual:_releases.firstObject.version];
     _releases = releases;
-    if (![[_releases valueForKey:@"version"] containsObject:_version]) _version = releases.firstObject.version;
+    [self selectRelease:latest && !_progress ? releases.firstObject : self.currentRelease ?: releases.firstObject];
+}
+
+- (void)selectRelease:(SGUpdateRelease *)selected {
+    _version = selected.version;
     NSMutableArray *actions = [NSMutableArray array];
     __weak typeof(self) weakSelf = self;
-    for (SGUpdateRelease *release in releases) {
+    for (SGUpdateRelease *release in _releases) {
         UIAction *pick = [UIAction actionWithTitle:release.version image:nil identifier:nil handler:^(UIAction *action) {
             typeof(self) owner = weakSelf;
-            if (!owner) return;
-            owner->_version = release.version;
-            [owner setReleases:owner->_releases];
+            if (owner && [owner->_releases containsObject:release]) [owner selectRelease:release];
         }];
         pick.subtitle = release.prerelease ? SGL(@"updater.beta", @"Beta") : SGL(@"updater.stable", @"Stable");
-        if ([_version isEqual:release.version]) {
-            pick.state = UIMenuElementStateOn;
-            subtitle(_release, [NSString stringWithFormat:@"%@ · %@ ⌄", release.version, pick.subtitle]);
-        }
+        if (release == selected) pick.state = UIMenuElementStateOn;
         [actions addObject:pick];
     }
-    if (!_version) subtitle(_release, SGL(@"updater.no_release", @"Check for releases first"));
     _release.menu = [UIMenu menuWithChildren:actions];
-    _notes.hidden = !_version;
-    if (_version) [_notes setTitle:[NSString stringWithFormat:@"%@ · %@", SGL(@"settings.mod.whats_new.title", @"What's New"), _version]
-                         forState:UIControlStateNormal];
+    _release.hidden = _releases.count <= 3;
+    if (!selected) [_timelineCard removeFromSuperview];
+    if (selected) {
+        if (!_timelineCard.superview) [(UIStackView *)_settings.superview insertArrangedSubview:_timelineCard atIndex:1];
+        NSArray *ordered = _releases.reverseObjectEnumerator.allObjects;
+        [_timeline setVersions:[ordered valueForKey:@"version"] selection:[ordered indexOfObjectIdenticalTo:selected]];
+        UIButtonConfiguration *config = _notes.configuration;
+        config.title = [NSString stringWithFormat:SGL(@"updater.whats_new", @"%@ What’s New"), _version];
+        config.imagePlacement = NSDirectionalRectEdgeTrailing;
+        config.baseForegroundColor = UIColor.whiteColor;
+        _notes.configuration = config;
+        _external.hidden = !selected.url.length;
+    }
+    _hero.text = [@"Retrine " stringByAppendingString:_version ?: @(SG_VERSION)];
+    [self updateSummary];
     [self validate];
     [self resize];
 }
 
+- (void)updateSummary {
+    NSString *issue = SGUpdateCheckIssue();
+    NSString *format = SGUpdateIsNewer(_version) ? SGL(@"updater.newer", @"Update available · Spotify %@") :
+        _version && SGVersionIsNewer(@(SG_VERSION), _version) ? SGL(@"updater.older", @"Older version · Spotify %@") :
+        SGL(@"updater.running", @"Installed · Running on Spotify %@");
+    NSString *text = issue ?: (_version ? [NSString stringWithFormat:format, SGSpotifyVersion()] :
+                                         SGL(@"updater.no_release", @"Check for releases first"));
+    _hero.textColor = SGPagePrimary();
+    _summary.textColor = _badge.tintColor = issue ? SGRed() : SGAccentMark();
+    if ([_summary.text isEqual:text]) return;
+    _summary.text = text;
+    _badge.image = [UIImage systemImageNamed:issue || !_version ? @"arrow.clockwise" : @"checkmark.seal.fill"];
+    [self resize];
+}
+
 - (void)updateSpotify {
-    NSString *current = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    subtitle(_spotify, [(_spotifyVersion ?: current) stringByAppendingString:@" ⌄"]);
+    NSString *current = SGSpotifyVersion();
+    _music.text = _spotify.accessibilityValue = _spotifyVersion ?: current;
     __weak typeof(self) weakSelf = self;
     UIAction *installed = [UIAction actionWithTitle:[NSString stringWithFormat:SGL(@"updater.installed", @"Installed (%@)"), current]
         image:nil identifier:nil handler:^(UIAction *action) {
@@ -321,77 +420,143 @@ static void glass(UIView *host) {
         if (certificate == _selected) pick.state = UIMenuElementStateOn;
         [actions addObject:pick];
     }
-    subtitle(_certificate, _selected ?
-        [NSString stringWithFormat:@"%@ ⌄\n%@", _selected.name, certificateDetails(_selected)] :
-        SGL(@"updater.files", @"Choose a .p12 and its .mobileprovision file"));
+    _identity.text = _selected ? [NSString stringWithFormat:@"%@ · %@", _selected.name,
+        [NSDateFormatter localizedStringFromDate:_selected.expiration dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterNoStyle]] :
+        SGL(@"updater.files", @"Choose a .p12 and its .mobileprovision file");
     if (_selected) {
         UIAction *remove = [UIAction actionWithTitle:SGL(@"updater.remove", @"Remove selected certificate")
             image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *action) { [weakSelf confirmRemoval]; }];
         remove.attributes = UIMenuElementAttributesDestructive;
         [actions addObject:remove];
     }
+    [actions addObject:[UIAction actionWithTitle:SGL(@"updater.add", @"Add certificate") image:[UIImage systemImageNamed:@"plus"]
+                                     identifier:nil handler:^(UIAction *action) { [weakSelf addCertificate]; }]];
     _certificate.menu = [UIMenu menuWithChildren:actions];
+    [self chooseBundle:_bundle.text];
+    [self resize];
+}
+
+- (void)chooseBundle:(NSString *)bundle {
+    _bundle.text = _bundleChoice.accessibilityValue = bundle;
+    NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSetWithObject:NSBundle.mainBundle.bundleIdentifier];
+    NSString *pattern = _selected.pattern;
+    if ([pattern hasSuffix:@".*"]) pattern = [[pattern substringToIndex:pattern.length - 1] stringByAppendingString:@"retrine"];
+    if (validBundle(pattern)) [ids addObject:pattern];
+    [ids addObject:bundle];
+    __weak typeof(self) weakSelf = self;
+    NSMutableArray *actions = [NSMutableArray array];
+    for (NSString *identifier in ids) {
+        UIAction *pick = [UIAction actionWithTitle:identifier image:nil identifier:nil handler:^(UIAction *action) {
+            [weakSelf chooseBundle:identifier];
+        }];
+        if ([identifier isEqual:bundle]) pick.state = UIMenuElementStateOn;
+        [actions addObject:pick];
+    }
+    [actions addObject:[UIAction actionWithTitle:SGL(@"updater.custom", @"Custom Bundle ID…") image:nil identifier:nil
+        handler:^(UIAction *action) { [weakSelf customBundle]; }]];
+    _bundleChoice.menu = [UIMenu menuWithChildren:actions];
     [self validate];
     [self resize];
 }
 
-- (BOOL)textFieldShouldReturn:(UITextField *)field {
-    return [field resignFirstResponder];
+- (void)customBundle {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"updater.bundle", @"Bundle ID")
+        message:SGL(@"updater.invalid", @"Use a dotted ID such as com.example.app. Only letters, numbers and hyphens are allowed in each part.")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = self->_bundle.text;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+        field.keyboardType = UIKeyboardTypeASCIICapable;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.smartDashesType = UITextSmartDashesTypeNo;
+    }];
+    UITextField *field = alert.textFields.firstObject;
+    __weak UITextField *input = field;
+    UIAlertAction *save = [UIAlertAction actionWithTitle:SGL(@"common.save", @"Save") style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { if (validBundle(input.text)) [self chooseBundle:input.text]; }];
+    save.enabled = validBundle(field.text);
+    [field addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        save.enabled = validBundle(input.text);
+    }] forControlEvents:UIControlEventEditingChanged];
+    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:save];
+    SGPresentDark(alert);
+    [_page presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)validate {
     NSString *bundle = _bundle.text;
     NSString *error = nil;
-    if ([bundle rangeOfString:@"\\A[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+\\z" options:NSRegularExpressionSearch].location == NSNotFound)
+    if (!validBundle(bundle))
         error = SGL(@"updater.invalid", @"Use a dotted ID such as com.example.app. Only letters, numbers and hyphens are allowed in each part.");
     else if (_selected && ![_selected allowsBundleID:bundle])
-        error = SGL(@"updater.mismatch", @"This bundle ID does not match the profile above.");
+        error = [NSString stringWithFormat:SGL(@"updater.mismatch", @"This certificate can’t sign %@. Choose another Bundle ID or certificate."), bundle];
     else if ([_selected.kind isEqual:@"store"])
         error = SGL(@"updater.store_error", @"App Store profiles cannot install directly.");
     else if (_selected && _selected.expiration.timeIntervalSinceNow <= 0)
         error = SGL(@"updater.expired", @"The signing certificate or profile has expired.");
     BOOL same = [bundle isEqual:NSBundle.mainBundle.bundleIdentifier];
-    NSString *copyHint = SGL(@"updater.copy", @"Changing the bundle ID installs a second copy.");
-    NSString *hint = error ? [error stringByAppendingFormat:@"\n%@", copyHint] : copyHint;
+    NSString *hint = error ?: (same ? nil : SGL(@"updater.copy", @"Changing the bundle ID installs a second copy."));
+    NSString *warning = nil;
     if (_selected && !_selected.canKeepExtensions)
-        hint = [hint stringByAppendingFormat:@"\n%@", SGL(@"updater.widgets", @"This profile installs Retrine without widgets.")];
+        warning = SGL(@"updater.widgets", @"Widgets will not be preserved");
     else if (_ipa || (_selected && !_selected.canKeepWidgets))
-        hint = [hint stringByAppendingFormat:@"\n%@", SGL(@"updater.no_spotify_widget", @"This installation will not include the Spotify widget.")];
-    BOOL changed = ![_hint.text isEqual:hint];
+        warning = SGL(@"updater.no_spotify_widget", @"This installation will not include the Spotify widget.");
+    _warning.text = warning;
+    _warning.hidden = !warning;
+    _certificate.accessibilityValue = warning ? [_identity.text stringByAppendingFormat:@". %@", warning] : _identity.text;
     _hint.text = hint;
-    _hint.textColor = error ? UIColor.systemRedColor : SGGrey();
-    _bundle.textColor = error ? UIColor.systemRedColor : SGPagePrimary();
-    _slideText.text = same && [_version isEqual:@(SG_VERSION)] ?
+    _hint.hidden = !hint;
+    _hint.textColor = error ? UIColor.systemRedColor : UIColor.systemOrangeColor;
+    _bundle.textColor = error ? UIColor.systemRedColor : UIColor.secondaryLabelColor;
+    _slide.title = same && _version && !SGUpdateIsNewer(_version) && !SGVersionIsNewer(@(SG_VERSION), _version) ?
         SGL(@"updater.reinstall", @"Slide to reinstall") : SGL(@"updater.install", @"Slide to install");
-    _slide.accessibilityLabel = _slideText.text;
     BOOL idle = !_progress;
     _slide.enabled = idle && !error && _selected && _version.length;
-    _slide.thumbTintColor = _slide.enabled ? SGGreen() : SGGrey();
-    _slideText.textColor = _slide.enabled ? SGPagePrimary() : SGGrey();
-    _notes.enabled = _release.enabled = idle && _version.length;
-    _spotify.enabled = _bundle.enabled = _add.enabled = idle;
-    _certificate.enabled = idle && _selected;
+    _notes.enabled = _external.enabled = _release.enabled = _timeline.enabled = idle && _version.length;
+    _certificate.enabled = _spotify.enabled = _bundleChoice.enabled = _add.enabled = idle;
+    _settings.userInteractionEnabled = idle;
     _status.hidden = !_status.text.length;
     _cancel.hidden = idle || _delivering;
     _cancel.enabled = !_progress.cancelled;
     _proceed.hidden = !_pending;
     _bar.hidden = idle || _delivering || _pending || _progress.totalUnitCount <= 0;
-    if (changed) [self resize];
+    [self resize];
 }
 
 - (void)resetSlide {
-    [_slide setValue:0 animated:YES];
+    [_slide setValue:0 animated:!UIAccessibilityIsReduceMotionEnabled()];
+    [_slide setNeedsLayout];
+}
+
+- (void)endBackground {
+    if (_background == UIBackgroundTaskInvalid) return;
+    UIBackgroundTaskIdentifier task = _background;
+    _background = UIBackgroundTaskInvalid;
+    [UIApplication.sharedApplication endBackgroundTask:task];
+}
+
+- (void)dealloc {
+    [_progress cancel];
+    [self endBackground];
 }
 
 - (void)cancel {
     if (!_progress || _delivering) return;
     [_progress cancel];
+    [self endBackground];
+    if (_waitingVersion) {
+        [self metadataReady];
+        return;
+    }
     _cancel.enabled = NO;
     _status.text = SGL(@"updater.cancelling", @"Cancelling…");
     if (_pending) [self decide:NO];
 }
 
 - (void)refreshProgress {
+    [self updateSummary];
     if (!_progress) {
         if (_slide.enabled && _selected.expiration.timeIntervalSinceNow <= 0) [self validate];
         return;
@@ -420,6 +585,7 @@ static void glass(UIView *host) {
 }
 
 - (void)finish:(NSString *)error {
+    [self endBackground];
     _delivering = NO;
     _progress = nil;
     [self showStatus:error];
@@ -474,18 +640,37 @@ static void glass(UIView *host) {
     else next();
 }
 
+- (void)pickCredential:(NSString *)extension completion:(void (^)(NSData *))completion {
+    __weak typeof(self) weakSelf = self;
+    [self pick:extension completion:^(NSURL *url) {
+        NSProgress *progress = [weakSelf start:SGL(@"updater.importing", @"Checking certificate…")];
+        dispatch_async(updateQueue(), ^{
+            __block NSData *data;
+            readDocument(url, ^BOOL(NSURL *local) {
+                data = [NSData dataWithContentsOfURL:local];
+                return data != nil;
+            });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf finish:data || progress.cancelled ? nil :
+                    SGL(@"updater.import_file", @"Could not read the file. Download it in Files and select it again.")];
+                if (data && !progress.cancelled) completion(data);
+            });
+        });
+    }];
+}
+
 - (void)addCertificate {
     __weak typeof(self) weakSelf = self;
-    [self pick:@"p12" completion:^(NSURL *p12) {
-        [weakSelf pick:@"mobileprovision" completion:^(NSURL *profile) {
+    [self pickCredential:@"p12" completion:^(NSData *p12) {
+        [weakSelf pickCredential:@"mobileprovision" completion:^(NSData *profile) {
             [weakSelf prompt:p12 profile:profile];
         }];
     }];
 }
 
-- (void)prompt:(NSURL *)p12 profile:(NSURL *)profile {
+- (void)prompt:(NSData *)p12 profile:(NSData *)profile {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"updater.password", @"Certificate password")
-        message:p12.lastPathComponent preferredStyle:UIAlertControllerStyleAlert];
+        message:nil preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) { field.secureTextEntry = YES; }];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     __weak UITextField *input = alert.textFields.firstObject;
@@ -493,12 +678,10 @@ static void glass(UIView *host) {
         NSString *password = input.text ?: @"";
         input.text = nil;
         NSProgress *progress = [self start:SGL(@"updater.importing", @"Checking certificate…")];
-        progress.localizedAdditionalDescription = @"";
         dispatch_async(updateQueue(), ^{
-            NSData *identity = readCredential(p12);
-            NSData *provision = identity && !progress.cancelled ? readCredential(profile) : nil;
-            SGUpdaterCertificate *added = identity && provision && !progress.cancelled ?
-                [SGUpdaterCertificate importP12:identity password:password profile:provision progress:progress] : nil;
+            SGUpdaterImportError failure = SGUpdaterImportNone;
+            SGUpdaterCertificate *added = [SGUpdaterCertificate importP12:p12 password:password profile:profile
+                                                                 progress:progress error:&failure];
             // Keep subsequent Keychain reads behind the main-thread decision and any rollback.
             __block BOOL rollback = NO;
             dispatch_sync(dispatch_get_main_queue(), ^{
@@ -511,12 +694,7 @@ static void glass(UIView *host) {
                     self->_selected = added;
                     [self updateCertificates];
                 }
-                NSString *error = nil;
-                if (progress.cancelled && progress.localizedAdditionalDescription.length)
-                    error = SGL(@"updater.remove_error", @"Could not remove the certificate.");
-                else if (!added && !progress.cancelled)
-                    error = SGL(@"updater.import_error", @"Check the .p12 password and choose a matching, valid profile.");
-                [self finish:error];
+                [self finish:progress.cancelled ? nil : importMessage(failure)];
             });
             if (rollback) {
                 BOOL removed = [added remove];
@@ -576,6 +754,7 @@ static void glass(UIView *host) {
 }
 
 - (void)offerPackage:(NSURL *)package app:(NSURL *)app work:(NSURL *)work {
+    [self endBackground];
     NSMutableArray<NSString *> *warnings = [NSMutableArray array];
     if (![_progress.userInfo[SGUpdaterSpotifyWidgetKey] boolValue])
         [warnings addObject:SGL(@"updater.no_spotify_widget", @"This installation will not include the Spotify widget.")];
@@ -591,7 +770,9 @@ static void glass(UIView *host) {
         if (!proceed || !page.viewIfLoaded.window || owner->_progress.cancelled) {
             [owner cleanup:work error:nil];
         } else if (!package || page.presentedViewController) {
-            [owner cleanup:work error:SGL(@"updater.package_error", @"Could not open the signed IPA. Check free space and try again.")];
+            NSString *reason = owner->_progress.localizedAdditionalDescription;
+            [owner cleanup:work error:!package && reason.length ? reason :
+                SGL(@"updater.package_error", @"Could not open the signed IPA. Check free space and try again.")];
         } else {
             owner->_delivering = YES;
             [owner showStatus:SGL(@"updater.ready", @"Signed IPA ready")];
@@ -611,14 +792,60 @@ static void glass(UIView *host) {
     [self resetSlide];
     [self validate];
     if (!confirmed || !_slide.enabled) return;
+    NSProgress *progress = [self start:SGL(@"updater.preparing", @"Preparing Retrine…")];
+    __weak typeof(self) weakSelf = self;
+    _background = [UIApplication.sharedApplication beginBackgroundTaskWithExpirationHandler:^{
+        typeof(self) owner = weakSelf;
+        if (owner && owner->_progress == progress && owner->_background != UIBackgroundTaskInvalid) [owner cancel];
+    }];
+    if (SGCheckForUpdate(![self digestsForVersion:_version])) {
+        [self awaitMetadata:_version];
+    } else {
+        [self prepareVersion:_version mayRefresh:YES];
+    }
+}
+
+- (NSDictionary *)digestsForVersion:(NSString *)version {
+    for (SGUpdateRelease *release in SGUpdateReleases()) {
+        if ([release.version isEqual:version]) return release.kitDigests;
+    }
+    return nil;
+}
+
+- (void)awaitMetadata:(NSString *)version {
+    _waitingVersion = version;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(metadataReady)
+                                               name:SGUpdateCheckedNotification object:nil];
+}
+
+- (void)metadataReady {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:SGUpdateCheckedNotification object:nil];
+    NSString *version = _waitingVersion;
+    _waitingVersion = nil;
+    if (_progress.cancelled) {
+        [self finish:nil];
+        return;
+    }
+    NSDictionary *rejected = _progress.userInfo[SGUpdaterRejectedDigestsKey];
+    if (rejected) {
+        NSDictionary *updated = [self digestsForVersion:version];
+        if (SGUpdateCheckIssue() || !updated || [rejected isEqual:updated]) {
+            [self finish:_progress.localizedAdditionalDescription];
+            return;
+        }
+    }
+    [self prepareVersion:version mayRefresh:NO];
+}
+
+- (void)prepareVersion:(NSString *)version mayRefresh:(BOOL)mayRefresh {
     SGUpdaterCertificate *certificate = _selected;
     NSString *bundle = _bundle.text;
-    NSString *version = _version;
     NSURL *ipa = _ipa;
     NSString *spotifyVersion = _spotifyVersion;
     BOOL extensions = certificate.canKeepExtensions;
     BOOL widgets = !ipa && certificate.canKeepWidgets;
-    NSProgress *progress = [self start:SGL(@"updater.preparing", @"Preparing Retrine…")];
+    NSProgress *progress = _progress;
+    progress.localizedAdditionalDescription = @"";
     dispatch_async(updateQueue(), ^{
         NSURL *work = [SGUpdaterWorkRoot() URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
         if (![NSFileManager.defaultManager createDirectoryAtURL:work withIntermediateDirectories:YES
@@ -637,9 +864,20 @@ static void glass(UIView *host) {
             });
         } else if (!progress.cancelled) app = SGUpdaterStage(version, nil, bundle, extensions, widgets, work, progress);
         if (!app || progress.cancelled) {
-            [self cleanup:work error:progress.cancelled ? nil : readable ?
-                SGL(@"updater.stage_error", @"Could not prepare this release. Check the connection and free space, or try another version.") :
-                SGL(@"updater.ipa_error", @"Choose a readable, decrypted Spotify .ipa.")];
+            if (mayRefresh && !progress.cancelled && progress.userInfo[SGUpdaterRejectedDigestsKey]) {
+                BOOL removed = removeWork(work);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!removed) [self finish:SGL(@"updater.cleanup_error", @"Could not clear temporary files. Restart Retrine to try again.")];
+                    else if (progress.cancelled) [self finish:nil];
+                    else if (SGCheckForUpdate(YES)) [self awaitMetadata:version];
+                    else [self finish:progress.localizedAdditionalDescription];
+                });
+                return;
+            }
+            NSString *reason = progress.localizedAdditionalDescription;
+            if (!readable) reason = SGL(@"updater.ipa_error", @"Choose a readable, decrypted Spotify .ipa.");
+            if (!reason.length) reason = SGL(@"updater.stage_error", @"Could not prepare this release. Check the connection and free space, or try another version.");
+            [self cleanup:work error:progress.cancelled ? nil : reason];
             return;
         }
         [self phase:SGL(@"updater.signing", @"Signing Retrine…")];

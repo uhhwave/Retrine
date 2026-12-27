@@ -65,15 +65,17 @@ static NSString *describe(SGTransitionSettings s) {
 // crossfade off and keeps the time), but another client or an older version might.
 static const NSInteger kDefaultMilliseconds = 5000;
 
-// Both styles keep crossfade on: Beat-matched falls back to the blend length on a song with no computed transition.
+// A local blend must never hear a second fade from the decoder.
 // Called only once the settings have been read, so the write cannot fail.
 static void applyStyle(SGAutoMixStyle style, NSInteger milliseconds) {
-    SGTransitionSettings s = {style == SGAutoMixBeatMatched, YES, milliseconds > 0 ? milliseconds : kDefaultMilliseconds};
+    SGTransitionSettings s = {style == SGAutoMixBeatMatched, style != SGAutoMixLocal, milliseconds > 0 ? milliseconds : kDefaultMilliseconds};
     SGTransitionSettingsWrite(s);
     SGLog(@"automix: Spotify set to %@", describe(s));
 }
 
+#if SG_DRIVER
 static void startProbe(void);
+#endif
 
 static NSString *savedKey(void) {
     NSString *account = sg_transitionAccount.key;
@@ -89,7 +91,8 @@ static NSString *savedKey(void) {
 }
 
 static SGAutoMixStyle storedStyle(void) {
-    return SGInt(SGKeyAutoMixStyle, SGAutoMixBeatMatched) == SGAutoMixCrossfade ? SGAutoMixCrossfade : SGAutoMixBeatMatched;
+    NSInteger style = SGInt(SGKeyAutoMixStyle, SGAutoMixBeatMatched);
+    return style == SGAutoMixLocal || style == SGAutoMixCrossfade ? style : SGAutoMixBeatMatched;
 }
 
 void SGAutoMixApply(BOOL on) {
@@ -107,7 +110,9 @@ void SGAutoMixApply(BOOL on) {
             SGLog(@"automix: on, Spotify was %@", describe(now));
         }
         applyStyle(storedStyle(), now.milliseconds);
+#if SG_DRIVER
         startProbe();
+#endif
     } else if (saved.count == 3) {
         SGTransitionSettings before = {saved[0].boolValue, saved[1].boolValue, saved[2].integerValue};
         if (!SGTransitionSettingsWrite(before)) return;
@@ -157,7 +162,10 @@ void SGAutoMixReconcile(void) {
 
 SGAutoMixStyle SGAutoMixCurrentStyle(void) {
     SGTransitionSettings s;
-    if (SGFlag(SGKeyAutoMix, NO) && SGTransitionSettingsRead(&s)) return s.automix ? SGAutoMixBeatMatched : SGAutoMixCrossfade;
+    if (SGFlag(SGKeyAutoMix, NO) && SGTransitionSettingsRead(&s)) {
+        if (!s.automix && !s.crossfade && storedStyle() == SGAutoMixLocal) return SGAutoMixLocal;
+        return s.automix ? SGAutoMixBeatMatched : SGAutoMixCrossfade;
+    }
     return storedStyle();
 }
 
@@ -174,7 +182,7 @@ void SGAutoMixSetSeconds(NSInteger seconds) {
         return;
     }
     s.milliseconds = seconds * 1000;
-    if (SGFlag(SGKeyAutoMix, NO)) s.crossfade = YES;
+    if (SGFlag(SGKeyAutoMix, NO)) s.crossfade = SGAutoMixCurrentStyle() != SGAutoMixLocal;
     SGTransitionSettingsWrite(s);
 }
 
@@ -203,6 +211,8 @@ NSString *SGAutoMixSummary(void) {
     return SGFlag(SGKeyAutoMix, NO) ? SGL(@"common.on", @"On") : SGL(@"common.off", @"Off");
 }
 
+// The metadata probe is for the phone driver and needs no extra observer on every playback report.
+#if SG_DRIVER
 #pragma mark - the probe
 
 static NSString *automixKeys(id track) {
@@ -283,6 +293,7 @@ static void startProbe(void) {
         SGAddPlayerStateObserver(probe);
     });
 }
+#endif
 
 #pragma mark - driver
 
@@ -378,7 +389,9 @@ NSDictionary *SGAutoMixProbeCommand(NSDictionary *p, NSString **error) {
         SGLog(@"automix: transition preference API unavailable");
     }
     SGRequireClasses(@[@"SPTCoreProductState"]);
+#if SG_DRIVER
     if (SGFlag(SGKeyAutoMix, NO)) startProbe();
+#endif
     [NSNotificationCenter.defaultCenter addObserverForName:SGAccountDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
         // A signed-out session's preferences must never be adopted by the next account.
         if (!sg_transitionAccount && sg_transitionPreferences && SGAccountScope.current) SGAutoMixReconcile();
@@ -390,5 +403,6 @@ NSDictionary *SGAutoMixProbeCommand(NSDictionary *p, NSString **error) {
     dispatch_async(dispatch_get_main_queue(), ^{
         SGAutoMixStartTransitionObserver();
         SGAutoMixStartActivity();
+        SGAutoMixStartDriver();
     });
 }

@@ -2,6 +2,7 @@
 #import "SGUpdaterArchive.h"
 #import "../About.h"
 #import "Core/SGFileHash.h"
+#import "Core/SGLocalize.h"
 #import <sys/stat.h>
 
 static NSString *const releases = @"https://github.com/oneulddu/Retrine/releases/";
@@ -97,19 +98,25 @@ static NSURL *download(NSString *tag, NSString *name, NSURL *work, NSUInteger li
 
 static NSDictionary *acquire(SGUpdateRelease *release, NSURL *work, NSURL *kit, NSProgress *progress) {
     NSString *tag = release.url.lastPathComponent;
-    progress.localizedAdditionalDescription = @"Could not download the release checksum.";
+    progress.localizedAdditionalDescription = SGL(@"updater.stage.checksum_download", @"Could not download the release checksum.");
     NSURL *sidecar = download(tag, SGUpdateKitChecksum, work, 256, progress);
     if (!sidecar) return nil;
-    progress.localizedAdditionalDescription = @"Invalid release checksum.";
+    progress.localizedAdditionalDescription = SGL(@"updater.stage.checksum", @"Invalid release checksum.");
     NSString *hash = release.kitDigests[SGUpdateKitArchive];
     NSString *line = [NSString stringWithContentsOfURL:sidecar encoding:NSUTF8StringEncoding error:NULL];
     if (![SGFileSHA256(sidecar) isEqual:release.kitDigests[SGUpdateKitChecksum]] ||
-        ![line isEqual:[NSString stringWithFormat:@"%@  %@\n", hash, SGUpdateKitArchive]]) return nil;
-    progress.localizedAdditionalDescription = @"Could not download the release kit.";
+        ![line isEqual:[NSString stringWithFormat:@"%@  %@\n", hash, SGUpdateKitArchive]]) {
+        [progress setUserInfoObject:release.kitDigests forKey:SGUpdaterRejectedDigestsKey];
+        return nil;
+    }
+    progress.localizedAdditionalDescription = SGL(@"updater.stage.download", @"Could not download the release kit.");
     NSURL *archive = download(tag, SGUpdateKitArchive, work, SGUpdaterKitBytes, progress);
     if (!archive) return nil;
-    progress.localizedAdditionalDescription = @"The release kit failed integrity or version checks.";
-    if (![hash isEqual:SGFileSHA256(archive)]) return nil;
+    progress.localizedAdditionalDescription = SGL(@"updater.stage.integrity", @"The release kit failed integrity or version checks.");
+    if (![hash isEqual:SGFileSHA256(archive)]) {
+        [progress setUserInfoObject:release.kitDigests forKey:SGUpdaterRejectedDigestsKey];
+        return nil;
+    }
     return SGUpdaterExtractKit(archive, release.version, kit, progress);
 }
 
@@ -305,20 +312,21 @@ static BOOL registerRetrine(NSMutableDictionary *info, BOOL keepExtensions) {
 
 NSURL *SGUpdaterStage(NSString *version, NSURL *localIPA, NSString *bundleID, BOOL keepExtensions, BOOL keepWidgets,
                       NSURL *work, NSProgress *progress) {
-    progress.localizedAdditionalDescription = @"Invalid bundle ID or work directory.";
+    [progress setUserInfoObject:nil forKey:SGUpdaterRejectedDigestsKey];
+    progress.localizedAdditionalDescription = SGL(@"updater.stage.invalid", @"Invalid bundle ID or work directory.");
     if (progress.cancelled || !work.isFileURL || !matches(bundleID, @"[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+")) return nil;
-    progress.localizedAdditionalDescription = @"Missing release digests. Check for releases again.";
+    progress.localizedAdditionalDescription = SGL(@"updater.stage.digests", @"Missing release digests. Check for releases again.");
     SGUpdateRelease *release = selectedRelease(version);
     if (!matches(release.kitDigests[SGUpdateKitArchive], @"[0-9a-f]{64}") ||
         !matches(release.kitDigests[SGUpdateKitChecksum], @"[0-9a-f]{64}")) return nil;
-    progress.localizedAdditionalDescription = @"Cannot create private staging directories.";
+    progress.localizedAdditionalDescription = SGL(@"updater.stage.directories", @"Cannot create private staging directories.");
     NSURL *payload = child(work, @"Payload"), *kit = child(work, @"kit");
     NSURL *app = child(payload, @"Spotify.app");
     if (!makeDirectory(payload) || !makeDirectory(app) || !makeDirectory(kit)) return nil;
     BOOL local = localIPA != nil;
     NSURL *installed = NSBundle.mainBundle.bundleURL;
-    progress.localizedAdditionalDescription = local ? @"Invalid or unsupported decrypted Spotify IPA." :
-                                                     @"Cannot clone this Retrine installation.";
+    progress.localizedAdditionalDescription = local ? SGL(@"updater.stage.ipa", @"Invalid or unsupported decrypted Spotify IPA.") :
+                                                     SGL(@"updater.stage.clone", @"Cannot clone this Retrine installation.");
     if (!(local ? SGUpdaterExtractIPA(localIPA, app, NO, progress) : SGUpdaterClone(installed, app, progress))) return nil;
     NSMutableDictionary *info = spotify(app, local, YES);
     if (!info || progress.cancelled) return nil;
@@ -331,11 +339,11 @@ NSURL *SGUpdaterStage(NSString *version, NSURL *localIPA, NSString *bundleID, BO
     NSDictionary *manifest = acquire(release, work, kit, progress);
     if (!manifest || progress.cancelled) return nil;
     NSURL *variant = child(kit, wireguard ? @"tweak/wireguard" : @"tweak/standard");
-    progress.localizedAdditionalDescription = @"Incompatible release libraries.";
+    progress.localizedAdditionalDescription = SGL(@"updater.stage.libraries", @"Incompatible release libraries.");
     if (!installLibraries(app, installed, kit, variant, wireguard, local, progress)) return nil;
-    progress.localizedAdditionalDescription = @"The installed shader resources are incompatible with this release.";
+    progress.localizedAdditionalDescription = SGL(@"updater.stage.shaders", @"The installed shader resources are incompatible with this release.");
     if (progress.cancelled || !installResources(variant, app, installed, info, manifest, local)) return nil;
-    progress.localizedAdditionalDescription = @"Could not apply release overlays or extensions.";
+    progress.localizedAdditionalDescription = SGL(@"updater.stage.overlays", @"Could not apply release overlays or extensions.");
     for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:child(kit, @"icons").path error:NULL]) {
         if (!matches(name, @"[A-Za-z0-9_-]+@(?:2x(?:~ipad)?|3x)\\.png")) return nil;
         if (exists(child(app, name)) && !move(child(child(kit, @"icons"), name), child(app, name))) return nil;

@@ -12,7 +12,7 @@
         if (!header.window) return;
         if (SGIsBaseSurface(header.layer.backgroundColor)) header.backgroundColor = UIColor.clearColor;
         for (UIView *sub in header.subviews)
-            if ([sub isKindOfClass:NSClassFromString(@"_TtCE25Reprise_DecorativeViewKitO15Reprise_CoreKit7Reprise16GradientFillView")]) sub.alpha = 0;
+            if ([sub isKindOfClass:SGClassOnce(NSClassFromString(@"_TtCE25Reprise_DecorativeViewKitO15Reprise_CoreKit7Reprise16GradientFillView"))]) sub.alpha = 0;
     });
     SGRPassView(NSClassFromString(@"_TtCE15Encore_ChipsKitO16EncoreFoundation6Encore8ChipView"), ^(UIView *chip) {
         if (!chip.window) return;

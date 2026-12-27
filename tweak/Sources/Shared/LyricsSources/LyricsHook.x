@@ -624,42 +624,44 @@ static void finishSpotify(id delegate, NSURLSession *session, NSURLSessionDataTa
         return;
     }
     BOOL json = isJSON(body);
+    NSArray *own = SGKaraokeLinesFromBody(body);
     if (json || !SGLyricsMayStartRequest()) {
-        NSArray *lines = SGKaraokeLinesFromBody(body);
-        if (json || SGKaraokeLinesTiming(lines) != SGKaraokeTimingNone) SGKaraokeKeepSpotifyLines(state.track, lines);
+        if (json || SGKaraokeLinesTiming(own) != SGKaraokeTimingNone) SGKaraokeKeepSpotifyLines(state.track, own);
         give(delegate, session, task, state, body);
         forward(nil);
         return;
     }
-    __block BOOL pendingEnd = YES;
-    SGLyricsInterest *interest = SGLyricsNewInterest(state.track, [NSObject new], ^BOOL {
-        return pendingEnd && SGLyricsMayStartRequest() && currentChoice(state);
-    });
-    SGLyricsRequestOwned(interest, YES, ^(SGLyricsResult *chain, BOOL retired) {
-        if (!pendingEnd) return;
-        pendingEnd = NO;
+    // Before the sources' answer is asked for, which is held against these.
+    SGLyricsNoteSpotifyLines(state.track, own, ^{
         if (!currentChoice(state)) { forward(staleChoiceError()); return; }
-        if (retired) {
-            NSArray *lines = SGKaraokeLinesFromBody(body);
-            if (SGKaraokeLinesTiming(lines) != SGKaraokeTimingNone) SGKaraokeKeepSpotifyLines(state.track, lines);
-        }
-        BOOL replace = !retired && selectPage(state.track, chain, body);
-        whenWordsAreIn(state, replace ? chain : nil, ^(SGLyricsResult *ready) {
+        __block BOOL pendingEnd = YES;
+        SGLyricsInterest *interest = SGLyricsNewInterest(state.track, [NSObject new], ^BOOL {
+            return pendingEnd && SGLyricsMayStartRequest() && currentChoice(state);
+        });
+        SGLyricsRequestOwned(interest, YES, ^(SGLyricsResult *chain, BOOL retired) {
+            if (!pendingEnd) return;
+            pendingEnd = NO;
             if (!currentChoice(state)) { forward(staleChoiceError()); return; }
-            give(delegate, session, task, state, ready ? pageBody(ready, coloursIn(body)) : body);
+            if (retired) {
+                if (SGKaraokeLinesTiming(own) != SGKaraokeTimingNone) SGKaraokeKeepSpotifyLines(state.track, own);
+            }
+            BOOL replace = !retired && selectPage(state.track, chain, body);
+            whenWordsAreIn(state, replace ? chain : nil, ^(SGLyricsResult *ready) {
+                if (!currentChoice(state)) { forward(staleChoiceError()); return; }
+                give(delegate, session, task, state, ready ? pageBody(ready, coloursIn(body)) : body);
+                forward(nil);
+            });
+        });
+        static const NSTimeInterval timedPageWaitSeconds = 3;
+        if (SGKaraokeLinesTiming(own) == SGKaraokeTimingNone) return;
+        NSTimeInterval left = timedPageWaitSeconds - (NSProcessInfo.processInfo.systemUptime - state.receivedAt);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0, left) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!pendingEnd || !currentChoice(state) || SGLyricsPinnedID(state.track) || SGLyricsChosenSource(state.track)) return;
+            pendingEnd = NO;
+            SGKaraokeKeepSpotifyLines(state.track, own);
+            give(delegate, session, task, state, body);
             forward(nil);
         });
-    });
-    static const NSTimeInterval timedPageWaitSeconds = 3;
-    NSArray *lines = SGKaraokeLinesFromBody(body);
-    if (SGKaraokeLinesTiming(lines) == SGKaraokeTimingNone) return;
-    NSTimeInterval left = timedPageWaitSeconds - (NSProcessInfo.processInfo.systemUptime - state.receivedAt);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0, left) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (!pendingEnd || !currentChoice(state) || SGLyricsPinnedID(state.track) || SGLyricsChosenSource(state.track)) return;
-        pendingEnd = NO;
-        SGKaraokeKeepSpotifyLines(state.track, lines);
-        give(delegate, session, task, state, body);
-        forward(nil);
     });
 }
 

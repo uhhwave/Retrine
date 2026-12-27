@@ -25,12 +25,14 @@ def main():
         simulator = runpy.run_path(str(ROOT / "harness/sim-pool.py"))["simulator"]
         device = stack.enter_context(simulator("create", "Artist hidden releases check"))
         run("xcrun", "simctl", "install", device, str(workspace / "ArtistHarness.app"))
-        for mode in ("sections", "play", "hidden-releases", "discography", "discography-uk", "discography-ko", "discography-featured"):
+        for mode in ("sections", "play", "hidden-releases", "releases", "releases-native",
+                     "discography", "discography-uk", "discography-ko", "discography-featured"):
             localized = {"discography-uk": "8", "discography-ko": "2"}.get(mode)
             featured = mode == "discography-featured"
             result = subprocess.run([
                 "xcrun", "simctl", "launch", "--console", "--terminate-running-process", device, "com.vojta.artistharness",
                 "verify-discography" if localized or featured else f"verify-{mode}", "-AppleLanguages", "(en)",
+                "-spotifyglass.redesign", "NO" if mode == "releases-native" else "YES",
                 "-spotifyglass.redesign.artist.featuredReleases", "YES" if featured else "NO",
                 "-spotifyglass.language", localized or "1",
                 "-spotifyglass.redesign.artist.logo", "NO", "-spotifyglass.redesign.artist.motion", "NO"],

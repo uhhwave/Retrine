@@ -4365,8 +4365,15 @@ static void checkTTMLTranslationProvenance(void) {
         "<translation xml:lang=\"ko-KR\"><text for=\"L1\">안녕</text></translation>"
         "</translations></iTunesMetadata></metadata></head><body><div>"
         "<p key=\"L1\" begin=\"1s\" end=\"2s\">Bonjour</p></div></body></tt>";
+    // With Any (0), SGTTML picks the first of en-US / ko-KR in NSLocale.preferredLanguages, or nil if neither is preferred.
+    id anyText = NSNull.null, anyLang = NSNull.null;
+    for (NSString *lang in NSLocale.preferredLanguages) {
+        NSString *base = SGLanguageBase(lang);
+        if ([base isEqualToString:@"en"]) { anyText = @"Hello"; anyLang = @"en-US"; break; }
+        if ([base isEqualToString:@"ko"]) { anyText = @"안녕"; anyLang = @"ko-KR"; break; }
+    }
     for (NSArray *fixture in @[@[@7, @"Hello", @"en-US"], @[@18, @"안녕", @"ko-KR"],
-                              @[@0, @"Hello", @"en-US"], @[@10, NSNull.null, NSNull.null]]) {
+                              @[@0, anyText, anyLang], @[@10, NSNull.null, NSNull.null]]) {
         SGSetInt(SGKeyLyricsTranslationLanguage, [fixture[0] integerValue]);
         __block BOOL finished = NO;
         SGLyricsTransform(^id {
@@ -7771,6 +7778,110 @@ static void checkAlsongPins(void) {
 
 #import "../lyrics-reply/check.inc"
 
+static void checkCreditTrimPersistence(void) {
+    SGSetEnabled(SGKeyLyricsOffline, YES);
+    SGSetInt(SGKeyLyricsAskMode, 0);
+    SGSetEnabled(SGKeyLyricsPreferWordTiming, NO);
+    SGLyricsSetOrder(@[@"netease"]);
+    SGLyricsProvider *ne = SGLyricsProviderFor(@"netease");
+    SGLyricsAsk savedAsk = ne.ask;
+    __block NSUInteger neteaseAsks = 0;
+    ne.ask = ^(SGLyricsQuery *q, void (^done)(SGLyricsResult *)) {
+        neteaseAsks++;
+        q.requestContext.definiteMiss = YES;
+        done(nil);
+    };
+    NSArray<NSString *> *songATexts = @[
+        @"作词 : Someone", @"作曲 : Someone",
+        @"I saw the silver lantern in the quiet harbor with you and my old friend",
+        @"we walked to the wooden bridge in the gentle autumn rain on a quiet night",
+        @"a paper boat is on the water of the empty harbor and I see you there",
+        @"I hear the distant bells in the misty valley of cedar trees with my own ears",
+        @"the crimson leaves fall on the narrow stone alley as we walk home to the hill",
+        @"golden windows glow in the frosted glass of the small house on the quiet street",
+        @"a midnight train is on the iron track by the water and you wait for me",
+        @"I hear my lonely footsteps in the sleeping market of the old town on a cold night",
+        @"the morning clouds lift on the silent mountain ridge as we look to the bright sky",
+        @"warm coffee in the small corner bakery of the street and I sit with you again",
+        @"a painted kite is in the bright summer breeze as we run on the green grass",
+        @"the evening shadows stretch on the peaceful garden path to the door of my old home",
+    ];
+    NSArray<NSString *> *songBTexts = @[
+        @"you hear the electric thunder on the neon skyline tower in a storm of fire",
+        @"we feel the velvet drums in the crowded basement club with a heavy bass line",
+        @"my chrome wheels spin through the wet downtown tunnel on a fast road to nowhere",
+        @"broken guitars scream in the flashing purple spotlight as you dance on the dark stage",
+        @"I hear heavy footsteps on the concrete subway platform in the cold rush of the night",
+        @"the silver chains clank on the rusted warehouse gate by the empty lot of the city",
+        @"burning embers float in the stormy darkness as we watch the wild blaze on the roof",
+        @"racing engines roar on the empty desert highway to the edge of the burning sun",
+        @"shattered mirrors glint in the tangled speaker cables on the floor of the loud room",
+        @"restless crowds chant in the towering steel arena with my voice in the bright lights",
+        @"you hear sirens wail on the distant iron bridge in the deep fog of the morning",
+        @"static radios crackle in the sleepless midnight hours as I drive my old car alone",
+    ];
+    NSArray<SGKaraokeLine *> *(^makeTimed)(NSArray<NSString *> *) = ^(NSArray<NSString *> *texts) {
+        NSMutableArray<NSNumber *> *starts = [NSMutableArray arrayWithCapacity:texts.count];
+        for (NSUInteger i = 0; i < texts.count; i++) [starts addObject:@((i + 1) * 2000)];
+        return SGKaraokeEstimatedLines(starts, texts);
+    };
+    NSArray<SGKaraokeLine *> *songALines = makeTimed(songATexts), *songBLines = makeTimed(songBTexts);
+
+    // 1. Accepted cached NetEase entry with opening credits: deliverSaved trims credits and persists the trimmed file on disk.
+    NSString *trackA = fixtureTrackID();
+    SGLyricsResult *originA = [SGLyricsResult new];
+    originA.provider = @"NetEase"; originA.lineSource = @"netease";
+    originA.selection = SGLyricsSelection(); originA.fetchedAt = NSDate.date;
+    SGLyricsStoreSaveAnswer(trackA, songALines, @"NetEase", originA, SGLyricsLease.new, nil, nil);
+    SGLyricsStoreDrainForTests();
+    CHECK([publishedRecord(trackA)[@"lines"] count] == songATexts.count);
+
+    HarnessLyricsState *state = [HarnessLyricsState new];
+    state.track = (id)admissionTrack(trackA);
+    sg_fixtureState = (id)state;
+    SGLyricsPlaybackChanged(trackA);
+    SGKaraokeRememberTrack((id)state.track, trackA);
+    SGKaraokeRequestLyrics(trackA);
+    pumpUntil(^BOOL { return SGKaraokeLinesForTrack(trackA) != nil; });
+    drainReplies();
+    SGLyricsStoreDrainForTests();
+    CHECK(SGKaraokeLinesForTrack(trackA).count == songATexts.count - 2);
+    CHECK([SGKaraokeLineText(SGKaraokeLinesForTrack(trackA).firstObject) isEqual:songATexts[2]]);
+    NSArray *diskLinesA = publishedRecord(trackA)[@"lines"];
+    CHECK(diskLinesA.count == songATexts.count - 2);
+    CHECK([diskLinesA.firstObject[@"words"][0][@"text"] isEqual:@"I"]);
+
+    // 2. Wrong-song cached NetEase entry with opening credits: rejected by SGLyricsIsAnotherSong, so disk is NOT overwritten.
+    NSString *trackB = fixtureTrackID();
+    SGLyricsResult *originB = [SGLyricsResult new];
+    originB.provider = @"NetEase"; originB.lineSource = @"netease";
+    originB.selection = SGLyricsSelection(); originB.fetchedAt = NSDate.date;
+    SGLyricsStoreSaveAnswer(trackB, songALines, @"NetEase", originB, SGLyricsLease.new, nil, nil);
+    SGLyricsStoreDrainForTests();
+    NSData *beforeBytes = [NSData dataWithContentsOfURL:offlineURL(trackB)];
+    CHECK(beforeBytes.length > 0 && [publishedRecord(trackB)[@"lines"] count] == songATexts.count);
+
+    __block BOOL noted = NO;
+    SGLyricsNoteSpotifyLines(trackB, songBLines, ^{ noted = YES; });
+    pumpUntil(^BOOL { return noted; });
+    neteaseAsks = 0;
+    state.track = (id)admissionTrack(trackB);
+    SGLyricsPlaybackChanged(trackB);
+    SGKaraokeRememberTrack((id)state.track, trackB);
+    SGLyricsNoteTrackNames(trackB, @"Song Title", @"Artist");
+    SGKaraokeRequestLyrics(trackB);
+    pumpUntil(^BOOL { return neteaseAsks > 0; });
+    drainReplies();
+    SGLyricsStoreDrainForTests();
+    CHECK([[NSData dataWithContentsOfURL:offlineURL(trackB)] isEqual:beforeBytes]);
+
+    ne.ask = savedAsk;
+    sg_fixtureState = nil;
+    SGKaraokeForgetLyrics(trackA);
+    SGKaraokeForgetLyrics(trackB);
+    puts("credit trim persistence: trimmed cached file rewritten with active lease, wrong-song cache untouched");
+}
+
 int main(void) {
     @autoreleasepool {
         NSString *line = @"<p begin=\"0\" end=\"1\"><span begin=\"0\">verse</span></p>";
@@ -8096,6 +8207,7 @@ int main(void) {
         [NSNotificationCenter.defaultCenter removeObserver:observer];
         printf("pins: immediate keep, invalid choice, stale walk, unpin, stored-id lookup, failed-pin fallback, instrumental and 500 pins passed\n");
         checkSourceCacheLRU();
+        checkCreditTrimPersistence();
     }
     return 0;
 }

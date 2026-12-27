@@ -77,8 +77,100 @@ static void checkSearchStreams(void) {
     line = streamLine(host, @"1,234,567,890");
     expect([line.text hasSuffix:@"Taylor Swift"] && !CGRectIntersectsRect(line.frame, save.frame) &&
            !streamLine(host, @"4,205,605,123"), @"filtered song updates a reused Search row and keeps Save clear");
+    UIView *column = [[UIView alloc] initWithFrame:host.bounds];
+    [host addSubview:column];
+    [column addSubview:title];
+    [column addSubview:credit];
+    column.alpha = 0;
+    title.text = @"Vai no Trem";
+    title.textColor = UIColor.greenColor;
+    credit.text = @"Música · Michele Andrade, Banda Grafith";
+    UILabel *largeTitle = [[UILabel alloc] initWithFrame:CGRectMake(92, 9, 200, 23)];
+    UILabel *subtitle = [[UILabel alloc] initWithFrame:CGRectMake(92, 32, 200, 19)];
+    largeTitle.text = title.text;
+    NSTextAttachment *explicitBadge = [NSTextAttachment textAttachmentWithImage:[UIImage systemImageNamed:@"e.square.fill"]];
+    NSMutableAttributedString *rich = [[NSAttributedString attributedStringWithAttachment:explicitBadge] mutableCopy];
+    [rich appendAttributedString:[[NSAttributedString alloc] initWithString:[@" " stringByAppendingString:credit.text]]];
+    subtitle.attributedText = rich;
+    subtitle.font = [UIFont systemFontOfSize:14];
+    subtitle.textColor = UIColor.lightGrayColor;
+    [host addSubview:largeTitle];
+    [host addSubview:subtitle];
+    SGShowStreams(SGSearchStreamRow(cell), @"948.316");
+    subtitle.textColor = UIColor.grayColor;
+    SGShowStreams(SGSearchStreamRow(cell), @"948.317");
+    line = streamLine(host, @"948.317");
+    NSRange badgeRange = [line.text rangeOfString:@"\uFFFC"];
+    expect(badgeRange.location == @"▶︎ 948.317 · ".length &&
+           [line.attributedText attribute:NSAttachmentAttributeName atIndex:badgeRange.location effectiveRange:NULL] == explicitBadge &&
+           [line.text hasSuffix:@" Música · Michele Andrade, Banda Grafith"] &&
+           [line.font isEqual:subtitle.font] && [line.textColor isEqual:UIColor.grayColor] &&
+           line.textAlignment == NSTextAlignmentLeft && line.lineBreakMode == NSLineBreakByTruncatingTail,
+           @"the explicit card badge follows the count and retains subtitle styling on refresh");
+    subtitle.attributedText = [[NSAttributedString alloc] initWithString:credit.text];
+    SGShowStreams(SGSearchStreamRow(cell), @"948.317");
+    line = streamLine(host, @"948.317");
+    expect([line.text isEqual:@"▶︎ 948.317 · Música · Michele Andrade, Banda Grafith"] &&
+           ![line.attributedText attribute:NSAttachmentAttributeName atIndex:badgeRange.location effectiveRange:NULL] &&
+           !CGRectIntersectsRect(line.frame, largeTitle.frame) && largeTitle.alpha && !subtitle.alpha,
+           @"playing top result keeps the count on the visible card credit, clear of the title");
+    [largeTitle removeFromSuperview];
+    [subtitle removeFromSuperview];
+    column.alpha = 1;
+    SGShowStreams(swipe, @"948.317");
+    line = streamLine(host, @"948.317");
+    expect(line && !credit.alpha && subtitle.alpha && title.alpha && [title.textColor isEqual:UIColor.greenColor],
+           @"releasing the top card returns the count to the native credit without changing playback ink");
     SGShowStreams(swipe, nil);
     expect(credit.alpha == 1 && !line.superview, @"Search detachment restores the original credit");
+
+    UILabel *eyebrow = [[UILabel alloc] initWithFrame:CGRectMake(76, 0, 160, 14)];
+    eyebrow.font = [UIFont systemFontOfSize:12];
+    eyebrow.text = @"가사 일치";
+    [host addSubview:eyebrow];
+    title.frame = CGRectMake(76, 15, 200, 19);
+    title.attributedText = [[NSAttributedString alloc] initWithString:@"Aquecimento"
+        attributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:16]}];
+    credit.text = @"곡 · Pop Andrade";
+    credit.frame = CGRectMake(92, 35, 170, 16);
+    badge.frame = CGRectMake(76, 37, 12, 12);
+    SGShowStreams(SGSearchStreamRow(cell), @"4,607,185");
+    line = streamLine(host, @"4,607,185");
+    expect([line.text isEqual:@"▶︎ 4,607,185 · 곡 · Pop Andrade"] && eyebrow.alpha && title.alpha && !credit.alpha &&
+           badge.alpha && CGRectGetMinX(line.frame) > CGRectGetMaxX(badge.frame) &&
+           CGRectGetMinY(line.frame) == CGRectGetMinY(credit.frame) && CGRectGetMaxX(line.frame) < CGRectGetMinX(menu.frame) &&
+           !CGRectIntersectsRect(line.frame, save.frame) && line.intrinsicContentSize.width <= line.bounds.size.width,
+           @"lyrics match leaves the header and title visible and fits the credit between 19 and the actions");
+    badge.hidden = YES;
+    UIFont *smallFont = eyebrow.font;
+    eyebrow.font = title.font;
+    credit.frame = CGRectMake(76, 35, 170, 16);
+    SGShowStreams(swipe, @"4,607,186");
+    line = streamLine(host, @"4,607,186");
+    expect([line.text isEqual:@"▶︎ 4,607,186 · 곡 · Pop Andrade"] && eyebrow.alpha && title.alpha && !credit.alpha &&
+           CGRectGetMinY(line.frame) == CGRectGetMinY(credit.frame) &&
+           CGRectGetMinX(line.frame) == CGRectGetMinX(credit.frame) && CGRectGetMaxX(line.frame) < CGRectGetMinX(menu.frame) &&
+           !CGRectIntersectsRect(line.frame, title.frame) && !streamLine(host, @"4,607,185"),
+           @"equal-sized lyrics eyebrow and title stay visible above the unbadged count");
+    eyebrow.font = smallFont;
+    UILabel *caption = [[UILabel alloc] initWithFrame:CGRectMake(76, 52, 200, 12)];
+    caption.font = eyebrow.font;
+    caption.text = @"Vai no Trem…";
+    [host addSubview:caption];
+    SGShowStreams(swipe, @"4,607,187");
+    line = streamLine(host, @"4,607,187");
+    expect([line.text hasSuffix:@"곡 · Pop Andrade"] && caption.alpha && !CGRectIntersectsRect(line.frame, caption.frame),
+           @"a later caption does not take the credit's count");
+    caption.hidden = eyebrow.hidden = YES;
+    title.font = credit.font;
+    SGShowStreams(swipe, @"4,607,188");
+    line = streamLine(host, @"4,607,188");
+    expect([line.text hasSuffix:@"곡 · Pop Andrade"] && title.alpha && !credit.alpha,
+           @"two equal-sized lines still place the count on the second line");
+    credit.hidden = YES;
+    SGShowStreams(swipe, @"4,607,189");
+    expect(!line.superview && credit.alpha && title.alpha && !streamLine(host, @"4,607,189"),
+           @"reuse as a title-only result detaches the count and restores the credit");
     swipe.accessibilityIdentifier = @"Components.UI.TrackRowSearchOffline";
     expect(!SGSearchStreamRow(cell), @"offline rows do not match the online track identifier");
 

@@ -159,13 +159,15 @@
 #pragma mark - the picker
 
 // One answer for the whole pick: the count imported, and the names that could not be.
-static void report(UIViewController *presenter, NSUInteger imported, NSArray<NSString *> *failed) {
-    NSString *title = imported == 1 ? SGL(@"settings.localfiles.import.done.one", @"Imported 1 file")
+NSString *SGLocalAudioImportTitle(NSUInteger imported) {
+    return imported == 1 ? SGL(@"settings.localfiles.import.done.one", @"Imported 1 file")
         : imported ? [NSString stringWithFormat:SGL(@"settings.localfiles.import.done.many", @"Imported %lu files"), (unsigned long)imported]
         : SGL(@"settings.localfiles.import.failed.title", @"Could not import");
-    NSString *message = failed.count
+}
+
+NSString *SGLocalAudioImportMessage(NSArray<NSString *> *failed) {
+    return failed.count
         ? [NSString stringWithFormat:SGL(@"settings.localfiles.import.failed.message", @"These files could not be copied:\n%@"), [failed componentsJoinedByString:@"\n"]] : nil;
-    SGPresentInformation(presenter, title, message);
 }
 
 @interface SGAudioPicker : NSObject <UIDocumentPickerDelegate>
@@ -183,7 +185,7 @@ static void report(UIViewController *presenter, NSUInteger imported, NSArray<NSS
         dispatch_async(dispatch_get_main_queue(), ^{
             [NSNotificationCenter.defaultCenter postNotificationName:SGLocalMusicFilesDidChangeNotification object:nil];
             UIViewController *page = presenter;
-            if (page.viewIfLoaded.window) report(page, imported, failed);
+            if (page.viewIfLoaded.window) SGPresentInformation(page, SGLocalAudioImportTitle(imported), SGLocalAudioImportMessage(failed));
         });
     });
 }

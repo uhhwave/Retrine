@@ -62,7 +62,7 @@ static void extendList(UIView *root, UIScrollView *list, BOOL top, BOOL bottom, 
 }
 
 static void recents(UIView *root) {
-    Class chip = NSClassFromString(@"_TtCE15Encore_ChipsKitO16EncoreFoundation6Encore8ChipView");
+    Class chip = SGClassOnce(NSClassFromString(@"_TtCE15Encore_ChipsKitO16EncoreFoundation6Encore8ChipView"));
     static char key;
     UIView *view = SGFindRemembered(root, &key, ^BOOL(UIView *v) { return [v isKindOfClass:chip]; });
     for (UIView *up = view; up && up != root; up = up.superview) {

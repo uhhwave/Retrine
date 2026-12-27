@@ -1,9 +1,156 @@
 #import "TabBarLens.h"
+#import "BarTint.h"
+#import "Redesigned/Kit/SGRModeFinish.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "TabBarGeometry.h"
 #import "TabBarKeyframeReduction.h"
 #import "Core/SGGlass.h"
 #import <objc/message.h>
+
+// Keep the reflection in the top 8pt, clear of the glyph and translated label.
+// Each path is drawn once in points around the middle of the selected slot.
+static UIBezierPath *cinemaReflection(SGVisualMode mode) {
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    void (^line)(CGFloat, CGFloat, CGFloat, CGFloat) = ^(CGFloat x, CGFloat y, CGFloat u, CGFloat v) {
+        [path moveToPoint:CGPointMake(x,y)];
+        [path addLineToPoint:CGPointMake(u,v)];
+    };
+    void (^arc)(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) =
+        ^(CGFloat x, CGFloat y, CGFloat cx, CGFloat cy, CGFloat u, CGFloat v) {
+            [path moveToPoint:CGPointMake(x,y)];
+            [path addQuadCurveToPoint:CGPointMake(u,v) controlPoint:CGPointMake(cx,cy)];
+        };
+    void (^oval)(CGFloat, CGFloat, CGFloat, CGFloat) = ^(CGFloat x, CGFloat y, CGFloat w, CGFloat h) {
+        [path appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x,y,w,h)]];
+    };
+    switch (mode) {
+        case SGModeNightCity: // Neon reflected in the canal
+            line(-16,3,6,3); line(-6,5,16,5); line(-11,7,-3,7); break;
+        case SGModePeriapsis:
+            oval(-14,3,28,3); arc(-4,4,0,-2,4,4); break;
+        case SGModeDigitalRain:
+            line(-8,2,-8,4); line(-4,3,-4,7); line(0,2,0,5); line(4,5,4,6); line(8,2,8,4); break;
+        case SGModeAfterHours: // Diner sign
+            line(-15,4,-4,4); line(-2,6,0,2); line(2,6,4,2); line(6,4,15,4); break;
+        case SGModeLastRide:
+            line(-18,6,5,3); line(-6,6,15,3); line(5,6,19,4); break;
+        case SGModeNightWatch:
+            line(-20,5,20,5); line(-7,3,7,3); break;
+        case SGModeTwistContest:
+            line(-14,5,-5,5); line(5,5,14,5); line(-2,4,2,4); line(0,2,0,7); break;
+        case SGModeTheSignal: // Amber searchlight
+            line(-16,2,6,7); line(-4,2,6,7); arc(-16,2,-10,4,-4,2); break;
+        case SGModeBlueSession:
+            for (int x=-10; x<=10; x+=5) line(x-1,7,x+1,x == 0 ? 2 : 4);
+            break;
+        case SGModeBlackout:
+            line(-13,3,-5,3); line(-5,3,0,7); line(0,7,5,3); line(5,3,13,3); break;
+        case SGModeOctoberFlight: // Moon and a short vapour trail
+            arc(-18,7,-13,3,-6,4); arc(-3,7,1,-3,6,7); arc(1,2,0,6,6,7); break;
+        case SGModeSixthStation:
+            arc(-18,4,-9,8,0,4); arc(0,4,9,0,18,4); line(-7,7,9,7); break;
+        case SGModeJellyfishJam:
+            oval(-10,4,2,2); oval(-4,2,5,5); oval(5,2,3,3); break;
+        case SGModeWingsOfLight:
+            arc(-17,2,-10,7,-2,6); arc(17,2,10,7,2,6); line(0,2,0,7); break;
+        case SGModeWildfire:
+            arc(-7,7,-4,6,-5,4); arc(-2,7,2,5,1,2); line(6,5,7,4); break;
+        case SGModeLastFloor:
+            for (int x=-10; x<=10; x+=10) {
+                line(x-5,6,x-2,3); line(x-2,3,x+2,3); line(x+2,3,x+5,6);
+            }
+            break;
+        case SGModeCaravan:
+            arc(-15,7,0,-2,15,7); arc(-9,7,0,2,9,7); break;
+        case SGModeTimeSignal:
+            line(-15,5,-4,5); line(-4,5,2,2); line(2,2,-1,7); line(-1,7,5,4); line(5,4,15,4); break;
+        case SGModeArrakis:
+            arc(-19,7,-5,2,14,7); arc(-4,5,0,-1,4,5); break;
+        case SGModeTotem:
+            oval(-7,2,14,3); line(-7,4,0,7); line(0,7,7,4); break;
+        default: break;
+    }
+    return path;
+}
+
+static void placeReflection(UIView *film, CGFloat x, BOOL animate) {
+    static char lightKey;
+    CAGradientLayer *light = objc_getAssociatedObject(film, &lightKey);
+    if (x <= 0 || SGRReduceTransparency() || SGRIncreaseContrast()) {
+        [light removeAllAnimations];
+        light.hidden = YES;
+        return;
+    }
+    if (light && !light.hidden && fabs(light.position.x - x) < .25) return;
+    BOOL slide = animate && light && !light.hidden && !SGRReduceMotion();
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!light) {
+        SGVisualMode mode = SGCurrentVisualMode();
+        UIColor *ink = SGRModeMiniInk(mode);
+        light = [CAGradientLayer layer];
+        light.type = kCAGradientLayerRadial;
+        light.bounds = CGRectMake(0,0,80,22);
+        light.anchorPoint = light.startPoint = CGPointMake(.5,0);
+        light.endPoint = CGPointMake(1,1);
+        light.colors = @[(id)[ink colorWithAlphaComponent:.18].CGColor, (id)[ink colorWithAlphaComponent:0].CGColor];
+        CAShapeLayer *detail = [CAShapeLayer layer];
+        detail.bounds = CGRectMake(-21,0,42,9);
+        detail.anchorPoint = CGPointMake(.5,0);
+        detail.position = CGPointMake(40,0);
+        detail.path = cinemaReflection(mode).CGPath;
+        detail.fillColor = nil;
+        detail.strokeColor = [ink colorWithAlphaComponent:.54].CGColor;
+        detail.lineCap = kCALineCapRound;
+        detail.lineWidth = .95;
+        [light addSublayer:detail];
+        [film.layer addSublayer:light];
+        objc_setAssociatedObject(film, &lightKey, light, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGFloat from = (light.presentationLayer ?: light).position.x;
+    light.hidden = NO;
+    light.position = CGPointMake(x,0);
+    [light removeAnimationForKey:@"slide"];
+    if (slide) {
+        CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"position.x"];
+        move.fromValue = @(from);
+        move.toValue = @(x);
+        move.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        move.duration = SGRTimingFor(SGRCurrentMotion(), .32, 0).duration;
+        [light addAnimation:move forKey:@"slide"];
+    }
+    [CATransaction commit];
+}
+
+void SGRPlaceCinemaLight(UITabBar *bar, UIView *pane, UIView *selectedButton) {
+    UIView *film = objc_getAssociatedObject(pane, SGRBarFilmKey());
+    if (!film || !SGModeCinema(SGCurrentVisualMode())) return;
+    NSUInteger count = bar.items.count;
+    NSUInteger index = bar.selectedItem ? [bar.items indexOfObject:bar.selectedItem] : NSNotFound;
+    CGFloat width = film.bounds.size.width;
+    if (index >= count || width < 60) {
+        placeReflection(film, 0, NO);
+        return;
+    }
+    // UIKit sometimes lays out a new platter before its buttons. The preview
+    // also uses the measured slot centres until there is an actual button.
+    BOOL rtl = bar.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    NSUInteger slot = rtl ? count - 1 - index : index;
+    CGFloat x = count <= 4 ? SGRTabNativeSlotCenter(width, count, slot) : (slot + .5)*width/count;
+    if (selectedButton && !CGRectIsEmpty(selectedButton.bounds)) {
+        CGFloat center = CGRectGetMidX([film convertRect:selectedButton.bounds fromView:selectedButton]);
+        if (center > 0 && center < width) x = center;
+    }
+    placeReflection(film, x, bar.window && count > 1);
+}
+
+@implementation SGRModeTabSurface
++ (Class)layerClass { return CAGradientLayer.class; }
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) SGRModeGradient((CAGradientLayer *)self.layer, SGRModeTabs);
+    return self;
+}
+@end
 
 static id inkCutout(CGRect bounds, CGRect hole) {
     CGMutablePathRef path = CGPathCreateMutable();
@@ -75,12 +222,14 @@ static id inkMesh(CGSize size, CGRect lens) {
     CAShapeLayer *_cutout;
     BOOL _meshFailed, _warped;
 }
++ (Class)layerClass { return SGCurrentVisualMode() ? CAGradientLayer.class : [super layerClass]; }
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     self.userInteractionEnabled = NO;
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.backgroundColor = [UIColor colorWithWhite:1 alpha:.16];
+    if (SGCurrentVisualMode()) SGRModeGradient((CAGradientLayer *)self.layer, SGRModeSelection);
+    else self.backgroundColor = [UIColor colorWithWhite:1 alpha:.16];
     _accentMask = [CALayer layer];
     _accentMask.backgroundColor = UIColor.blackColor.CGColor;
     _accentMask.cornerCurve = kCACornerCurveContinuous;
@@ -120,6 +269,7 @@ static id inkMesh(CGSize size, CGRect lens) {
 }
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:_background]; }
 - (void)place:(CGRect)rect raised:(BOOL)raised animate:(BOOL)animate {
+    if (SGCurrentVisualMode()) raised = NO;
     CGRect previous = self.frame;
     CALayer *shown = self.layer.presentationLayer;
     CGRect from = shown ? shown.frame : previous;
@@ -132,6 +282,9 @@ static id inkMesh(CGSize size, CGRect lens) {
         _pane.hidden = NO;
         _pane.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     } else _pane.hidden = YES;
+    // On older systems the lens itself moves during the drag. Carry the
+    // reflection on it so the opaque fill never obscures the detail.
+    if (SGModeCinema(SGCurrentVisualMode())) placeReflection(self, rect.size.width / 2, NO);
     if (CGRectEqualToRect(previous, rect) && raised == (_normalInk.layer.mask == _cutout)) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -151,7 +304,9 @@ static id inkMesh(CGSize size, CGRect lens) {
             } @catch (NSException *exception) { _meshFailed = YES; [self clearHeldInk]; _normalInk.layer.mask = _cutout; }
         }
     } else [self clearHeldInk];
-    self.layer.cornerRadius = _accentMask.cornerRadius = SGRTabRoundedRadius(rect.size.width,rect.size.height,rect.size.height/2);
+    CGFloat radius = SGCurrentVisualMode() ? SGRModeSurfaceRadius(SGRModeSelection, MIN(rect.size.width, rect.size.height))
+                                           : SGRTabRoundedRadius(rect.size.width, rect.size.height, rect.size.height/2);
+    self.layer.cornerRadius = _accentMask.cornerRadius = radius;
     if (_pane) {
         _pane.frame = self.bounds;
         SGShapeGlass(_pane,self.layer.cornerRadius,YES);

@@ -5,8 +5,8 @@ usage: merge-overlay.py <overlay.plist> <Info.plist from the IPA> <out.plist>
        merge-overlay.py --apply <overlay.plist> <Info.plist to update>
        merge-overlay.py --self-test
 
-A key in plist/ replaces Spotify's own of that name, which is what every override except two wants.
-The Bonjour services the Connect discovery browses are appended to Spotify's list, Spotify's own
+Most keys in plist/ replace Spotify's own of that name.
+Document types and Bonjour services are appended to Spotify's lists, Spotify's own
 local network wording is kept where it has one, and an App Transport Security (ATS) exception the
 overlay adds is merged under Spotify's own ATS policy instead of replacing it: Spotify's
 NSAllowsArbitraryLoads and per-domain settings are never relaxed or dropped by this build.
@@ -49,8 +49,14 @@ def merge_ats(app_ats, overlay_ats):
 
 
 def merge(app, overlay):
-    """The overlay to hand the injector: every override, with Bonjour services and ATS merged."""
+    """The overlay to hand the injector, retaining the app's declarations."""
     overlay = dict(overlay)
+    if 'CFBundleDocumentTypes' in overlay:
+        types = list(app.get('CFBundleDocumentTypes') or [])
+        for declaration in overlay['CFBundleDocumentTypes']:
+            if declaration not in types:
+                types.append(declaration)
+        overlay['CFBundleDocumentTypes'] = types
     services = list(app.get('NSBonjourServices') or [])
     services += [s for s in overlay.get('NSBonjourServices') or [] if s not in services]
     if services:
@@ -102,6 +108,13 @@ def self_test():
     assert result['NSAppTransportSecurity']['NSAllowsArbitraryLoads'] is False
     assert result['NSAppTransportSecurity']['NSExceptionDomains']['100.64.0.0/10']
     assert merge({'NSBonjourServices': []}, {'NSBonjourServices': []}) == {}
+    existing = {'LSItemContentTypes': ['public.text'], 'CFBundleTypeRole': 'Editor'}
+    audio = {'LSItemContentTypes': ['public.audio'], 'CFBundleTypeRole': 'Viewer'}
+    documents = {'CFBundleDocumentTypes': [audio, audio]}
+    result = merge({'CFBundleDocumentTypes': [existing]}, documents)
+    assert result['CFBundleDocumentTypes'] == [existing, audio]
+    assert merge(result, documents) == result
+    assert merge({}, documents) == {'CFBundleDocumentTypes': [audio]}
     print('overlay merge: Spotify ATS policy kept, Bonjour/local network words unchanged, '
           '100.64.0.0/10 exception added')
 

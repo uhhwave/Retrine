@@ -81,21 +81,45 @@ void HarnessCheckBackButton(UIView *host) {
 static UIView *addTile(UIView *holder) {
     UIView *tile = [UIView new];
     tile.backgroundColor = [UIColor colorWithWhite:0x1F / 255.0 alpha:1];
-    [tile addSubview:[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"plus"]]];
+    UIImageView *plus = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"plus"]];
+    plus.frame = CGRectMake(12, 12, 24, 24);
+    plus.tintColor = UIColor.whiteColor;
+    [tile addSubview:plus];
     [holder addSubview:tile];
     return tile;
 }
 
-static void checkTileGlass(UIView *tile) {
+static void checkTileGlass(UIView *tile, BOOL solid) {
     HARNESS_CHECK(CGSizeEqualToSize(tile.bounds.size, CGSizeMake(48, 48)) && !SGIsVisibleColor(tile.layer.backgroundColor));
     HARNESS_CHECK(tile.subviews.count == 2 && SGRIsGlassShape(tile.subviews.firstObject) &&
                   [tile.subviews.lastObject isKindOfClass:UIImageView.class]);
-    if (!SGBelowiOS26()) HARNESS_CHECK(tile.layer.cornerRadius == 6);
+    if (SGBelowiOS26()) return;
+    HARNESS_CHECK(tile.layer.cornerRadius == 6);
+    if (solid) return;
+    if (@available(iOS 26, *)) {
+        UIView *pane = tile.subviews.firstObject;
+        HARNESS_CHECK([pane isKindOfClass:UIVisualEffectView.class] && pane.window && !pane.hidden &&
+                      CGRectEqualToRect(pane.frame, tile.bounds) &&
+                      [((UIVisualEffectView *)pane).effect isKindOfClass:UIGlassEffect.class]);
+
+        // The simulator doesn't refract glass. Check the transparent corner and visible + independently.
+        enum { scale = 3, side = 48 * scale };
+        uint8_t pixels[side][side][4] = {};
+        CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = CGBitmapContextCreate(pixels, side, side, 8, sizeof pixels[0], rgb,
+                                                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(rgb);
+        HARNESS_CHECK(ctx);
+        CGContextScaleCTM(ctx, scale, scale);
+        [tile.layer renderInContext:ctx];
+        CGContextRelease(ctx);
+        HARNESS_CHECK(pixels[0][0][3] < 128 && pixels[side / 2][side / 2][0] > 200);
+    }
 }
 
 // Liked Songs' first display: the row is found while it and its tile still have no frames, and only the layouts under
 // the cell size them. Then Spotify paints the row and hands it a new tile with only the row laid out again.
-static void HarnessAddSongsFirstLoad(UIView *host) {
+static void HarnessAddSongsFirstLoad(UIView *host, BOOL stock, BOOL solid) {
     UICollectionViewCell *add = [[_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell alloc]
         initWithFrame:CGRectMake(0, 0, 390, 64)];
     add.traitOverrides.displayScale = 3;
@@ -115,13 +139,13 @@ static void HarnessAddSongsFirstLoad(UIView *host) {
     [host addSubview:add];
     [add layoutIfNeeded];
     HARNESS_CHECK(CGSizeEqualToSize(row.bounds.size, add.bounds.size));
-    if (!SGBelowiOS26() && !SGHidden(SGRKeyGlassAddButtons)) {
+    if (stock) {
         HARNESS_CHECK(SGIsVisibleColor(tile.layer.backgroundColor) && tile.subviews.count == 1);
         [add removeFromSuperview];
         return;
     }
     HARNESS_CHECK(!row.layer.backgroundColor || CGColorGetAlpha(row.layer.backgroundColor) == 0);
-    checkTileGlass(tile);
+    checkTileGlass(tile, solid);
 
     [tile removeFromSuperview];
     tile = addTile(holder);
@@ -129,13 +153,14 @@ static void HarnessAddSongsFirstLoad(UIView *host) {
     [row setNeedsLayout];
     [row layoutIfNeeded];
     HARNESS_CHECK(!row.layer.backgroundColor || CGColorGetAlpha(row.layer.backgroundColor) == 0);
-    checkTileGlass(tile);
+    checkTileGlass(tile, solid);
     [add removeFromSuperview];
 }
 
 void HarnessAddSongs(UIView *host, BOOL solid) {
-    HarnessAddSongsFirstLoad(host);
-    if (!SGBelowiOS26() && !SGHidden(SGRKeyGlassAddButtons)) return;
+    BOOL stock = [NSProcessInfo.processInfo.arguments containsObject:@"expect-stock-tile"];
+    HarnessAddSongsFirstLoad(host, stock, solid);
+    if (stock) return;
     UICollectionViewCell *add = [[_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell alloc]
         initWithFrame:CGRectMake(0, 0, 390, 64)];
     add.traitOverrides.displayScale = 3;

@@ -451,6 +451,27 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
         [self setNeedsLayout];
     }
 }
+
+- (void)clearBackdrop {
+    [_backdrop removeAllAnimations];
+    _backdrop.contents = nil;
+    _backdrop.hidden = YES;
+}
+
+- (void)setFullBleedBackdrop:(BOOL)fullBleed {
+    if (_fullBleedBackdrop == fullBleed) return;
+    _fullBleedBackdrop = fullBleed;
+    if (_showsBackdrop && !_flows && !_fluid && _image) [self readPaletteAnimated:NO];
+}
+
+- (void)setShowsBackdrop:(BOOL)showsBackdrop {
+    if (_showsBackdrop == showsBackdrop) return;
+    _showsBackdrop = showsBackdrop;
+    if (!showsBackdrop) [self clearBackdrop];
+    // Switching between Still and color alone leaves both renderer setters idle.
+    if (!_flows && !_fluid && _image) [self readPaletteAnimated:NO];
+}
+
 - (void)setFluid:(BOOL)fluid {
     if (fluid == _fluid) return;
     _fluid = fluid;
@@ -707,9 +728,7 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
     [_flow removeFromSuperlayer];
     _flow = nil;
     [_fluidLayer setArtwork:nil animated:NO];
-    [_backdrop removeAllAnimations];
-    _backdrop.contents = nil;
-    _backdrop.hidden = YES;
+    [self clearBackdrop];
     [_solid removeAnimationForKey:@"backgroundColor"];
     [self applyColor:nil animated:NO];
     if (changed && _backdropChanged) _backdropChanged(0);
@@ -721,7 +740,7 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
     _deferredPalette = ![self canPrepareArtwork];
     if (_deferredPalette) return;
     // A portrait's shadow can be darker than the page floor; the photo reader needs that original foot color.
-    SGRPaletteRequest request = {.flow = _flows, .mainColor = _mainColor && !_artistPhoto,
+    SGRPaletteRequest request = {.flow = _flows, .fullBleed = _fullBleedBackdrop, .mainColor = _mainColor && !_artistPhoto,
                                  .artistPhoto = _artistPhoto, .page = _accentPage && !_artistPhoto};
     if (_showsBackdrop && !_flows && !_fluid) request.backdropSize = CGSizeMake(self.bounds.size.width > 0 ? self.bounds.size.width : 402, [self backdropHeightNow]);
     __weak SGRArtworkField *weakSelf = self;

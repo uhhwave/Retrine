@@ -219,7 +219,8 @@ static Shot *backgroundOf(UIView *stage, UIView *button, NSString *name) {
 }
 
 static UIColor *magenta(void) {
-    return [UIColor colorWithRed:1 green:0 blue:1 alpha:1];
+    // A dark registration color that survives the white capsule's contrast floor.
+    return [UIColor colorWithRed:.6 green:0 blue:.6 alpha:1];
 }
 
 // The cut of `button` (in `stage`), against `background` and `painted`, the button drawn with its glyph and word in
@@ -461,7 +462,8 @@ static void checkCapsule(void) {
 // the album's capsule (not round) painted whatever they are.
 static void checkHeader(BOOL baseline) {
     BOOL cut = SGFlag(SGRKeyArtistCutOutPlay, NO), accent = SGFlag(SGRKeyAccentPlay, NO);
-    UIColor *page = [UIColor colorWithRed:0.1 green:0.6 blue:0.55 alpha:1];
+    // Use the luminance range of a real page field so the exact ink should survive.
+    UIColor *page = [UIColor colorWithRed:0.1 green:0.33 blue:0.29 alpha:1];
     sgh_accent = [UIColor colorWithRed:1 green:0.55 blue:0 alpha:1];
     MockPlayButton *spotify = spotifyPlay(playSymbol());
 

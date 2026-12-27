@@ -82,25 +82,15 @@ static void search(SGLyricsQuery *query, NSString *keyword, NSString *title, NSS
         if (root && ![candidates isKindOfClass:NSArray.class] && ![SGLyricsField(root, @"status") isEqual:@404])
             [query.requestContext noteFailure:YES];
         empty = [candidates isKindOfClass:NSArray.class] && ![candidates count];
-        NSMutableArray<NSDictionary *> *fitting = [NSMutableArray array];
-        NSMutableArray<NSDictionary *> *fallback = [NSMutableArray array];
-        for (NSDictionary *candidate in [candidates isKindOfClass:NSArray.class] ? candidates : @[]) {
-            if (![candidate isKindOfClass:NSDictionary.class]) continue;
-            if (!stringIn(candidate[@"id"]).length || !stringIn(candidate[@"accesskey"]).length) continue;
-            if ([candidate[@"product_from"] isEqual:@"ugc"]) continue;
-            if (!SGLyricsSameTitle(SGLyricsHansTitle(candidate[@"song"]), title)) continue;
+        return SGLyricsBestFirst([candidates isKindOfClass:NSArray.class] ? candidates : @[], SGLyricsFitRead, ^SGLyricsFit(NSDictionary *candidate) {
+            if (![candidate isKindOfClass:NSDictionary.class]) return SGLyricsFitNone;
+            if (!stringIn(candidate[@"id"]).length || !stringIn(candidate[@"accesskey"]).length) return SGLyricsFitNone;
+            if ([candidate[@"product_from"] isEqual:@"ugc"]) return SGLyricsFitNone;
             double duration = msIn(candidate);
-            if (duration < 0 || (ms > 0 && duration > 0 && fabs(duration - ms) > kLengthSlackMs)) continue;
-            if (SGLyricsSameArtist(candidate[@"singer"], lead)) [fitting addObject:candidate];
-            else if (ms > 0 && duration > 0 && SGLyricsOtherScriptCredit(candidate[@"singer"], lead))
-                [fallback addObject:candidate];
-        }
-        NSComparator nearest = ^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-            return [@(fabs(msIn(a) - ms)) compare:@(fabs(msIn(b) - ms))];
-        };
-        [fitting sortWithOptions:NSSortStable usingComparator:nearest];
-        [fallback sortWithOptions:NSSortStable usingComparator:nearest];
-        return [fitting arrayByAddingObjectsFromArray:fallback];
+            if (duration < 0 || (ms > 0 && duration > 0 && fabs(duration - ms) > kLengthSlackMs)) return SGLyricsFitNone;
+            NSString *song = stringIn(candidate[@"song"]), *singer = stringIn(candidate[@"singer"]);
+            return song.length && singer.length ? SGLyricsRecordFit(@[song], @[singer], query.title, lead) : SGLyricsFitNone;
+        }, ^NSInteger(NSDictionary *candidate) { return (NSInteger)llround(fabs(msIn(candidate) - ms)); });
     }, ^(NSArray *fitting) {
         done(fitting, empty);
     });
@@ -110,7 +100,7 @@ SGLyricsAsk SGKuGouAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *re
     if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ SGKuGouAsk(query, done); }); return; }
     NSString *title = SGLyricsHansTitle(query.title), *lead = SGLyricsLeadArtist(query.artist);
     NSInteger ms = SGLyricsSecondsToMs(@(query.seconds));
-    if (!SGLyricsMatchKey(title).length || !SGLyricsMatchKey(lead).length || ms < 0) { done(nil); return; }
+    if (!SGLyricsBareTitle(query.title).length || !SGLyricsMatchKey(lead).length || ms < 0) { done(nil); return; }
     void (^use)(NSArray *, BOOL) = ^(NSArray *fitting, BOOL empty) {
         if (empty) query.requestContext.emptyNameSearch = SGKuGouAsk;
         if (!fitting.count) SGLog(@"kugou: no matching recording");
@@ -127,7 +117,7 @@ SGLyricsAsk SGKuGouAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *re
             SGLyricsPageLines(lines, &starts, &texts);
             result.starts = starts;
             result.texts = texts;
-            done(result);
+            done(SGLyricsWithoutCredits(result, query.title, query.artist, NULL));
         });
     };
     search(query, query.title, title, lead, ms, ^(NSArray *songs, BOOL empty) {

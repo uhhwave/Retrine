@@ -27,6 +27,12 @@ done
 xcrun clang -fobjc-arc -fblocks -O0 -Wall -Werror -I shim -I ../shared/foundation -I "$SRC/Shared/AdBlock" \
     feeds-check.m "$SRC/Shared/AdBlock/Feeds.m" "$SRC/Shared/AdBlock/Protobuf.m" -framework Foundation -o "$OUT/feeds-check"
 "$OUT/feeds-check"
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Shared/Flags/Jam.x" > "$OUT/Jam.m"
+xcrun clang -fobjc-arc -fblocks -O0 -Wall -Werror -I shim -I "$SRC" \
+    jam-check.m "$OUT/Jam.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGDataRoot.m" \
+    "$SRC/Shared/AdBlock/Premium.m" "$SRC/Shared/AdBlock/Protobuf.m" -framework Foundation -o "$OUT/jam-check"
+CFFIXED_USER_HOME="$OUT" "$OUT/jam-check"
+CFFIXED_USER_HOME="$OUT" "$OUT/jam-check" -spotifyglass.hide.jam YES
 python3 dj-check.py
 sh network-build.sh
 sh offline-build.sh

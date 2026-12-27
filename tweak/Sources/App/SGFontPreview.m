@@ -19,7 +19,7 @@
     BOOL _requestedFonts;
     UILabel *_heading;
     UIView *_bar, *_track, *_fill;
-    UIImageView *_play, *_next, *_device;
+    UIImageView *_play, *_next, *_previous, *_like, *_device;
     UILabel *_titles[3], *_artists[3];
     UIImageView *_covers[3], *_more[2];
     SGShownTrack *_shown;
@@ -80,6 +80,8 @@ static UIImageView *picture(UIView *parent, NSString *symbol) {
     _device = picture(content, @"hifispeaker");
     _play = picture(content, @"play.fill");
     _next = picture(content, @"forward.fill");
+    _previous = picture(content, @"backward.fill");
+    _like = picture(content, @"heart");
     _track = [UIView new];
     _track.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
     _fill = [UIView new];
@@ -179,9 +181,12 @@ static UIImageView *picture(UIView *parent, NSString *symbol) {
     _covers[2].frame = CGRectMake(8, 8, cover, cover);
     _covers[2].layer.cornerRadius = circle ? cover / 2 : _redesigned ? 6 : 4;
     CGFloat end = _bar.bounds.size.width - 16;
-    _next.hidden = !_redesigned || !SGEnabled(SGRKeyBarNextButton);
+    SGRBarControls controls = SGRBarFullControls();
+    _next.hidden = !_redesigned || !SGRBarFullHasNext(controls);
+    _previous.hidden = !_redesigned || controls != SGRBarPreviousPlayNext;
+    _like.hidden = !_redesigned || controls != SGRBarPlayLike;
     _device.hidden = _redesigned ? SGEnabled(SGRHideBarConnect) : SGHidden(SGHideBarConnect);
-    for (UIImageView *button in @[_next, _play, _device]) {
+    for (UIImageView *button in @[_next, _play, _previous, _like, _device]) {
         if (button.hidden) continue;
         button.frame = CGRectMake(end - 20, height / 2 - 10, 20, 20);
         end -= 36;

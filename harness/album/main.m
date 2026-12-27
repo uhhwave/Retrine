@@ -22,6 +22,7 @@
 #import "more-check.h"
 #import "Album.h"
 #import "AlbumNotes.h"
+#import "Redesigned/Artist/ArtistReleaseOverrides.h"
 #import "beside-check.h"
 #import "layout-check.h"
 #import "download-background-check.h"
@@ -900,7 +901,8 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
     cells.backgroundColor = UIColor.clearColor;
     [cells registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"meta"];
     self.meta = [SGRMetaSource new];
-    self.meta.items = @[@"Album", @"•", @"31. 1. 2025"];
+    self.meta.items = [fixture containsObject:@"verify-show"] ? @[@"Single", @"•", @"Yesterday", @"•", @"New release"] :
+        @[@"Album", @"•", @"31. 1. 2025"];
     cells.dataSource = self.meta;
     cells.delegate = self.meta;
     [metadata addSubview:cells];
@@ -1323,8 +1325,20 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
         });
 
     if ([NSProcessInfo.processInfo.arguments containsObject:@"verify-show"]) layoutWhen(@"album controls mounted", ^BOOL {
-        return trailingButton(page).window != nil;
+        UILabel *line = [trailingButton(page).superview valueForKey:@"length"];
+        return line.window && [line.text isEqual:@"Single • Yesterday • New release"];
     }, ^{
+        UILabel *line = [trailingButton(page).superview valueForKey:@"length"];
+        NSString *artistURI = @"spotify:artist:1Xyo4u8uXC1ZmMpatF05PJ";
+        NSString *uri = root.spt_pageURI.absoluteString;
+        SGRArtistSetRelease(artistURI, uri, nil, @"album");
+        HARNESS_CHECK([line.text isEqual:@"Album • Yesterday • New release"]);
+        SGRArtistSetRelease(artistURI, uri, @"2004-06-02", @"ep");
+        HARNESS_CHECK([line.text isEqual:@"EP • 2004-06-02 • New release"]);
+        SGRArtistSetRelease(artistURI, uri, @"2012", nil);
+        HARNESS_CHECK([line.text isEqual:@"Single • 2012 • New release"]);
+        SGRArtistSetRelease(artistURI, uri, nil, nil);
+        HARNESS_CHECK([line.text isEqual:@"Single • Yesterday • New release"]);
         UIStackView *row = (id)self->_actionRow;
         UIView *download = byIdentifier(page, @"Retrine.Header.Download");
         HARNESS_CHECK(download.window && !download.hidden);
