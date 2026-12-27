@@ -1,0 +1,39 @@
+name: Update AltSource
+
+on:
+  release:
+    types: [published, edited, deleted]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: altsource
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: altsource
+          path: site
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+      - name: Regenerate apps.json from releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B repo/scripts/generate-altsource.py --repo "${{ github.repository }}" --out site/apps.json
+      - name: Commit if changed
+        run: |
+          cd site
+          if git diff --quiet -- apps.json; then echo "already up to date"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apps.json
+          git commit -m "chore: AltSource 저장소 갱신"
+          git push origin HEAD:altsource
