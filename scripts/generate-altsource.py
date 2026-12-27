@@ -6,8 +6,10 @@ Only the fork hosts these IPAs; upstream does not publish a signed build.
 """
 import argparse
 import json
+import plistlib
 import re
 import subprocess
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -17,7 +19,22 @@ BUNDLE_ID = "com.spotify.client"
 EMAIL = "https://github.com/uhhwave/Retrine"
 ICON = "https://raw.githubusercontent.com/uhhwave/Retrine/main/docs/icon.png"
 TINT = "#DF4068"
+PERMISSIONS = ROOT / "scripts/altsource-permissions.json"
 IPA_RE = re.compile(r"^retrine-([0-9][0-9A-Za-z.\-]*?)(?:-([0-9a-f]{8}))?\.ipa$")
+SKIP_ENTITLEMENTS = {"com.apple.developer.team-identifier", "application-identifier"}
+
+
+def ipa_permissions(path):
+    entitlements, privacy = set(), {}
+    with zipfile.ZipFile(path) as z:
+        for name in z.namelist():
+            if name.endswith("cyan.entitlements"):
+                entitlements.update(plistlib.loads(z.read(name)))
+            if name.endswith("Info.plist"):
+                for key, value in plistlib.loads(z.read(name)).items():
+                    if key.endswith("UsageDescription"):
+                        privacy[key] = value
+    return {"entitlements": sorted(entitlements - SKIP_ENTITLEMENTS), "privacy": dict(sorted(privacy.items()))}
 
 
 def load_releases(repo, releases_json=None):
@@ -29,7 +46,7 @@ def load_releases(repo, releases_json=None):
     return json.loads(data)
 
 
-def build_source(releases, repo=REPO):
+def build_source(releases, permissions, repo=REPO):
     versions = []
     for release in releases:
         assets = [a for a in release.get("assets", [])
@@ -70,7 +87,7 @@ def build_source(releases, repo=REPO):
             "versionDate": latest["date"],
             "size": latest["size"],
             "downloadURL": latest["downloadURL"],
-            "appPermissions": {},
+            "appPermissions": permissions,
             "screenshotURLs": [],
             "versions": [
                 {k: v[k] for k in ("version", "date", "size", "downloadURL")}
@@ -84,9 +101,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=REPO)
     parser.add_argument("--releases-json", help="local gh api releases JSON (offline test)")
+    parser.add_argument("--permissions", type=Path, default=PERMISSIONS)
+    parser.add_argument("--check-ipa", type=Path, help="verify the permissions snapshot against an IPA")
     parser.add_argument("--out", type=Path, default=ROOT / "apps.json")
     args = parser.parse_args()
-    source = build_source(load_releases(args.repo, args.releases_json), args.repo)
+    permissions = json.loads(args.permissions.read_text(encoding="utf-8"))
+    if args.check_ipa:
+        actual = ipa_permissions(args.check_ipa)
+        if actual != permissions:
+            raise SystemExit("appPermissions snapshot differs from IPA; update " + str(args.permissions))
+    source = build_source(load_releases(args.repo, args.releases_json), permissions, args.repo)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(source, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {args.out}: {len(source['apps'][0]['versions'])} version(s), latest {source['apps'][0]['version']}")
