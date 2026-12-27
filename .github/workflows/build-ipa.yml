@@ -43,10 +43,10 @@ on:
         required: false
         type: string
       runner:
-        description: "macOS runner (both have Xcode 26.6). A build not given its runner within 30 s starts again on the other one"
+        description: "macOS runner. A build not given its runner within 30 s rotates through the other GitHub-hosted pools, then Avrea (billed per minute) if both are unavailable"
         default: macos-latest
         type: choice
-        options: [macos-latest, macos-26-intel]
+        options: [macos-latest, macos-26-intel, avrea-macos-26-8-vcpu]
       runner_hops:
         description: "Set by the runner watchdog: how many times this build has moved runner. Leave at 0"
         default: 0
