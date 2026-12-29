@@ -29,7 +29,7 @@
     "NSHealthUpdateUsageDescription": "Spotify will use HealthKit data to provide personalised audio recommendations for your workouts.",
     "NSLocalNetworkUsageDescription": "This lets you listen on different devices. Spotify will also get access to local audio files.",
     "NSLocationWhenInUseUsageDescription": "Your location is used to improve your recommendations and experience on Spotify.",
-    "NSMicrophoneUsageDescription": "This lets you control Spotify using your voice.",
+    "NSMicrophoneUsageDescription": "Listen briefly to identify a song playing nearby, only when you start Music Recognition.",
     "NSMotionUsageDescription": "AirPods gestures and Stage read how your head moves, so a double nod can like a song, a shake can skip it, and the music can stay in place as you turn.",
     "NSPhotoLibraryAddUsageDescription": "This lets you save images to your Photo Library.",
     "NSPhotoLibraryUsageDescription": "This lets you select images from your Photo Library.",
