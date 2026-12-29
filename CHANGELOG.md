@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.5-beta.8](https://github.com/uhhwave/Retrine/compare/v1.0.5-beta.7...v1.0.5-beta.8) (2026-12-29)
+
+
+### Fixes
+
+* AltSource 권한 스냅샷을 최신 IPA에 맞춤 ([908f274](https://github.com/uhhwave/Retrine/commit/908f2747c3bbf01d09c9e8ade78fac33fcc29a70))
+
 ## [1.0.5-beta.7](https://github.com/oneulddu/Retrine/compare/v1.0.5-beta.6...v1.0.5-beta.7) (2026-12-28)
 
 
