@@ -414,12 +414,24 @@ static BOOL finerTiming(NSArray<SGKaraokeLine *> *shown, NSArray<SGKaraokeLine *
     return YES;
 }
 
+// Whether the user has the page: a finger on it or a list still rolling, scrolled away from the song, on its way back,
+// or a line just tapped. Lines are not changed under it for others with better timing.
+- (BOOL)isHeld {
+    return _browsing || [_scroll.layer animationForKey:kReturnMotion] != nil || _seekAt ||
+        _scroll.isTracking || _scroll.isDragging || _scroll.isDecelerating;
+}
+
+- (BOOL)isTranslating {
+    return SGRTranslationJobRunning(_track, SGLyricsGeminiLanguage()) || (_asking && _asking == _lines);
+}
+
 - (void)tick {
     if (_seekAt || _scroll.isTracking || _scroll.isDragging || _scroll.isDecelerating) [self stir];
     NSString *track = _sample ? @"sample" : SGKaraokePlayingTrack();
     if (!(track == _track || [track isEqualToString:_track])) {
         SGLog(@"karaoke: page shows track %@, lyrics %@", track, [self linesFor:track] ? @"captured" : @"not captured yet");
         _track = track;
+        _trackAt = CACurrentMediaTime();
         [self leaveTranslationPage];
         _seekAt = 0;
         _seekTo = 0;
@@ -430,20 +442,19 @@ static BOOL finerTiming(NSArray<SGKaraokeLine *> *shown, NSArray<SGKaraokeLine *
     }
     NSArray<SGKaraokeLine *> *kept = track ? [self linesFor:track] : nil;
     if (kept && !kept.count && _lines) [self dropLines];
-    if (_lines && kept && kept != _lines && kept != _reconciled) {
+    BOOL looked = kept == _reconciled || (kept == _waiting && ([self isHeld] || [self isTranslating])) ||
+        (kept == _coming && _build == _comingBuild);
+    if (_lines && kept && kept != _lines && !looked) {
         _reconciled = nil;
+        _waiting = nil;
         BOOL finer = !_plain && finerTiming(_lines, kept);
+        BOOL translating = [self isTranslating];
         if (SGRKaraokeSamePresentedLines(_lines, kept)) {
             // Pending analysis, prepared extras and row actions belong to this snapshot's object identities.
             _reconciled = kept;
             [self creditTo:SGLyricsCreditFor(track)];
-        } else if (finer || (SGRKaraokeSameSourceLines(_lines, kept) && SGRKaraokeTranslationsDiffer(_lines, kept))) {
-            SGLog(@"karaoke: %@ of %@ changed", finer ? @"timing" : @"translations", track);
-            if (finer) {
-                [self creditTo:nil];
-                _dotsLine = -1;
-                _backingUntil = -INFINITY;
-            }
+        } else if (SGRKaraokeSameSourceLines(_lines, kept) && SGRKaraokeTranslationsDiffer(_lines, kept)) {
+            SGLog(@"karaoke: translations of %@ changed", track);
             if (_tops) {
                 _lines = kept;
                 [self timeLines];
@@ -455,6 +466,28 @@ static BOOL finerTiming(NSArray<SGKaraokeLine *> *shown, NSArray<SGKaraokeLine *
                 _builtWidth = 0;
                 [self dropMeasuredLines];
             }
+        } else if (_tops && ([self isHeld] || translating)) {
+            _waiting = kept;
+        } else if (finer) {
+            SGLog(@"karaoke: timing of %@ changed", track);
+            [self creditTo:nil];
+            _dotsLine = -1;
+            _backingUntil = -INFINITY;
+            if (_tops) {
+                _lines = kept;
+                [self timeLines];
+                [self restyle];
+            } else {
+                _lines = nil;
+                _builtWidth = 0;
+                [self dropMeasuredLines];
+            }
+        } else if (_tops && !translating && _languageReady && self.bounds.size.width == _builtWidth) {
+            // Better or authoritative lines of the song came in: measure while current lines stay, then crossfade.
+            SGLog(@"karaoke: authoritative lines of %@ replacing %lu with %lu", track, (unsigned long)_lines.count, (unsigned long)kept.count);
+            [self replaceWith:kept];
+        } else if (translating) {
+            _waiting = kept;
         } else {
             // Selection and deferred replacements belong to the keeper, not the view.
             SGLog(@"karaoke: authoritative lines of %@ replaced what was shown", track);
@@ -464,13 +497,14 @@ static BOOL finerTiming(NSArray<SGKaraokeLine *> *shown, NSArray<SGKaraokeLine *
             [self dropMeasuredLines];
         }
     }
+    BOOL updateRecovery = !_lines || !_empty.hidden;
     if (!_lines && kept.count) {
         _lines = kept;
         SGLog(@"karaoke: showing %lu lines of %@", (unsigned long)_lines.count, track);
         [self timeLines];
         [self setNeedsLayout];
     }
-    if (!_lines || !_empty.hidden) [self updateRecoveryFor:track kept:kept];
+    if (updateRecovery) [self updateRecoveryFor:track kept:kept];
     [self setShowing:_tops != nil || !_empty.hidden];
     // Keep screen on: held while lines are shown and the song moves, let go a few seconds into a pause.
     if (_plain && _lines.count) [self plainAwake];

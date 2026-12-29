@@ -1,6 +1,4 @@
-// Strictly cosmetic UIKit customization of the "Your plan" plan label in Account settings
-// (Status Row and Current Plan Card) and the optional Side Drawer plan badge.
-// Zero hooks are installed on a Default-mode launch; when active, original label state is snapshotted
+// Drawer tap handling and label styling activate independently. Original label state is snapshotted
 // via a lightweight UILabel mirror and updated on async Spotify mutations so reverting to Default
 // restores Spotify's latest original state and short-circuits every hook on `!active`.
 #import <objc/runtime.h>
@@ -35,6 +33,7 @@ static NSMapTable<UIView *, SGPlanLabelSnapshot *> *badgeOwners;
 static NSMapTable<UIView *, UILabel *> *detachedPills;
 static BOOL applying;
 static BOOL active;
+static BOOL disableTap;
 
 static void installPlanLabelHooks(void);
 
@@ -80,6 +79,97 @@ static UILabel *firstDirectLabelIn(UIView *container) {
 static BOOL isPlanRow(UIView *view) {
     return SGClassNamed(view.class, @"YourPlanSideDrawer") ||
            [view.accessibilityIdentifier isEqualToString:kYourPlanRowSideDrawerID];
+}
+
+static BOOL isPlanCell(UIView *cell) {
+    return SGFirstView(cell, ^BOOL(UIView *view) {
+        return isPlanRow(view) && SGShownUnder(view, cell);
+    }) != nil;
+}
+
+static BOOL blocksDrawerTaps(UICollectionView *list) {
+    return disableTap && SGClassNamed(list.class, @"SideDrawerListCollectionView");
+}
+
+static BOOL blocksItem(UICollectionView *list, NSIndexPath *path) {
+    return blocksDrawerTaps(list) && isPlanCell([list cellForItemAtIndexPath:path]);
+}
+
+// The list can share a delegate class with other collections. Preserve optional method
+// availability and leave UIKit's delegate identity and cached capabilities alone.
+static void guardDrawerDelegate(id delegate) {
+    Class cls = object_getClass(delegate);
+    static NSMutableSet<Class> *guarded;
+    if (!cls || [guarded containsObject:cls]) return;
+    if (!guarded) guarded = [NSMutableSet set];
+    [guarded addObject:cls];
+    SEL selectors[] = {@selector(collectionView:shouldHighlightItemAtIndexPath:),
+                       @selector(collectionView:shouldSelectItemAtIndexPath:),
+                       @selector(collectionView:didSelectItemAtIndexPath:)};
+    for (NSUInteger i = 0; i < sizeof(selectors) / sizeof(*selectors); i++) {
+        SEL sel = selectors[i];
+        Method method = class_getInstanceMethod(cls, sel);
+        if (!method) continue;
+        IMP replacement;
+        if (sel == @selector(collectionView:didSelectItemAtIndexPath:)) {
+            void (*original)(id, SEL, UICollectionView *, NSIndexPath *) = (void *)method_getImplementation(method);
+            replacement = imp_implementationWithBlock(^(id owner, UICollectionView *list, NSIndexPath *path) {
+                if (!blocksItem(list, path)) original(owner, sel, list, path);
+            });
+        } else {
+            BOOL (*original)(id, SEL, UICollectionView *, NSIndexPath *) = (void *)method_getImplementation(method);
+            replacement = imp_implementationWithBlock(^BOOL(id owner, UICollectionView *list, NSIndexPath *path) {
+                return !blocksItem(list, path) && original(owner, sel, list, path);
+            });
+        }
+        class_replaceMethod(cls, sel, replacement, method_getTypeEncoding(method));
+    }
+}
+
+%group PlanDrawerTaps
+%hook UICollectionView
+
+- (void)setDelegate:(id<UICollectionViewDelegate>)delegate {
+    if (blocksDrawerTaps(self)) guardDrawerDelegate(delegate);
+    %orig;
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = %orig;
+    if (!hit || !blocksDrawerTaps(self)) return hit;
+    // Keep the list's pan recognizer in the responder chain, but not the cell's
+    // controls or gestures. Retrine's settings row is a sibling, not a cell.
+    for (UIView *view = hit; view && view != self; view = view.superview) {
+        if (isPlanRow(view) || ([view isKindOfClass:UICollectionViewCell.class] && isPlanCell(view))) {
+            guardDrawerDelegate(self.delegate);
+            return self;
+        }
+    }
+    return hit;
+}
+
+%end
+%end
+
+static void refreshDrawerTaps(BOOL atLaunch) {
+    BOOL enabled = SGHidden(SGKeyPlanLabelDisableTap);
+    if (disableTap == enabled) return;
+    disableTap = enabled;
+    if (!enabled) return;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        %init(PlanDrawerTaps);
+    });
+    if (atLaunch) return;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            SGForEachView(window, ^(UIView *view) {
+                if ([view isKindOfClass:UICollectionView.class] && blocksDrawerTaps((UICollectionView *)view))
+                    guardDrawerDelegate(((UICollectionView *)view).delegate);
+            });
+        }
+    }
 }
 
 static BOOL isInsideYourPlanSideDrawer(UIView *view) {
@@ -427,7 +517,7 @@ static atomic_bool refreshPending;
 
 static NSArray *planSettings(void) {
     return @[@(SGPlanLabelModeNow()), SGPlanLabelCustomText() ?: @"",
-             @(SGPlanLabelCustomColorRGB()), @(SGPlanLabelBackgroundColorRGB())];
+             @(SGPlanLabelCustomColorRGB()), @(SGPlanLabelBackgroundColorRGB()), @(SGHidden(SGKeyPlanLabelDisableTap))];
 }
 
 void SGRefreshPlanLabels(void) {
@@ -436,6 +526,7 @@ void SGRefreshPlanLabels(void) {
         return;
     }
     appliedSettings = planSettings();
+    refreshDrawerTaps(NO);
     active = SGPlanLabelIsActive();
     if (!active) {
         detachedPills = nil;
@@ -744,6 +835,7 @@ static void installPlanLabelHooks(void) {
     SGPlanLabelBootstrapRetrine();
 #endif
     appliedSettings = planSettings();
+    refreshDrawerTaps(YES);
     active = SGPlanLabelIsActive();
     if (active) installPlanLabelHooks();
     [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification

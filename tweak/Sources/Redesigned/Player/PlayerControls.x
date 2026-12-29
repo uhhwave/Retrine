@@ -27,6 +27,7 @@
 #import "Redesigned/Kit/SGRModeRail.h"
 #import "Redesigned/Kit/SGRPress.h"
 #import "Redesigned/Kit/SGRRefinements.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/AudioQuality.h"
@@ -36,7 +37,9 @@
 #import "Shared/SGMediaClock.h"
 #import "Shared/SponsorBlock/SponsorBlock.h"
 #import "Player.h"
+#import "PlayerChip.h"
 #import "PlayerChorus.h"
+#import "PlayerQuality.h"
 #import "PlayerMix.h"
 #import "Shared/AutoMix/AutoMixPreview.h"
 
@@ -64,7 +67,8 @@ static BOOL controlsActive(void) {
 }
 static NSHashTable<UIView *> *sg_deferredLayouts;
 static BOOL deferLayout(UIView *view) {
-    if (controlsActive()) return NO;
+    // The first foreground layout can precede didBecomeActive. Only defer after resignation or in background.
+    if (!sg_controlsInactive && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground) return NO;
     if (!sg_deferredLayouts) sg_deferredLayouts = [NSHashTable weakObjectsHashTable];
     [sg_deferredLayouts addObject:view];
     return YES;
@@ -568,10 +572,10 @@ BOOL SGRSeekTapLands(UIView *unit, UISlider *slider, CGPoint point) {
     CGRect bounds = slider.bounds;
     CGRect thumb = [slider thumbRectForBounds:bounds trackRect:[slider trackRectForBounds:bounds] value:slider.value];
     if (CGRectContainsPoint(CGRectInset([unit convertRect:thumb fromView:slider], -kThumbSlop, -kThumbSlop), point)) return NO;
-    // The audio quality badge between the times opens its details.
+    // The audio quality badge or chorus button between the times takes its own taps.
     UIView *badge = SGAudioQualityShownBadge(unit);
     if (badge && [badge pointInside:[unit convertPoint:point toView:badge] withEvent:nil]) return NO;
-    if (SGRChorusTakes(unit, point)) return NO;
+    if (SGRChipAt(unit, point) || SGRChorusTakes(unit, point)) return NO;
     for (UIView *time in @[SGRFindByIdentifier(unit, @"now-playing-time-take-label", &kTakeTimeKey) ?: NSNull.null,
                            SGRFindByIdentifier(unit, @"now-playing-time-remaning-label", &kRemainingTimeKey) ?: NSNull.null]) {
         if ([time isKindOfClass:UIView.class] && !time.hidden && CGRectContainsPoint([unit convertRect:time.bounds fromView:time], point)) return NO;
@@ -886,8 +890,8 @@ static CGFloat sg_scrubMiddle;
 typedef NS_ENUM(NSUInteger, SGRModelUpdate) { SGRNativeValue, SGRApplyingModel, SGRRestingModel };
 
 // NowPlaying_ECMKit.ProgressBar.Slider.model is an inline Swift Model?, not an Objective-C object.
-// 9.2.0's field descriptor and loads at 0x10838f0dc agree on this layout; nil has no segments storage. 9.2.6's
-// descriptors for Model and Slider (0x10c513160, 0x10c51322c) list the same fields in the same order.
+// 9.2.0's field descriptor and loads at 0x10838f0dc agree on this layout; nil has no segments storage.
+// Model and Slider descriptors match in 9.2.6 (0x10c513160, 0x10c51322c) and 9.2.10 (0x10c8f46b4, 0x10c8f4780).
 typedef struct {
     uint8_t disallowSeeking;
     double position, duration;
@@ -932,13 +936,33 @@ static BOOL tailAppActive(SGRBarRail *rail) {
     return !rail.appBackground && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
 }
 @implementation SGRBarRail
-- (void)markChoruses {
+- (void)placeMarks:(CGSize)size played:(CGFloat)width {
+    _marks.affineTransform = _paintedRTL ? CGAffineTransformMakeScale(-1, 1) : CGAffineTransformIdentity;
+    [_marks placeOn:CGRectMake(_paintedRTL ? 0 : -width, 0, size.width, size.height)];
+}
+- (void)updateMarks {
+    if (!SGRChorusHasMarks()) {
+        [_marks removeFromSuperlayer];
+        _marks = nil;
+        _remaining.masksToBounds = NO;
+        return;
+    }
+    if (_marks) return;
     _marks = [SGRChorusMarks layer];
     _remaining.masksToBounds = YES;
     [_remaining addSublayer:_marks];
+    // A paused bar can keep its painted split without another layout.
+    CGFloat played = _fill.bounds.size.width;
+    [self placeMarks:CGSizeMake(played + _remaining.bounds.size.width, _remaining.bounds.size.height) played:played];
+}
+- (void)markChoruses {
+    [self updateMarks];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(chorusChanged) name:SGRChorusDidChangeNotification object:nil];
 }
-- (void)chorusChanged { [self.host setNeedsLayout]; }
+- (void)chorusChanged {
+    [self updateMarks];
+    [self.host setNeedsLayout];
+}
 - (void)themeChanged:(NSNotification *)note {
     UISlider *slider = (id)self.superview;
     if (![slider isKindOfClass:UISlider.class]) return;
@@ -1009,10 +1033,8 @@ static BOOL tailAppActive(SGRBarRail *rail) {
     CGFloat width = size.width * share, remaining = size.width - width;
     _fill.frame = CGRectMake(rtl ? remaining : 0, 0, width, size.height);
     _remaining.frame = CGRectMake(rtl ? 0 : width, 0, remaining, size.height);
-    if (_marks) {
-        _marks.affineTransform = rtl ? CGAffineTransformMakeScale(-1, 1) : CGAffineTransformIdentity;
-        [_marks placeOn:CGRectMake(rtl ? 0 : -width, 0, size.width, size.height)];
-    }
+    _paintedRTL = rtl;
+    if (_marks) [self placeMarks:size played:width];
 }
 @end
 
@@ -1054,7 +1076,8 @@ static void bindSliderModel(UISlider *slider, SGRBarRail *rail) {
     NSString *version = [app objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     NSString *build = [app objectForInfoDictionaryKey:@"CFBundleVersion"];
     NSDictionary *verified = @{@"9.1.90": @"919002269", @"9.2.0": @"920002054",
-                               @"9.2.2": @"920202587", @"9.2.4": @"920402656", @"9.2.6": @"920602785"};
+                               @"9.2.2": @"920202587", @"9.2.4": @"920402656", @"9.2.6": @"920602785",
+                               @"9.2.10": @"921003040"};
     if (!version || ![verified[version] isEqual:build]) return;
     Class cls = SGClassOnce(NSClassFromString(@"_TtCO17NowPlaying_ECMKit11ProgressBar6Slider"));
     if (![slider isKindOfClass:cls]) return;
@@ -1070,6 +1093,7 @@ static void bindSliderModel(UISlider *slider, SGRBarRail *rail) {
     SGAddPlayerStateObserver(rail);
     rail.inputGeneration = atomic_load(&sg_seekGeneration);
     rail.appBackground = !controlsActive();
+    rail.enteringForeground = rail.appBackground;
     for (NSString *event in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification,
                               UIApplicationWillEnterForegroundNotification,
                               UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, SGRPlayerVisibilityDidChangeNotification, SGRSeekGenerationChanged])
@@ -1262,7 +1286,6 @@ static void placeRestingRail(UISlider *slider, SGRBarRail *rail) {
     rail.paintedSource = split.source;
     rail.paintedScale = scale;
     rail.paintedPixel = pixel;
-    rail.paintedRTL = rtl;
     rail.paintedEnd = end;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -1808,8 +1831,9 @@ static BOOL miniBarSlider(UIView *slider) {
         }
     }
     %orig;
-    SGRProgressRailChanged(slider, slider.isTracking || slider == sg_scrubSlider);
     SGRBarRail *rest = objc_getAssociatedObject(slider, &kBarKey);
+    if (!rest) SGRNowPlayingBarSliderLaidOut(slider);
+    SGRProgressRailChanged(slider, slider.isTracking || slider == sg_scrubSlider);
     if (rest && !rest.hidden) placeRestingRail(slider, rest);
     // At rest neither track color nor a disabled band depends on the value
     // or bounds. UIKit and the tracker still get every layout, including resizes.
@@ -1881,10 +1905,10 @@ static BOOL sliderBranchVisibleInHost(UIView *view, UIView *host) {
     return [view isDescendantOfView:host];
 }
 
-static void durationLaidOut(UIViewController *unit) {
-    UIView *host = unit.viewIfLoaded;
-    if (!host || deferLayout(host)) return;
+static void durationLaidOut(UIView *host) {
+    if (!host) return;
     if (!objc_getAssociatedObject(host, &kDurationHostKey)) objc_setAssociatedObject(host, &kDurationHostKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (deferLayout(host)) return;
     // The bar's element, its times at its edges, inset to the player's margin.
     UIView *bar = ownedSliderIn(host, kSliderID, &kSliderKey);
     BOOL barBranchVisible = sliderBranchVisibleInHost(bar, host);
@@ -1947,7 +1971,7 @@ static void durationLaidOut(UIViewController *unit) {
 %hook _TtC20NowPlaying_ModesImpl19DurationElementUnit
 - (void)viewDidLayoutSubviews {
     %orig;
-    durationLaidOut((UIViewController *)self);
+    durationLaidOut(((UIViewController *)self).viewIfLoaded);
 }
 %end
 
@@ -2048,7 +2072,7 @@ static Class sg_episodeSlider, sg_episodeAudio;
 %hook SGRDJControlsDurationUnit
 - (void)viewDidLayoutSubviews {
     %orig;
-    durationLaidOut((UIViewController *)self);
+    durationLaidOut(((UIViewController *)self).viewIfLoaded);
 }
 %end
 %end
@@ -2056,6 +2080,7 @@ static Class sg_episodeSlider, sg_episodeAudio;
 %ctor {
     if (!SGRedesignedUI()) return;
     SGAudioQualitySetRedesignedGlass(SGRGlassEffect, SGRStoredGlassMaterial() == SGRGlassMaterialClear);
+    SGAudioQualitySetRedesignedMenu(SGRQualityMenu, SGRQualityNextText, SGRChorusFitsBeside, SGRChipTakesTouches);
     SGRChorusStart();
     sg_mixProgress = SGFlag(SGKeyAutoMixShowProgress, NO);
     [NSNotificationCenter.defaultCenter addObserverForName:UIAccessibilityDarkerSystemColorsStatusDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
@@ -2076,8 +2101,12 @@ static Class sg_episodeSlider, sg_episodeAudio;
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             sg_controlsInactive = ![note.name isEqual:UIApplicationDidBecomeActiveNotification];
             if (sg_controlsInactive) return;
-            for (UIView *view in sg_deferredLayouts) [view setNeedsLayout];
+            NSArray<UIView *> *deferred = sg_deferredLayouts.allObjects;
             sg_deferredLayouts = nil;
+            for (UIView *view in deferred) {
+                if (objc_getAssociatedObject(view, &kDurationHostKey)) durationLaidOut(view);
+                [view setNeedsLayout];
+            }
             SPTPlayerState *state = SGPlayerState();
             [sg_controlsWatcher playerStateDidReport:state];
             [sg_controlsWatcher playerStateDidChange:state];

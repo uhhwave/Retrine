@@ -34,7 +34,6 @@ static void choose(SGLibraryFont *font) {
 @implementation SGFontLibraryList {
     NSArray<NSArray<SGLibraryFont *> *> *_sections;   // Korean, then the others
     UIView *_header;
-    id _observer;
 }
 
 - (instancetype)init {
@@ -46,21 +45,17 @@ static void choose(SGLibraryFont *font) {
     return self;
 }
 
-- (void)dealloc {
-    if (_observer) [NSNotificationCenter.defaultCenter removeObserver:_observer];
-}
-
 - (void)viewDidLoad {
     [super viewDidLoad];
+    // Off-screen cells miss progress events; configure them only as they come on screen.
+    self.tableView.prefetchingEnabled = NO;
     _header = SGNote(SGL(@"settings.font.library.intro", @"Families under the SIL Open Font License, free to use, from Google Fonts. "
                          "Each file is checked before it is kept, and stays on this iPhone. A family you download becomes the app's font "
                          "when Spotify starts again. Swipe left on one to delete it or read its license."));
     self.tableView.tableHeaderView = _header;
-    __weak SGFontLibraryList *page = self;
-    // Posted on the main thread only (FontLibrary.m).
-    _observer = [NSNotificationCenter.defaultCenter addObserverForName:SGFontLibraryChangedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        [page refreshFamily:note.userInfo[@"identifier"]];
-    }];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(refreshFamily:) name:SGFontLibraryChangedNotification object:nil];
+    [center addObserver:self selector:@selector(refreshFamily:) name:SGFontLibraryProgressNotification object:nil];
     // So a family already here can be drawn in itself, whichever font the app uses: registered off main,
     // and each row is refreshed by the notification above once its family is known.
     SGFontLibraryRegisterInstalled();
@@ -92,12 +87,13 @@ static void choose(SGLibraryFont *font) {
 }
 
 // Only the row that changed, so a download's progress does not redraw the whole list ten times a second.
-- (void)refreshFamily:(NSString *)identifier {
+- (void)refreshFamily:(NSNotification *)note {
     if (!self.isViewLoaded) return;
+    NSString *identifier = note.userInfo[@"identifier"];
     NSIndexPath *path = identifier ? [self pathOf:identifier] : nil;
-    UITableViewCell *cell = path ? [self.tableView cellForRowAtIndexPath:path] : nil;
+    if (!path || ![self.tableView.indexPathsForVisibleRows containsObject:path]) return;
+    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:path];
     if (cell) [self fill:cell font:_sections[(NSUInteger)path.section][(NSUInteger)path.row]];
-    else [self.tableView reloadData];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {

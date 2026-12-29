@@ -36,9 +36,6 @@ static const float restingOpacity = 0.42;
     self.opaque = NO;
     self.clipsToBounds = YES;
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    // Spotify repaints opaque rows and backgrounds independently of page layout. Add light
-    // over the scrolling surface, below the header, without darkening white foreground ink.
-    self.layer.compositingFilter = @"plusL";
     _field = [SGRFlowLayer layer];
     _field.opacity = restingOpacity;
     _field.hidden = YES;
@@ -189,7 +186,7 @@ static const float restingOpacity = 0.42;
         return;
     }
     NSString *name = note.name;
-    if ([name isEqual:SGRPageAmbientChanged] && ![NSUserDefaults.standardUserDefaults boolForKey:SGRKeyPageAmbient]) {
+    if (self.owner && [name isEqual:SGRPageAmbientChanged] && ![NSUserDefaults.standardUserDefaults boolForKey:SGRKeyPageAmbient]) {
         [self removeFromSuperview];
         objc_setAssociatedObject(self.owner, &ambientKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
@@ -204,6 +201,10 @@ static const float restingOpacity = 0.42;
 }
 @end
 
+UIView *SGRBackgroundAmbient(UIView *host) {
+    return [[SGRPageAmbient alloc] initWithFrame:host.bounds];
+}
+
 void SGRLayoutPageAmbient(UIView *owner, UIView *page, UIScrollView *list) {
     if (SGCurrentVisualMode()) return;
     if (![NSUserDefaults.standardUserDefaults boolForKey:SGRKeyPageAmbient]) return;
@@ -213,7 +214,9 @@ void SGRLayoutPageAmbient(UIView *owner, UIView *page, UIScrollView *list) {
         return;
     }
     if (!view) {
-        view = [[SGRPageAmbient alloc] initWithFrame:page.bounds];
+        view = (SGRPageAmbient *)SGRBackgroundAmbient(page);
+        // Over opaque scrolling surfaces add light without darkening white foreground ink.
+        view.layer.compositingFilter = @"plusL";
         view.owner = owner;
         objc_setAssociatedObject(owner, &ambientKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }

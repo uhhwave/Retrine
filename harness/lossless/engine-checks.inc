@@ -4,6 +4,7 @@ static dispatch_semaphore_t arrived, resume, inWait;
 static dispatch_block_t beforeCommit, betweenBounds, delayedError, duringError;
 static BOOL holdCapture, deferError, timeoutCapture;
 static dispatch_block_t partialCapture;
+static dispatch_block_t afterRead;
 static dispatch_time_t parkDelay;
 static enum { Clock, Cancel, BeforeWait } parkMode;
 static enum { Good, OpenFailure, SeekFailure, ReadFailure, EmptyFirst, PrefixFailure, LaterFailure } fault;
@@ -86,6 +87,7 @@ static OSStatus testRead(ExtAudioFileRef file, UInt32 *frames, AudioBufferList *
         }
     }
     OSStatus status = ExtAudioFileRead(file, frames, buffers);
+    if (file == sg_reader.file && afterRead) afterRead();
     if (file == playbackReader && beforeCommit) {
         dispatch_block_t b = beforeCommit; beforeCommit = nil; b();
     }
@@ -249,6 +251,34 @@ static void exerciseRing(NSString *directory, int rate) {
     HARNESS_CHECK(!SGLosslessPlaying() && !failuresReported);
     stop();
 }
+static void exerciseCancellation(NSString *directory) {
+    prepare(directory, 44100);
+    uint64_t token = admit();
+    __block BOOL interrupted = NO;
+    afterRead = ^{
+        HARNESS_CHECK(!interrupted);
+        interrupted = YES;
+        SGLosslessCancel(token, NO);
+    };
+    HARNESS_CHECK(!runAnchor(token, sourceEpoch));
+    afterRead = nil;
+    dispatch_sync(queue(), ^{
+        HARNESS_CHECK(interrupted && !sg_coarse && !sg_reader.file && !sg_path);
+    });
+
+    interrupted = NO;
+    afterBatch = ^{
+        HARNESS_CHECK(!interrupted);
+        interrupted = YES;
+        ++sourceEpoch;
+    };
+    token = admit();
+    HARNESS_CHECK(!runAnchor(token, sourceEpoch));
+    afterBatch = nil;
+    HARNESS_CHECK(interrupted && searchSeeks == 1 && !SGLosslessPlaying());
+    stop();
+}
+
 static void runEngineChecks(NSString *directory) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30*NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         HARNESS_FAIL(@"engine worker or owner failed to finish");
@@ -257,6 +287,7 @@ static void runEngineChecks(NSString *directory) {
         reportedToken = [note.object unsignedLongLongValue]; ++failuresReported;
     }];
     exerciseCapture(directory);
+    exerciseCancellation(directory);
     prepare(directory, 44100);
     NSString *candidate = [directory stringByAppendingPathComponent:@"candidate.flac"];
     HARNESS_CHECK(!link(assetPath.fileSystemRepresentation, candidate.fileSystemRepresentation));

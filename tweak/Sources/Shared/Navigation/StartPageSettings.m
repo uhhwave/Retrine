@@ -40,7 +40,6 @@ void SGFillStartPageCell(UITableViewCell *cell, NSArray<NSDictionary *> *(*shown
         [items addObject:item];
     }
     SGFillCell(cell, title, nil, nil, nil);
-    SGEndWithMenu(cell, SGWithInfo(SGMenuButton(title, name, items), ^{
-        SGPresentInformation(SGTopController(), title, SGL(@"settings.startpage.footer", @"The tab Spotify opens on the next time it starts. A link, a notification, a widget or a shortcut still opens its own page. If you hide or remove the tab, Spotify starts where it normally does."));
-    }), name);
+    SGEndWithMenu(cell, SGWithInfoText(SGMenuButton(title, name, YES, items), title,
+        SGL(@"settings.startpage.footer", @"The tab Spotify opens on the next time it starts. A link, a notification, a widget or a shortcut still opens its own page. If you hide or remove the tab, Spotify starts where it normally does.")), name);
 }

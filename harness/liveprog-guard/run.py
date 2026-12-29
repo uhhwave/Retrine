@@ -120,7 +120,7 @@ with tempfile.TemporaryDirectory(prefix="retrine-liveprog-guard-") as directory:
                                f"{result.stdout}\n{result.stderr}")
         print(f"PASS mutation {name}: {result.stderr.strip()}", flush=True)
 
-    old = " && !sg_followingRoute"
+    old = " && !SGDSPFollowingPreset()"
     if pending.count(old) != 1:
         raise RuntimeError("route mutation: expected one live source match")
     (out / "AudioEffectsApply.m").write_text(pending.replace(old, ""))

@@ -56,8 +56,6 @@ extern NSNotificationName const SGRNavbarStockDidChange;
 // reads as Navbar.x last saw it this run: the name changes with the app's language, the page does not. Main thread only.
 // The setter takes them from any thread, as Spotify reads its list on a thread of its choosing: on the main queue it
 // keeps them and lays the bar out again (SGRRefreshTabBar) when they differ from those kept.
-NSDictionary<NSString *, NSString *> *SGRNavbarStockURIs(void);
-NSString *SGRNavbarStockPage(NSString *title);
 void SGRSetNavbarStockURIs(NSDictionary<NSString *, NSString *> *urisByTitle);
 // What a tab of the mod's own opens: its URI as typed or pasted, share links made spotify: URIs, and
 // the URIs of presets that never opened (spotify:collection:playlists, up to 0.20) moved to the ones
@@ -77,6 +75,20 @@ NSArray<UIView *> *SGRComposedTabItems(UIView *tabBar);
 // Lays the bar out again after the Navbar page changes something, so it does not wait for a touch.
 void SGRRefreshTabBar(void);
 BOOL SGRSystemTabBarOn(void);
+// TabBarUIKit.x: that bar on any iPhone. Off unless set, read at launch. Available where Spotify has the container and iOS
+// is 27 or later, which its maker asks for.
+#define SGRKeySystemTabBar @"spotifyglass.redesign.tabbar.system"
+BOOL SGRSystemTabBarAvailable(void);
+// Whether this launch has it. UIKit then minimizes the bar and places the mini player: whether it stands in the bar's row, and
+// its place in `host`'s coordinates (CGRectNull while there is none).
+BOOL SGRUIKitTabBarOn(void);
+BOOL SGRUIKitTabBarMinimized(void);
+CGRect SGRUIKitAccessoryFrame(UIView *host);
+CGRect SGRUIKitMinimizedRow(UIView *host);
+void SGRUIKitTabBarLaidOut(void);
+@class UITabBarController;
+void SGRUIKitTabBarLoaded(UITabBarController *container);
+void SGRUIKitTabBarMinimizeChanged(void);
 NSArray *SGRSystemTabGroups(NSArray *visible);
 void SGRRefreshSystemTabBar(void);
 UIImage *SGRSystemTabGlyph(NSString *title, BOOL active);

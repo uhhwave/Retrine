@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Retrine · Web remote</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header>
+    <strong><span class="mark" aria-hidden="true">◍</span> Retrine</strong>
+    <span role="status" id="status">Connecting…</span>
+    <button id="logout" hidden>Sign out</button>
+  </header>
+  <form id="lock" hidden>
+    <h1>Web remote</h1>
+    <p>Use the passcode from Retrine → Web remote on your phone.</p>
+    <label>Passcode <input id="code" type="password" autocomplete="off" required></label>
+    <button class="accent" id="unlock">Connect</button>
+    <p role="alert" id="error"></p>
+  </form>
+  <main hidden>
+    <section id="player">
+      <div class="cover"><img alt="" id="cover" hidden></div>
+      <h1 id="title"></h1>
+      <p id="artist"></p>
+      <input id="progress" type="range" min="0" step="1" value="0" aria-label="Playback position">
+      <div class="time"><span id="elapsed"></span><span id="duration"></span></div>
+      <div class="controls">
+        <button id="previous" aria-label="Previous"><i></i></button>
+        <button id="toggle" class="accent" aria-label="Play"><i></i></button>
+        <button id="next" aria-label="Next"><i></i></button>
+      </div>
+      <div class="volume">
+        <button id="down" aria-label="Volume down">−</button>
+        <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Volume">
+        <button id="up" aria-label="Volume up">+</button>
+      </div>
+      <p role="alert" id="notice"></p>
+    </section>
+    <section class="panel">
+      <nav aria-label="View">
+        <button id="lines" aria-pressed="true">Lyrics</button>
+        <button id="upcoming" aria-pressed="false">Queue</button>
+      </nav>
+      <div id="lyrics"></div>
+      <div id="queue" hidden></div>
+    </section>
+  </main>
+</body>
+</html>

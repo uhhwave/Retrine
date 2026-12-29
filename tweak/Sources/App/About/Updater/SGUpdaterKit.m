@@ -150,14 +150,15 @@ static BOOL makeDirectory(NSURL *url) {
                                                   attributes:@{NSFilePosixPermissions:@0700} error:NULL];
 }
 
-NSString *SGUpdaterIPAVersion(NSURL *ipa) {
+NSString *SGUpdaterIPAVersion(NSURL *ipa, NSProgress *progress) {
+    if (progress.cancelled) return nil;
     NSURL *root = SGUpdaterWorkRoot();
     if (![NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES
                                                 attributes:@{NSFilePosixPermissions:@0700} error:NULL]) return nil;
     NSURL *temp = child(root, NSUUID.UUID.UUIDString);
     if (!makeDirectory(temp)) return nil;
-    NSString *version = SGUpdaterExtractIPA(ipa, temp, YES, nil) ? spotify(temp, YES, NO)[@"CFBundleShortVersionString"] : nil;
-    return [NSFileManager.defaultManager removeItemAtURL:temp error:NULL] ? version : nil;
+    NSString *version = SGUpdaterExtractIPA(ipa, temp, YES, progress) ? spotify(temp, YES, NO)[@"CFBundleShortVersionString"] : nil;
+    return [NSFileManager.defaultManager removeItemAtURL:temp error:NULL] && !progress.cancelled ? version : nil;
 }
 
 static BOOL exists(NSURL *url) {
@@ -310,7 +311,8 @@ static BOOL registerRetrine(NSMutableDictionary *info, BOOL keepExtensions) {
     return YES;
 }
 
-NSURL *SGUpdaterStage(NSString *version, NSURL *localIPA, NSString *bundleID, BOOL keepExtensions, BOOL keepWidgets,
+NSURL *SGUpdaterStage(NSString *version, NSURL *localIPA, NSString *expectedSpotifyVersion,
+                      NSString *bundleID, BOOL keepExtensions, BOOL keepWidgets,
                       NSURL *work, NSProgress *progress) {
     [progress setUserInfoObject:nil forKey:SGUpdaterRejectedDigestsKey];
     progress.localizedAdditionalDescription = SGL(@"updater.stage.invalid", @"Invalid bundle ID or work directory.");
@@ -329,7 +331,7 @@ NSURL *SGUpdaterStage(NSString *version, NSURL *localIPA, NSString *bundleID, BO
                                                      SGL(@"updater.stage.clone", @"Cannot clone this Retrine installation.");
     if (!(local ? SGUpdaterExtractIPA(localIPA, app, NO, progress) : SGUpdaterClone(installed, app, progress))) return nil;
     NSMutableDictionary *info = spotify(app, local, YES);
-    if (!info || progress.cancelled) return nil;
+    if (!info || progress.cancelled || (local && ![expectedSpotifyVersion isEqual:info[@"CFBundleShortVersionString"]])) return nil;
     NSDictionary *original = [info copy];
     if (!registerRetrine(info, keepExtensions)) return nil;
     info[@"CFBundleIdentifier"] = bundleID;

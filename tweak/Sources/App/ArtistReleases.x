@@ -1,7 +1,6 @@
 #import "Core/SGViewTree.h"
-#import "Redesigned/Artist/ArtistDiscography.h"
+#import "Redesigned/Artist/ArtistReleasesPass.h"
 #import "Redesigned/Kit/SGRPass.h"
-#import <objc/runtime.h>
 
 static Class releasesPage;
 static NSString *const listID = @"Releases.Page.CollectionView";
@@ -14,7 +13,7 @@ static UIViewController *releasesOwner(UIView *view) {
 
 // A diffable update can lay out only the collection, not its controller.
 static void snapshotChanged(UICollectionView *list) {
-    if ([list.accessibilityIdentifier isEqual:listID]) [releasesOwner(list).viewIfLoaded setNeedsLayout];
+    if ([list.accessibilityIdentifier isEqual:listID]) [SGRArtistDiscography snapshotChanged:releasesOwner(list)];
 }
 
 %hook UICollectionView
@@ -24,6 +23,14 @@ static void snapshotChanged(UICollectionView *list) {
 }
 - (void)performBatchUpdates:(dispatch_block_t)updates completion:(void (^)(BOOL))completion {
     UICollectionView *list = (id)self;
+    // The preview (track six + More) and the expanded tracks + Less replace one another.
+    // Cross-fading both sets at fixed positions while the releases slide through them overlaps them.
+    if (SGRArtistHasPopularToggle(list)) {
+        [UIView performWithoutAnimation:^{
+            %orig(updates, completion);
+        }];
+        return;
+    }
     if (![list.accessibilityIdentifier isEqual:listID]) {
         %orig;
         return;
@@ -33,6 +40,11 @@ static void snapshotChanged(UICollectionView *list) {
         if (completion) completion(finished);
         snapshotChanged(list);
     });
+}
+- (void)adjustedContentInsetDidChange {
+    %orig;
+    UICollectionView *list = (id)self;
+    if ([list.accessibilityIdentifier isEqual:listID]) [SGRArtistDiscography insetsChanged:list controller:releasesOwner(list)];
 }
 %end
 
@@ -51,14 +63,7 @@ static void snapshotChanged(UICollectionView *list) {
     SGRPassView(NSClassFromString(SGRReleaseChipClass), ^(UIView *chip) {
         UIView *strip = chip.superview;
         while (strip && ![strip.accessibilityIdentifier isEqual:SGRReleaseChipsID]) strip = strip.superview;
-        UIViewController *page = releasesOwner(strip);
-        if (!page) return;
-        static char key;
-        NSNumber *selection = SGRArtistReleaseFilter(strip);
-        NSNumber *previous = objc_getAssociatedObject(page, &key);
-        if (selection == previous || [selection isEqual:previous]) return;
-        objc_setAssociatedObject(page, &key, selection, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [page.viewIfLoaded setNeedsLayout];
+        if (strip && chip.window) [SGRArtistDiscography chipsChanged:strip controller:releasesOwner(strip)];
     });
     SGRPassController(releasesPage, ^(UIViewController *page) {
         static char listKey;

@@ -24,7 +24,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$OUT/gen/PlaylistField.m" "$OUT/gen/PlaylistRows.m" "$OUT/gen/PlaylistMenu.m" \
     "$SRC/Core/SGVisualMode.m" "$SRC/Redesigned/Kit/SGRModeCover.m" \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SG*Glass*.m \
-    "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGLocalize.m "$HERE/../page-style-with-presenter-stubs.m" \
+    "$SRC"/Core/SGBackdrop.m "$SRC/Core/SGBackdropLuma.m" "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGLocalize.m "$HERE/../page-style-with-presenter-stubs.m" \
     "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRPalette.m "$SRC"/Redesigned/Kit/SGRField.m "$SRC"/Redesigned/Kit/SGRFlow.m "$SRC"/Redesigned/Kit/SGRFluid.m "$SRC"/Redesigned/Kit/SGRFluidGPU.m \
     "$SRC/Shared/TrackColors/TrackInk.m" \
     "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRGlyph.m "$SRC"/Redesigned/Kit/SGRRestyle.m \

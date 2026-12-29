@@ -1,5 +1,6 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Player/PlayerChip.h"
 #import "Redesigned/Player/PlayerChorus.h"
 #import "Redesigned/Player/PlayerLandscape.h"
 #import "Settings/SGPageStyle.h"
@@ -50,8 +51,19 @@ void SGKaraokeSeek(NSInteger ms) {
     [seeks addObject:@(ms)];
 }
 void SGPlayFeedback(SGFeedback feedback) {}
-void SGScrubBegan(float position) {}
-void SGScrubMoved(float position) {}
+void SGScrubBarBegan(SGScrub *scrub, float position, BOOL song) {}
+void SGScrubBarMoved(SGScrub *scrub, float position) {}
+static UIView *(^sg_hitFilter)(UIView *, CGPoint);
+static UIView *sg_filteredStack;
+BOOL SGRFilterHitTest(UIView *view, UIView *(^filter)(UIView *hit, CGPoint point)) {
+    sg_filteredStack = view;
+    sg_hitFilter = [filter copy];
+    return view != nil;
+}
+static UIView *hitInStack(UIView *stack, CGPoint point) {
+    UIView *hit = [stack hitTest:point withEvent:nil];
+    return stack == sg_filteredStack && sg_hitFilter ? sg_hitFilter(hit, point) : hit;
+}
 UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
 UIColor *SGRSecondary(void) { return UIColor.lightGrayColor; }
 UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategory largest) {
@@ -135,22 +147,25 @@ static void checkChips(void) {
     button.plain = NO;
     [button placeAt:button.center like:a];
     CHECK(fabs(button.layer.cornerRadius - button.bounds.size.height / 2) < 0.01);
-    Touch *touch = [Touch new];
-    touch.point = [stack convertPoint:button.center fromView:unit];
-    touch.view = [stack hitTest:touch.point withEvent:nil];
-    CHECK(touch.view == controls && SGRChorusTakes(unit, button.center));
-    UIGestureRecognizer *tap = stack.gestureRecognizers.lastObject;
-    CHECK([tap.delegate gestureRecognizer:tap shouldReceiveTouch:(UITouch *)touch]);
-    touch.point = CGPointMake(201, 148);
-    touch.view = [stack hitTest:touch.point withEvent:nil];
-    CHECK(touch.view == play && ![tap.delegate gestureRecognizer:tap shouldReceiveTouch:(UITouch *)touch]);
+    CGPoint onChorus = [stack convertPoint:button.center fromView:unit];
+    CHECK([stack hitTest:onChorus withEvent:nil] == controls && SGRChorusTakes(unit, button.center));
+    CHECK(hitInStack(stack, onChorus) == button);
+    CGPoint onPlay = CGPointMake(201, 148);
+    CHECK([stack hitTest:onPlay withEvent:nil] == play && hitInStack(stack, onPlay) == play);
 
-    UIView *quality = [[UIView alloc] initWithFrame:CGRectMake(151, 28, 100, 20)];
+    UIControl *quality = [[UIControl alloc] initWithFrame:CGRectMake(151, 28, 100, 20)];
     [unit addSubview:quality];
+    SGRChipTakesTouches(unit, quality);
     SGRChorusPlaceBetween(unit, a, b, quality, 5);
     CHECK(CGRectGetMaxX(quality.frame) + 8 == CGRectGetMinX(button.frame));
     CHECK(CGRectGetMidX(CGRectUnion(quality.frame, button.frame)) == 201);
     CHECK(!SGRChorusTakes(unit, quality.center));
+    CHECK(SGRChipAt(unit, quality.center) == quality);
+    CHECK(hitInStack(stack, [stack convertPoint:quality.center fromView:unit]) == quality);
+    // Quality chip keeps its face even where play's area starts over it.
+    play.frame = CGRectMake(140, 12, 120, 64);
+    CHECK(hitInStack(stack, [stack convertPoint:quality.center fromView:unit]) == quality);
+    CHECK(SGRChorusFitsBeside(unit, 100, 300));
     b.frame = CGRectMake(165, 26, 32, 15);
     SGRChorusPlaceBetween(unit, a, b, quality, 5);
     CHECK(button.hidden && !SGRChorusTakes(unit, button.center));

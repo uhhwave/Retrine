@@ -131,6 +131,7 @@ BOOL SGLyricsStandAsideForEevee(void) { return NO; }
 BOOL SGEnabled(NSString *key) { return YES; }
 NSArray *SGKaraokeLinesForTrack(NSString *track) { return nil; }
 id SGLyricsKeptAnswer(NSString *track) { return nil; }
+BOOL SGLyricsFetching(NSString *track) { return NO; }
 void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray *, NSString *, SGLyricsResult *)) { done(nil, nil, nil); }
 NSArray *SGLyricsProviderTranslationsForLanguage(NSArray *lines, NSString *language) { return lines; }
 NSArray *SGLyricsOrder(void) { return order; }

@@ -49,6 +49,7 @@ static SGLyricsRecency sg_commontrackOrder = {.limit = kKeptTracks};
 static NSMutableDictionary<NSString *, NSDictionary *> *sg_translations;
 static SGLyricsRecency sg_translationOrder = {.limit = kKeptTracks, .ttl = SGLyricsMemoSeconds};
 static NSMutableDictionary<NSString *, SGMusixmatchLookup *> *sg_translationsWaiting;
+static NSString *const kHost = @"apic-appmobile.musixmatch.com";
 
 static void setUp(void) {
     static dispatch_once_t once;
@@ -111,7 +112,7 @@ static NSURLRequest *requestFor(NSString *method, NSDictionary<NSString *, NSStr
 #pragma mark - its limit
 
 BOOL SGMusixmatchQuiet(void) {
-    return sg_quietUntil.timeIntervalSinceNow > 0;
+    return sg_quietUntil.timeIntervalSinceNow > 0 || SGLyricsHostRateLimitUntil(kHost) > 0;
 }
 
 static void goQuiet(void) {
@@ -128,16 +129,18 @@ static BOOL saysLimit(NSDictionary *message) {
     return status == 402 || status == 429 || (status == 401 && [@"captcha" isEqual:dig(message, @"header/hint")]);
 }
 
-static void call(SGLyricsRequestContext *context, NSString *method, NSDictionary<NSString *, NSString *> *query, void (^done)(NSDictionary *message)) {
+// `parse` reads the message on the session's queue; `done` gets what it returns beside it, on the main queue.
+static void callThen(SGLyricsRequestContext *context, NSString *method, NSDictionary<NSString *, NSString *> *query,
+                     id (^parse)(NSDictionary *message), void (^done)(NSDictionary *message, id parsed)) {
     if (context.cancelled) return;
     NSURLRequest *request = requestFor(method, query);
     if (SGLyricsRemotePathBlocked()) {
         [context noteFailure:YES];
-        dispatch_async(dispatch_get_main_queue(), ^{ if (!context.cancelled) done(nil); });
+        dispatch_async(dispatch_get_main_queue(), ^{ if (!context.cancelled) done(nil, nil); });
         return;
     }
     if (SGLyricsSkipRateLimitedHost(context, request.URL)) {
-        dispatch_async(dispatch_get_main_queue(), ^{ if (!context.cancelled) done(nil); });
+        dispatch_async(dispatch_get_main_queue(), ^{ if (!context.cancelled) done(nil, nil); });
         return;
     }
     NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
@@ -145,25 +148,32 @@ static void call(SGLyricsRequestContext *context, NSString *method, NSDictionary
         [context noteResponse:response error:error URL:request.URL elapsed:NSProcessInfo.processInfo.systemUptime - start];
         if (context.cancelled) return;
         SGLyricsNoteReply(response, error);
+        NSInteger answered = [response isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse *)response statusCode] : 0;
         id message = dig(jsonOf(data), @"message");
         NSInteger status = integerOf(dig(message, @"header/status_code"));
-        [context noteFailure:!message || (status != 200 && status != 404)];
-        if (error || !message) SGLog(@"musixmatch: %@ failed: status %ld, error %@ (%ld)", method, (long)[(NSHTTPURLResponse *)response statusCode], error.domain, (long)error.code);
-        BOOL busy = [(NSHTTPURLResponse *)response statusCode] == 429;
+        BOOL busy = !error && (answered == 403 || answered == 429);
+        [context noteFailure:busy || !message || (status != 200 && status != 404)];
+        if (error || !message) SGLog(@"musixmatch: %@ failed: status %ld, error %@ (%ld)", method, (long)answered, error.domain, (long)error.code);
+        NSDictionary *said = [message isKindOfClass:NSDictionary.class] ? message : error ? nil : @{};
+        id parsed = parse ? parse(said) : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSDictionary *said = [message isKindOfClass:NSDictionary.class] ? message : error ? nil : @{};
-            BOOL hostCooldown = busy && context.rateLimitUntil > 0 &&
-                SGLyricsHostCooldownActive(@"apic-appmobile.musixmatch.com", context.batch == SGLyricsBatchPixie);
-            if ((busy && !hostCooldown) || saysLimit(said)) {
-                SGLog(@"musixmatch: %@ says the limit is reached (status %@, hint %@)", method, dig(said, @"header/status_code"), dig(said, @"header/hint"));
+            if ((!error && answered == 403) || status == 403) {
+                NSTimeInterval until = SGLyricsPauseHost(kHost, kQuiet, kQuietMost);
+                context.rateLimitUntil = MAX(context.rateLimitUntil, until);
+            } else if ((busy && !SGLyricsHostCooldownActive(kHost, context.batch == SGLyricsBatchPixie)) || saysLimit(said)) {
+                SGLog(@"musixmatch: %@ says the limit is reached (status %@, hint %@)", method, dig(said, @"header/status_code") ?: @(answered), dig(said, @"header/hint"));
                 goQuiet();
-            } else if (!SGMusixmatchQuiet() && ![method isEqualToString:@"token.get"] && integerOf(dig(said, @"header/status_code")) == 200) {
+            } else if (!SGMusixmatchQuiet() && ![method isEqualToString:@"token.get"] && status == 200) {
                 sg_quiets = 0;
             }
-            if (!context.cancelled) done(said);
+            if (!context.cancelled) done(said, parsed);
         });
     });
     if (!context || [context trackTask:task]) [task resume];
+}
+
+static void call(SGLyricsRequestContext *context, NSString *method, NSDictionary<NSString *, NSString *> *query, void (^done)(NSDictionary *message)) {
+    callThen(context, method, query, nil, ^(NSDictionary *message, id parsed) { done(message); });
 }
 
 static void inheritOutcome(SGLyricsRequestContext *context, SGLyricsRequestContext *transport) {
@@ -175,7 +185,7 @@ static void inheritOutcome(SGLyricsRequestContext *context, SGLyricsRequestConte
 
 // `use` gets nil while Musixmatch is not to be asked, whether there is a token or not.
 static void withToken(SGLyricsRequestContext *context, void (^use)(NSString *token)) {
-    if (SGMusixmatchQuiet()) {
+    if (sg_quietUntil.timeIntervalSinceNow > 0 || SGLyricsSkipRateLimitedHost(context, [NSURL URLWithString:kAPI])) {
         [context noteFailure:YES];
         use(nil);
         return;
@@ -214,7 +224,7 @@ static void withToken(SGLyricsRequestContext *context, void (^use)(NSString *tok
         SGLog(@"musixmatch: token %@ (status %@, hint %@)", usable ? @"received" : message ? @"refused" : @"not answered", dig(message, @"header/status_code"), dig(message, @"header/hint"));
         if (usable) [NSUserDefaults.standardUserDefaults setObject:fresh forKey:kTokenKey];
         else if (message && !SGLyricsRemotePathBlocked() &&
-                 (request.rateLimitUntil <= 0 || !SGLyricsHostCooldownActive(@"apic-appmobile.musixmatch.com", request.batch == SGLyricsBatchPixie))) {
+                 (request.rateLimitUntil <= 0 || !SGLyricsHostCooldownActive(kHost, request.batch == SGLyricsBatchPixie))) {
             goQuiet();
         }
         NSArray *waiting = [sg_tokenWaiting copy];
@@ -328,7 +338,8 @@ static SGLyricsResult *fromPlain(id body) {
 }
 
 // macro.subtitles.get runs the matcher and every lookup in one call; the best shape it has wins.
-static SGLyricsResult *fromCalls(NSDictionary *calls) {
+static SGLyricsResult *fromCalls(id calls) {
+    if (![calls isKindOfClass:NSDictionary.class]) return nil;
     if (truthy(dig(calls, @"matcher.track.get/message/body/track/instrumental"))) return nil;
     id richsync = dig(calls, @"track.richsync.get/message/body/richsync");
     SGLyricsResult *lyrics = nil;
@@ -395,7 +406,9 @@ static void ask(SGLyricsRequestContext *context, NSString *trackID, NSDictionary
             @"richsync_compact_type": @"words",
         } mutableCopy];
         [query addEntriesFromDictionary:match];
-        call(context, @"macro.subtitles.get", query, ^(NSDictionary *message) {
+        callThen(context, @"macro.subtitles.get", query, ^id(NSDictionary *message) {
+            return integerOf(dig(message, @"header/status_code")) == 200 ? fromCalls(dig(message, @"body/macro_calls")) : nil;
+        }, ^(NSDictionary *message, SGLyricsResult *lyrics) {
             NSInteger status = integerOf(dig(message, @"header/status_code"));
             if (tokenRefused(status, token, renewToken)) {
                 ask(context, trackID, match, NO);
@@ -421,7 +434,6 @@ static void ask(SGLyricsRequestContext *context, NSString *trackID, NSDictionary
                 SGMusixmatchAsk(again, done);
             };
             noteCommontrack(trackID, dig(calls, @"matcher.track.get/message/body/track/commontrack_id"));
-            SGLyricsResult *lyrics = fromCalls(calls);
             BOOL instrumental = truthy(dig(calls, @"matcher.track.get/message/body/track/instrumental"));
             BOOL lyricsSubcallsPresent =
                 dig(calls, @"track.lyrics.get/message/header/status_code") != nil &&

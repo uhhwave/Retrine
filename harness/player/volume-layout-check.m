@@ -91,6 +91,7 @@ static const CGFloat SGRGrid = 8;
 @end
 
 static NSMutableArray<dispatch_block_t> *layoutQueue;
+static UIView *SGRPlayerDeviceNameIn(UIView *row) { return nil; }
 static void scheduleLayout(dispatch_queue_t queue, dispatch_block_t block) {
     if (layoutQueue) [layoutQueue addObject:block];
     else dispatch_async(queue, block);

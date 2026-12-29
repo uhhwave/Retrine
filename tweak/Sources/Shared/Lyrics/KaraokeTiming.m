@@ -520,6 +520,10 @@ void SGKaraokeAlignVoices(NSArray<SGKaraokeLine *> *lines) {
 
 #pragma mark - estimating the words inside a line
 
+// One UTF-16 unit can become a whole sweep piece in an unspaced script.
+static const NSUInteger kMaxTimedRowUnits = 4096;
+static const NSUInteger kMaxTimedSheetUnits = 256 * 1024;
+
 static NSUInteger lettersIn(NSString *text) {
     __block NSUInteger count = 0;
     NSCharacterSet *letters = NSCharacterSet.alphanumericCharacterSet, *unspaced = unspacedScript();
@@ -599,6 +603,7 @@ BOOL SGKaraokeIsBreak(NSString *text) {
 
 // gap is the time to the next line, 0 for the last one.
 static SGKaraokeLine *timedLine(NSString *text, NSInteger start, NSInteger gap) {
+    if (text.length > kMaxTimedRowUnits) return nil;
     NSArray<SGKaraokeWord *> *words = piecesOf(text);
     NSUInteger weight = 0, letters = 0;
     for (SGKaraokeWord *word in words) {
@@ -665,8 +670,11 @@ BOOL SGKaraokeRepairClocks(NSArray<SGKaraokeLine *> *lines, NSInteger limitMs) {
             if (++badLines * 3 > lines.count || stop <= start) return NO;
             line.start = start;
             if (line.end > stop || line.end <= start || stretched) line.end = stop;
-            if (line.timing == SGKaraokeTimingLine)
-                line.words = timedLine(SGKaraokeLineText(line), start, line.end - start).words;
+            if (line.timing == SGKaraokeTimingLine) {
+                SGKaraokeLine *estimate = timedLine(SGKaraokeLineText(line), start, line.end - start);
+                if (!estimate) return NO;
+                line.words = estimate.words;
+            }
         }
         if (line.timing != SGKaraokeTimingWords) continue;
         NSUInteger badWords = 0;
@@ -696,6 +704,13 @@ NSArray<SGKaraokeLine *> *SGKaraokeEstimatedLines(NSArray<NSNumber *> *starts, N
     // it. The lines stay in the order they were listed: a source pairs them up with its own by position, and
     // the lines are put in time order where they are kept (SGKaraokeInTimeOrder).
     NSUInteger count = MIN(texts.count, starts.count);
+    // Count every occurrence, including shared text from a multi-stamp LRC row, before splitting any.
+    NSUInteger remaining = kMaxTimedSheetUnits;
+    for (NSUInteger i = 0; i < count; i++) {
+        NSUInteger units = texts[i].length;
+        if (units > remaining || units > kMaxTimedRowUnits) return nil;
+        remaining -= units;
+    }
     NSMutableArray<SGKaraokeLine *> *lines = [NSMutableArray array];
     NSMutableArray *clocks = [[starts subarrayWithRange:NSMakeRange(0, count)] mutableCopy];
     if (!repairStarts(clocks, SGKaraokeMaxTimeMs)) return nil;
@@ -861,6 +876,7 @@ static BOOL jsonTime(id value, NSInteger *ms) {
 // is rejected instead of silently becoming an estimate.
 static BOOL spotifySyllableLine(NSDictionary *row, NSInteger *lineStart, SGKaraokeLine **timed) {
     NSString *text = row[@"words"];
+    if (text.length > kMaxTimedRowUnits) return NO;
     id raw = row[@"syllables"];
     if (raw && ![raw isKindOfClass:NSArray.class]) return NO;
     NSArray *syllables = raw;

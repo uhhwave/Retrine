@@ -4,7 +4,7 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <objc/runtime.h>
 #import "Headers/SPTPlayer.h"
-#import "Shared/LocalFiles/LocalFiles.h"
+#import "load.h"
 #import "Shared/Player/PlayerState.h"
 #import "Native/LocalFiles/LocalCoverFill.h"
 #import "Shared/Player/NowPlayingExtras.h"
@@ -224,6 +224,21 @@ int main(void) { @autoreleasepool {
         CGColorSpaceRelease(rgb);
         CHECK(pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 255 && pixel[3] == 255);
         CHECK(spotify.image == blue);
+        __weak UIImage *superseded;
+        UIImageView *replaced = [UIImageView new];
+        @autoreleasepool {
+            UIImage *fallbackImage = [UIImage imageWithCGImage:image.CGImage];
+            superseded = fallbackImage;
+            play(track(@{@"image_url": fallbackImage}));
+            SGLocalCoverFill(replaced);
+            CHECK(replaced.image == fallbackImage);
+            state.track.metadata = @{};
+            replaced.image = blue;
+            SGLocalCoverFill(replaced);
+        }
+        CHECK(replaced.image == blue && !superseded);
+        CHECK(!objc_getAssociatedObject(replaced, &imageKey) && !objc_getAssociatedObject(replaced, &trackKey)
+              && !objc_getAssociatedObject(replaced, &metadataKey));
         // System artwork is provisional: the previous track's artwork agrees by title and artist and is
         // taken, then replaced when the now playing info holds the new track's own artwork. Info that
         // stops agreeing with the track gives nothing.
@@ -244,9 +259,9 @@ int main(void) { @autoreleasepool {
         CHECK(!resolve(albumTwo));
         center.nowPlayingInfo = nil;
         SGTestLocalTrack *edited = track(@{@"image_url": @"cover.jpg"});
-        SGLocalFileSaveEdit(edited.URI.absoluteString, @{}, SGLocalFileCoverData(image), YES);
+        CHECK(saveAndWait(edited.URI.absoluteString, @{}, SGLocalFileCoverData(image), YES));
         CHECK(!resolve(edited));
-        SGLocalFileSaveEdit(edited.URI.absoluteString, @{}, nil, NO);
+        CHECK(saveAndWait(edited.URI.absoluteString, @{}, nil, NO));
         SGTestLocalTrack *remote = track(@{@"image_url": @"cover.jpg"});
         remote.URI = [NSURL URLWithString:@"spotify:track:4uLU6hMCjMI75M1A2tKUQC"];
         CHECK(!resolve(remote));

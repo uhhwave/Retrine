@@ -11,6 +11,7 @@
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Redesigned/Player/Player.h"
 #import "Settings/SGModPage.h"
+#import "Settings/SGMotion.h"
 #import "Settings/SGPageStyle.h"
 #import "Pages.h"
 #import "Appearance/Studio.h"
@@ -93,7 +94,7 @@ static SGModRow *untestedRow(void) {
             return;
         }
         SGSetEnabled(SGKeyRedesignUntested, NO);   // the page reloads to off; the warning's button turns it on
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.redesign.confirm.alert.title", @"Turn on the redesign?")
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.redesign.confirm.alert.title", @"Turn On the Redesign?")
             message:[SGRedesignUntestedWarning() stringByAppendingString:SGL(@"settings.redesign.confirm_restart.alert.message", @"\n\nSpotify restarts to turn it on.")]
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
@@ -166,6 +167,27 @@ static SGModRow *visualModeRow(void) {
     return SGWithSymbol(SGNeedsRestart(visual), @"sun.horizon.fill");
 }
 
+static SGModSection *motionSection(void) {
+    BOOL redesigned = SGRedesignedUIStored();
+    SGModRow *titles = SGOptionRow(SGL(@"settings.appearance.motion.titles.title", @"Keep long titles scrolling"),
+        redesigned ? SGL(@"settings.appearance.motion.titles.subtitle", @"Over and over, even while a song is paused. Uses more battery")
+                   : SGL(@"settings.appearance.motion.titles.subtitle_native", @"On the Karaoke card, over and over. Uses more battery"), SGKeyMotionTitles);
+    titles.info = redesigned ? SGL(@"settings.appearance.motion.titles.info", @"When this is off, a title that does not fit scrolls twice and then rests. It stands still while the song is paused.")
+                             : SGL(@"settings.appearance.motion.titles.info_native", @"When this is off, a title that does not fit scrolls twice and then rests.");
+    SGSearchKeywords(titles, SGL(@"settings.appearance.motion.titles.keywords", @"Marquee Song title Artist name Scrolling text Mini player Battery"));
+    SGModRow *rainbow = SGOptionRow(SGL(@"settings.appearance.motion.rainbow.title", @"Keep the rainbow turning"),
+        SGL(@"settings.appearance.motion.rainbow.subtitle", @"Around the Redesigned UI switch. Uses more battery while it shows"), SGKeyMotionRainbow);
+    SGSearchKeywords(rainbow, SGL(@"settings.appearance.motion.rainbow.keywords", @"Redesigned UI Glow Animation Colors Battery"));
+    SGModRow *lowPower = SGOptionRow(SGL(@"settings.appearance.motion.low_power.title", @"Keep moving in Low Power Mode"),
+        redesigned ? SGL(@"settings.appearance.motion.low_power.subtitle", @"Long titles, the rainbow and waiting downloads. Uses more battery")
+                   : SGL(@"settings.appearance.motion.low_power.subtitle_native", @"Long titles and the rainbow. Uses more battery"), SGKeyMotionLowPower);
+    lowPower.info = SGL(@"settings.appearance.motion.low_power.info", @"They move as they do without Low Power Mode. Animated covers and moving backgrounds still stand still.");
+    SGSearchKeywords(lowPower, SGL(@"settings.appearance.motion.low_power.keywords", @"Battery saver Low Power Animation Download Long titles"));
+    return SGNotedSection(SGL(@"settings.appearance.motion_controls.header", @"Motion"),
+                          @[SGMotionRow(titles), SGMotionRow(rainbow), SGMotionRow(lowPower)],
+                          SGL(@"settings.appearance.motion.footer", @"Reduce Motion stops all of these."));
+}
+
 UIViewController *SGAppearancePage(void) {
     BOOL redesign = SGRedesignedUIStored();
     // The rows the studio's swatches stand in for, by the names the look's builders give them.
@@ -225,6 +247,7 @@ UIViewController *SGAppearancePage(void) {
     studio.value = ^NSString *{ return SGArtworkCount(); };
     SGSearchKeywords(studio, SGL(@"studio.keywords", @"custom album covers artist logos artwork photos design effects focus scale"));
     [sections addObject:SGSection(nil, @[SGWithSymbol(studio, @"photo.stack")])];
+    [sections addObject:motionSection()];
     NSString *note = redesign
         ? SGL(@"settings.appearance.intro", @"Explicit badge applies immediately. Restart Spotify to apply Saved mark and some color and layout changes.")
         : SGL(@"settings.appearance.native.note", @"Explicit badge applies immediately. Some color and layout changes require restarting Spotify.");
@@ -297,7 +320,7 @@ static UIViewController *translationPage(BOOL redesigned) {
     }
     [options addObject:SGSavedTranslationsRow()];
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.lyrics.translation_ai.title", @"Translation & AI")
-        intro:SGL(@"settings.api_keys.lyrics_note", @"Set your translation keys and models in Mod Settings under API keys.") sections:@[
+        intro:SGL(@"settings.api_keys.lyrics_note", @"Translate on iPhone and Apple Intelligence need no key. Every other translator uses your own, set in Mod Settings under API keys.") sections:@[
         SGSection(SGL(@"settings.lyrics.translation_ai.automatic.header", @"Automatic translation"), language),
         SGNotedSection(SGL(@"settings.lyrics.translation_ai.services.header", @"Services"), services,
                        redesigned ? SGL(@"settings.lyrics.ai.footer", @"Write Pronunciation and Explain References in the lyrics' menu use Gemini, Claude or your AI service, on your own key. What they write is kept for the song.") : nil),

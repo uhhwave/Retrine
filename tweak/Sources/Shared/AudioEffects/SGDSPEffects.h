@@ -1,6 +1,6 @@
 // The effects SGDSPEngine chains (SGDSPTone.m, SGDSPDynamics.m, SGDSPCrossfeed.m, SGDSPReverb.m,
 // SGDSPLiveprog.m; the convolver is SGDSPConvolver.h). Create, Set and Free are never the render thread's, and
-// a Set changes a running state, so it is called under the engine's lock. Run never allocates, locks or logs.
+// only effects with internal smoothing change in place. Run never allocates, locks or logs.
 #import <stdbool.h>
 #import <stddef.h>
 #import <stdint.h>
@@ -55,7 +55,6 @@ void SGDSPTubeRun(void *tube, float *left, float *right, uint32_t frames);
 enum { SGDSPCrossfeedPresetCount = 3 };
 typedef struct SGDSPCrossfeed SGDSPCrossfeed;
 SGDSPCrossfeed *SGDSPCrossfeedCreate(double rate, int preset);
-void SGDSPCrossfeedSet(SGDSPCrossfeed *crossfeed, int preset);
 void SGDSPCrossfeedRun(void *crossfeed, float *left, float *right, uint32_t frames);
 
 // preset: an index of SGDSPReverbPresetCount. NULL when the unit could not be made.

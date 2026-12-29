@@ -82,6 +82,7 @@ parts.append(one(r"^BOOL SGRPlayerWantsStill\(void\);.*?^BOOL SGRPlayerMotionOwn
                  motion, "cover visibility policy"))
 for pattern, what in (
         (r"^NSNotificationName const SGRPlayerMotionDidChangeNotification.*?^static void setClip\(.*?^\}\n", "motion file and poster"),
+        (r"^static BOOL stillFits\(SGRArtworkField \*field\) \{\n.*?^\}\n", "stillFits"),
         (r"^void SGRPlayerMotionFieldLaidOut\(void\) \{\n.*?^\}\n", "field layout"),
         (r"^void SGRPlayerMotionCoverLaidOut\(void\) \{\n.*?^\}\n", "cover layout"),
         (r"^static void updateFieldCoverage\(void\) \{\n.*?^\}\n", "updateFieldCoverage"),
@@ -95,6 +96,10 @@ for pattern, what in (
         (r"^UIView \*SGRPlayerOpeningStill\(UIImage \*image, CGRect bounds\) \{\n.*?^\}\n", "opening still"),
         (r"^static void ownMotion\(SGRPlayerMotionView \*view, NSString \*track, NSString \*name\) \{\n.*?^\}\n", "ownMotion"),
         (r"^static void showBehind\(NSString \*track, NSString \*name, .*?^\}\n", "showBehind"),
+        (r"^static BOOL fullWidthWanted\(void\) \{\n.*?^\}\n", "fullWidthWanted"),
+        (r"^static UIImage \*fullWidthCover\(void\) \{\n.*?^\}\n", "fullWidthCover"),
+        (r"^static void restFullWidth\(void\) \{\n.*?^\}\n", "restFullWidth"),
+        (r"^void SGRPlayerMotionFollowCover\(void\) \{\n.*?^\}\n", "SGRPlayerMotionFollowCover"),
         (r"^static BOOL showStill\(void\) \{\n.*?^\}\n", "showStill"),
         (r"^static void clipFailed\(NSString \*track\) \{\n.*?^\}\n", "clipFailed"),
         (r"^static void showInCover\(NSString \*track, NSURL \*file, UIImage \*poster\) \{\n.*?^\}\n", "showInCover"),

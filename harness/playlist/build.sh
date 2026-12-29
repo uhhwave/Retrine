@@ -7,7 +7,7 @@ rm -rf "$OUT"
 restore_app "$OUT/PlaylistHarness.app" "${HARNESS_SRC:-}"
 mkdir -p "$OUT/gen" "$OUT/PlaylistHarness.app"
 
-for f in Redesigned/Playlist/PlaylistField.x Redesigned/Playlist/PlaylistHeader.x Redesigned/Playlist/PlaylistRows.x Redesigned/Playlist/PlaylistMenu.x Redesigned/Playlist/PlaylistLiked.x Redesigned/Playlist/LikedCovers.x Redesigned/Kit/SGRScrolledTitle.x; do
+for f in Redesigned/Playlist/PlaylistField.x Redesigned/Playlist/PlaylistHeader.x Redesigned/Playlist/PlaylistRows.x Redesigned/Playlist/PlaylistMenu.x Redesigned/Playlist/PlaylistSortChip.x Redesigned/Playlist/PlaylistLiked.x Redesigned/Playlist/LikedCovers.x Redesigned/Kit/SGRScrolledTitle.x; do
     name=$(basename "$f" .x)
     "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/$f" > "$OUT/gen/$name.m"
 done
@@ -24,12 +24,12 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Shared/AnimatedArtwork/SGCoverMedia.m "$SRC"/Shared/AnimatedArtwork/SGMotionClip.m "$SRC"/Shared/AdBlock/Protobuf.m \
     -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework ImageIO -framework PhotosUI -framework UniformTypeIdentifiers \
     "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" "$(dirname "$0")/../shared/bars-player.m" \
-    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SG*Glass*.m \
+    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SG*Glass*.m "$SRC"/Core/SGBackdropLuma.m \
     "$SRC/Core/SGVisualMode.m" "$SRC/Redesigned/Kit/SGRModeCover.m" \
     "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGLocalize.m "$(dirname "$0")/../page-style-with-presenter-stubs.m" \
     "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRPalette.m "$SRC"/Redesigned/Kit/SGRField.m "$SRC"/Redesigned/Kit/SGRFlow.m "$SRC"/Redesigned/Kit/SGRFluid.m "$SRC"/Redesigned/Kit/SGRFluidGPU.m \
     "$SRC/Shared/TrackColors/TrackInk.m" \
-    "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRGlyph.m "$SRC"/Redesigned/Kit/SGRRestyle.m \
+    "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRGlyph.m "$SRC"/Redesigned/Kit/SGRRestyle.m "$SRC"/Redesigned/Kit/SGRPass.m \
     "$SRC"/Redesigned/Kit/SGRActionRow.m "$SRC"/Redesigned/Kit/SGRDownload.m "$SRC"/Redesigned/Kit/SGRHeaderInfo.m "$SRC"/Redesigned/Kit/SGRHeroVeil.m \
     "$SRC"/Redesigned/Kit/SGRSideways.m "$SRC"/Redesigned/Kit/SGRWide.m "$SRC"/Redesigned/Kit/SGRDiscView.m \
     "$SRC"/Redesigned/Kit/SGRedesign.m "$SRC"/Redesigned/Kit/SGRPress.m "$SRC"/Redesigned/Kit/SGRCoverViewer.m \

@@ -16,6 +16,10 @@ NSString *SGRedactDiagnostics(NSString *text, NSDictionary<NSString *, id> *pref
         }
     }
     [preferences enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
+        if ([key hasPrefix:@"spotifyglass.webRemote."] || [key hasPrefix:@"spotifyglass.musicRecognition."]) {
+            [terms addObject:key];
+            if ([value isKindOfClass:NSString.class] && [value length]) [terms addObject:value];
+        }
         if ((SGPrivatePreferenceKey(key) || [key isEqual:SGKeySponsorBlockServer] || [key isEqual:SGKeyLyricsOpenAIBaseURL]) &&
             [value isKindOfClass:NSString.class] && [value length]) [terms addObject:value];
     }];
@@ -23,6 +27,12 @@ NSString *SGRedactDiagnostics(NSString *text, NSDictionary<NSString *, id> *pref
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
         BOOL oldCredential = ([line containsString:@"driver: tailnet listener on "] && [line containsString:@", token "])
+            || [line rangeOfString:@"retrine_remote_session" options:NSCaseInsensitiveSearch].location != NSNotFound
+            || [line rangeOfString:@"passcode" options:NSCaseInsensitiveSearch].location != NSNotFound
+            || [line rangeOfString:@"spotifyglass.webRemote." options:NSCaseInsensitiveSearch].location != NSNotFound
+            || [line rangeOfString:@"spotifyglass.musicRecognition." options:NSCaseInsensitiveSearch].location != NSNotFound
+            || [line rangeOfString:@"AudD" options:NSCaseInsensitiveSearch].location != NSNotFound
+            || [line rangeOfString:@"api_token" options:NSCaseInsensitiveSearch].location != NSNotFound
             || [line rangeOfString:@"userID=" options:NSCaseInsensitiveSearch].location != NSNotFound
             || [line rangeOfString:@"\"userID\"" options:NSCaseInsensitiveSearch].location != NSNotFound
             || [line rangeOfString:@"X-Phone-Token" options:NSCaseInsensitiveSearch].location != NSNotFound;

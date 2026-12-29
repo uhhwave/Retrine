@@ -14,7 +14,7 @@ static void checkKeptTranslation(void) {
     NSArray *texts = @[@"We walk home together.", @"함께 집으로 걸어가요"];
     NSArray<SGKaraokeLine *> *lines = aiLines(texts);
     deviceAnswer = @[@"We walk home together.", @"We are walking home together."];
-    NSUInteger revision = SGRAutoTranslationClaim(track, @"en");
+    NSUInteger revision = SGRAutoTranslationClaim(track, @"en", lines);
     CHECK(revision);
     __block BOOL finished = NO;
     SGRTranslateLyrics(lines, track, @"en", revision,

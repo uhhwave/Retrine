@@ -34,7 +34,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC/Shared/AnimatedArtwork/SGMotionTicket.m" \
     "$SRC/Settings/SGPage.m" "$SRC/Settings/SGRestartBar.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGPictureCell.m" "$SRC/Redesigned/Kit/SGRMiniatures.m" "$SRC/Settings/SGSettingsSearch.m" "$SRC/Settings/SGSettingsIndex.m" "$SRC/Settings/SGGlowSwitch.m" \
     "$SRC/Settings/SGSourcesPage.m" \
-    "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" \
+    "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGBackdropLuma.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation \
     -o "$APP/PagePreviewsHarness"

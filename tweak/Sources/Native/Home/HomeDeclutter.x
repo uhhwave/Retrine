@@ -19,33 +19,13 @@ static const SGNativeMarkerRule sections[] = {
 enum { kSections = sizeof(sections) / sizeof(sections[0]) };
 static unsigned sectionMask;
 
-// Whether the cell is a section of Home: its first view names the page. Spotify's cell has held it as its own
-// first subview (Redesigned/Home/HomeSections.x) and as its content view's (Native/Player/PlayerDeclutter.x).
-static BOOL onHome(UICollectionViewCell *cell) {
-    return SGClassNamed(cell.subviews.firstObject.class, @"Home_EvoPageImpl")
-        || SGClassNamed(cell.contentView.subviews.firstObject.class, @"Home_EvoPageImpl");
-}
-
-static NSString *hiddenKeyFor(UICollectionViewCell *cell) {
-    if (!sectionMask || !onHome(cell)) return nil;
-    // A cell inside another section's list: the outer section decides.
-    BOOL nested;
-    SGNativeOuterList(cell, &nested, NULL);
-    return nested ? nil : SGNativeHiddenMarkerIn(cell, sections, kSections, sectionMask);
-}
-
-%hook _TtC12Element_List18CollectionViewCell
-- (UICollectionViewLayoutAttributes *)preferredLayoutAttributesFittingAttributes:(UICollectionViewLayoutAttributes *)attributes {
-    UICollectionViewLayoutAttributes *result = %orig;
-    NSString *key = hiddenKeyFor((UICollectionViewCell *)self);
-    if (!key) return result;
-    result.size = CGSizeMake(result.size.width, 0);
-    ((UIView *)self).clipsToBounds = YES;
+static BOOL collapsed(UICollectionViewCell *cell) {
+    NSString *key = SGNativeHiddenMarkerIn(cell, sections, kSections, sectionMask);
+    if (!key) return NO;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ SGLog(@"home: collapsed the first section, %@", key); });
-    return result;
+    return YES;
 }
-%end
 
 %hook _TtC14Home_PillUIKit14PillScrollView
 - (void)didMoveToWindow {
@@ -56,10 +36,12 @@ static NSString *hiddenKeyFor(UICollectionViewCell *cell) {
 
 %ctor {
     if (!SGNativeUI()) return;
-    SGObserveNativePreferences(^{ sectionMask = SGNativeMarkerMask(sections, kSections); });
+    SGObserveNativePreferences(^{
+        sectionMask = SGNativeMarkerMask(sections, kSections);
+        SGNativeHomeFilter = sectionMask ? collapsed : NULL;
+    });
     %init;
     SGRequireClasses(@[
-        @"_TtC12Element_List18CollectionViewCell",
         @"_TtC14Home_PillUIKit14PillScrollView",
     ]);
 }

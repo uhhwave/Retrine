@@ -20,11 +20,14 @@
 // look, with both switches off and SGRedesignFellBack() answering YES for the App layer to say so.
 #define SGKeyRedesignUntested @"spotifyglass.redesign.untested"
 #define SGKeyRedesignStarting SGKeyRedesignUntested @".starting"
+// Set by the launch that finds the starting mark and turns the redesign off, until the notice of it has shown
+// (App/Onboarding/Environment.m): iOS may end that launch before it is opened.
+#define SGKeyRedesignFellBack SGKeyRedesignUntested @".fellback"
 
 // Whether this OS has the redesign's material: iOS 26 and up.
 BOOL SGRedesignAvailable(void);
 static inline BOOL SGBelowiOS26(void) { return !SGRedesignAvailable(); }
-// The redesign was on below iOS 26, and the last launch with it did not get going: this one is native.
+// The redesign was on below iOS 26 and a launch with it did not get going, so it is off, and the notice has not said so yet.
 BOOL SGRedesignFellBack(void);
 
 BOOL SGRedesignedUI(void);

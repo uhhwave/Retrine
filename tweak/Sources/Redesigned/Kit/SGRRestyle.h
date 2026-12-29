@@ -26,6 +26,7 @@ void SGRRefreshLargeTitles(void);
 // the layer; blank keeps collection views laying out and creating their cells.
 void SGRBlankView(UIView *view);
 void SGRConcealView(UIView *view);
+BOOL SGRFilterHitTest(UIView *view, UIView *(^filter)(UIView *hit, CGPoint point));
 Class SGRPrivateSwiftClass(NSString *module, NSString *suffix);
 
 // Alpha 0, no touches, hidden from accessibility, and kept so: the instance becomes a runtime subclass
@@ -183,8 +184,8 @@ void SGRRestoreCell(UICollectionViewCell *cell, const void *key);
 // cell's own layout pass, and is cheap enough to.
 //
 // Only what is nearly as wide as the cell: a badge's black disc, a card's gray and an image's placeholder
-// are their own. A cell nested inside the cell and narrower than that (a card in a carousel) is not walked
-// into: its own row decides for it.
+// are their own. Nothing narrower than that is walked into, as what it holds is no wider: a card in a carousel, or
+// a row's text and buttons.
 void SGRClearCellPaint(UIView *cell);
 
 #import "Shared/SpotifyControls/SGControlActivation.h"

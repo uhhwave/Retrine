@@ -207,6 +207,8 @@ extern NSNotificationName const SGKaraokeLookupReadyNotification;
     _background.changed = ^{ [weakSelf scheduleRefresh]; };
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(purgePixels:) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+    [center addObserver:self selector:@selector(powerChanged:) name:NSProcessInfoThermalStateDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(powerChanged:) name:NSProcessInfoPowerStateDidChangeNotification object:nil];
     // No queued notification observer: a posting Spotify thread must never wait for main.
     [center addObserver:self selector:@selector(lyricsChanged:) name:SGKaraokeLinesKeptNotification object:nil];
     [center addObserver:self selector:@selector(lyricsChanged:) name:SGPlayerVoiceDidChangeNotification object:nil];
@@ -491,6 +493,10 @@ static BOOL pinchThreshold(CGFloat start, CGFloat distance) {
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (context != kPossibleContext) { [super observeValueForKeyPath:path ofObject:object change:change context:context]; return; }
     dispatch_async(dispatch_get_main_queue(), ^{ [self startIfPossible]; });
+}
+
+- (void)powerChanged:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self scheduleRefresh]; });
 }
 
 - (void)lyricsChanged:(NSNotification *)note {
@@ -831,7 +837,9 @@ static NSArray *stylePreferences(void) {
     _armedDelayMs = delayMs;
     _armedStartMs = selection.startMs;
     _armedBoundaryMs = selection.boundaryMs;
-    _animated = _active && _playing && !_seekCompletion && selection.animated;
+    _animated = _active && _playing && !_seekCompletion && selection.animated &&
+        NSProcessInfo.processInfo.thermalState < NSProcessInfoThermalStateSerious &&
+        !NSProcessInfo.processInfo.lowPowerModeEnabled;
     if (_active && _playing && _speed > 0 && !_seekCompletion && (_animated || _armedBoundaryMs != NSIntegerMax)) {
         __weak SGLyricsPiPEngine *weakSelf = self;
         NSTimeInterval seconds = _animated ? kSweepInterval : (_armedBoundaryMs - lyricsMs) / (1000.0 * _speed);

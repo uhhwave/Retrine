@@ -50,6 +50,7 @@
 //     ./build.sh && build/sing instruments    (one of them alone, by its name in sg_modelless)
 //     ./build.sh && build/sing stems <separator-stems.mlmodelc> <song> <out dir> [ane|cpu]   (the Instruments model's stems of a song)
 //     ./build.sh && build/sing both <separator-ane.mlmodelc> <separator-stems.mlmodelc> <folder with vocals.wav, drums.wav, bass.wav and other.wav> [ane|cpu]
+//     ./build.sh && build/sing page <the same>   (its voice model alone, and Instruments in as the Karaoke page opens)
 //                                             (Combined on a song with known parts, beside Instruments alone)
 #import <Foundation/Foundation.h>
 #import <Accelerate/Accelerate.h>
@@ -136,7 +137,7 @@ static void workerSignal(SGSingEngine *engine) {
 
 static void predictFor(double seconds) {
     if (!seconds) return;
-    if (!sg_clock.enabled) {
+    if (!sg_clock.enabled || !sg_clock.engine) {
         usleep((useconds_t)(seconds * 1e6));
         return;
     }
@@ -336,6 +337,10 @@ static bool waitFor(double seconds, bool (^done)(void)) {
     double until = now() + MAX(60, seconds);
     while (!done() && now() < until) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
     return done();
+}
+static void spinFor(double seconds) {
+    double until = now() + seconds;
+    while (now() < until) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
 }
 
 // An MLModel whose every prediction fails, standing in for a Neural Engine copy whose window Core ML fails.
@@ -1819,6 +1824,53 @@ static void checkLoadsInTurn(void) {
     imp_removeBlock(stub);
 }
 
+// The Neural Engine copy compiles ahead of the mic, which goes on with room for a first CPU copy and none for one beside a
+// load: the CPU copy waits for the compile and then loads, in front of Spotify only and only while the mic is on.
+static void checkWaitsForCompile(void) {
+    bool wasClock = sg_clock.enabled;
+    sg_clock.enabled = false;
+    Method method = class_getClassMethod(MLModel.class, @selector(modelWithContentsOfURL:configuration:error:));
+    dispatch_semaphore_t compile = dispatch_semaphore_create(0);
+    __block atomic_int cpu = 0;
+    IMP original = method_setImplementation(method, imp_implementationWithBlock(^id(id self, NSURL *url, MLModelConfiguration *configuration, NSError **error) {
+        if (configuration.computeUnits == MLComputeUnitsCPUOnly) atomic_fetch_add(&cpu, 1);
+        else dispatch_semaphore_wait(compile, DISPATCH_TIME_FOREVER);
+        *error = [NSError errorWithDomain:@"harness" code:1 userInfo:@{NSLocalizedDescriptionKey: @"refused"}];
+        return nil;
+    }));
+    NSArray<NSURL *> *model = @[[NSURL fileURLWithPath:@"/model"]];
+    SGSingLoaderMemoryLeft = 1200ull * 1000 * 1000;
+    for (int round = 0; round < 3; round++) {
+        atomic_store(&cpu, 0);
+        SGSingLoaderSetForeground(YES);
+        CHECK(SGSingLoaderPrepareNeural(model, nil), "round %d: the compile ahead starts", round);
+        SGSingLoaderWant(model, NO);
+        spinFor(0.2);
+        CHECK(SGSingLoaderCurrentState() == SGSingLoaderLoading && !SGSingLoaderError() && !atomic_load(&cpu),
+              "the mic on during the compile: Sing is loading, not failed, and no CPU copy loads beside it (%s)", SGSingLoaderError().UTF8String ?: "no error");
+        if (round == 1) SGSingLoaderSetForeground(NO);
+        if (round == 2) SGSingLoaderRelease();
+        dispatch_semaphore_signal(compile);
+        waitFor(1, ^bool { return round == 0 ? SGSingLoaderCurrentState() == SGSingLoaderFailed : !SGSingLoaderOutstanding(); });
+        if (round != 0) spinFor(0.1);
+        if (round == 1) {
+            CHECK(!atomic_load(&cpu) && SGSingLoaderCurrentState() == SGSingLoaderLoading, "the compile back behind Spotify: no load starts there");
+            SGSingLoaderSetForeground(YES);
+            waitFor(1, ^bool { return SGSingLoaderCurrentState() == SGSingLoaderFailed; });
+        }
+        if (round == 2) {
+            CHECK(!atomic_load(&cpu) && SGSingLoaderCurrentState() == SGSingLoaderIdle, "the mic off before the compile is back: nothing loads");
+            continue;
+        }
+        CHECK(atomic_load(&cpu) == 1 && [SGSingLoaderError() containsString:@"refused"], "the compile back and Spotify in front: the CPU copy loads (%d, %s)",
+              atomic_load(&cpu), SGSingLoaderError().UTF8String ?: "no error");
+        SGSingLoaderRelease();
+    }
+    SGSingLoaderMemoryLeft = 0;
+    method_setImplementation(method, original);
+    sg_clock.enabled = wasClock;
+}
+
 static void checkNoBuffers(void) {
     for (int i = 0;; i++) {
         refuseBuffer = i;
@@ -2139,65 +2191,8 @@ static int runStems(NSString *path, NSString *songPath, bool neural) {
 
 #pragma mark - Combined
 
-// A model that hands back the parts of its input's spectrum in the bands it is given, one per stem, on either model's
-// layout: a voice model with one band, Instruments with three.
-@interface SGBandModel : MLModel
-@property (nonatomic, copy) NSArray<NSArray<NSNumber *> *> *bands;   // from and to, in Hz
-@property (nonatomic) double seconds;
-@property (nonatomic) bool fails, poison;
-@end
-
-@interface SGBandDescription : MLModelDescription
-@property (nonatomic, copy) NSString *output;
-@end
-
-@implementation SGBandDescription
-- (NSDictionary<NSString *, MLFeatureDescription *> *)outputDescriptionsByName { return (id)@{_output: @YES}; }
-@end
-
-@implementation SGBandModel
-- (NSString *)output { return _bands.count > 1 ? @"stems_spectrum" : @"vocals_spectrum"; }
-- (MLModelDescription *)modelDescription {
-    SGBandDescription *description = [SGBandDescription new];
-    description.output = self.output;
-    return description;
-}
-- (id<MLFeatureProvider>)predictionFromFeatures:(id<MLFeatureProvider>)features error:(NSError **)error {
-    predictFor(_seconds);
-    if (_fails) return nil;
-    MLMultiArray *input = [features featureValueForName:@"spectrum"].multiArrayValue;
-    int rows = input.shape[1].intValue, frames = input.shape[2].intValue, stems = (int)_bands.count;
-    double perBin = (double)kSGSingRate / (rows - 2);
-    MLMultiArray *answer = [[MLMultiArray alloc] initWithShape:@[@1, @(rows * stems), @(frames), @2] dataType:MLMultiArrayDataTypeFloat32 error:error];
-    [input getBytesWithHandler:^(const void *from, NSInteger size) {
-        [answer getMutableBytesWithHandler:^(void *to, NSInteger room, NSArray<NSNumber *> *strides) {
-            size_t row = (size_t)frames * 2;
-            memset(to, 0, (size_t)room);
-            for (int s = 0; s < stems; s++) {
-                for (int r = 0; r < rows; r++) {
-                    double hz = r / 2 * perBin;
-                    if (hz >= self.bands[s][0].doubleValue && hz < self.bands[s][1].doubleValue) memcpy((float *)to + (s * rows + r) * row, (const float *)from + r * row, row * sizeof(float));
-                }
-            }
-            if (self.poison) *(float *)to = NAN;
-        }];
-    }];
-    return [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{self.output: answer} error:error];
-}
-@end
-
-static SGBandModel *bandModel(NSArray<NSArray<NSNumber *> *> *bands, double seconds) {
-    SGBandModel *model = [SGBandModel alloc];
-    model.bands = bands;
-    model.seconds = seconds;
-    return model;
-}
-
-// The song of the check: the four parts' tones, and 880 Hz, voice that the first model misses and Instruments hears.
-static const double kMissedHz = 880;
-static SGBandModel *voiceBands(double seconds) { return bandModel(@[@[@300, @600]], seconds); }
-static SGBandModel *stemBands(double seconds) { return bandModel(@[@[@300, @1200], @[@1200, @3000], @[@0, @300]], seconds); }
-
+#define HARNESS_PREDICT_FOR predictFor
+#import "bands.h"
 // Combined's two models in one separator, then in the engine at `rate`: each part alone is its own tone, and the four add
 // up to the song.
 static void checkCombinedAt(double rate) {
@@ -2314,6 +2309,293 @@ static void checkCombined(void) {
     SGSingEngineDestroy(engine);
 }
 
+// Combined's voice model alone, and Instruments beside it while the drums and the bass are needed (Sing.x's sg_apart).
+typedef struct { Audio out; double alone; unsigned long long dry; } Switched;   // `alone`: how long after both were in the drums and the bass came; `dry`: frames after the start
+
+// `song` with the vocals at `level`, the voice model alone but from `in` to `out` with Instruments beside it, and the drums at `drums` from `moved`
+// until `out`. All in seconds heard.
+static Switched switching(Audio song, double rate, double level, double in, double out, double moved, float drums, double seconds, double voiceTime, double stemsTime, double first) {
+    SGSingEngine *engine = SGSingEngineCreate();
+    SGSingEngineChangeOutput(engine, rate);
+    SGBandModel *stems = stemBands(stemsTime);
+    stems.first = first;
+    SGSingSeparator *voice = [[SGSingSeparator alloc] initWithModel:voiceBands(voiceTime)];
+    SGSingSeparator *both = [[SGSingSeparator alloc] initWithVoice:voice instruments:[[SGSingSeparator alloc] initWithModel:stems]];
+    __block int now = in <= 0 ? 1 : 0;
+    __block float level1 = 1;
+    __block double late = -1;
+    __block unsigned long long started = 0;
+    SGSingEngineSetSeparator(engine, now ? both : voice);
+    SGSingEngineSetLevel(engine, level);
+    SGSingEngineSetOn(engine, true);
+    Source source = {song, 0};
+    atomic_store(&sg_renderAllocations, 0);
+    malloc_logger = countAllocation;
+    Switched made = {0};
+    made.out = play(engine, song, &source, 1024, seconds, ^(double played) {
+        malloc_logger = NULL;
+        double at = played;
+        int wants = at >= in && at < out;
+        if (at < 3) started = SGSingEngineReadStats(engine).dryFrames;
+        if (wants != now) SGSingEngineSetSeparator(engine, wants ? both : voice), now = wants;
+        if (wants && late < 0 && !SGSingEngineVocalsAlone(engine)) late = at - in;
+        float gain = at >= moved && at < out ? drums : 1;
+        if (gain != level1) SGSingEngineSetInstruments(engine, gain, 1, 1), level1 = gain;
+        malloc_logger = countAllocation;
+    });
+    malloc_logger = NULL;
+    made.dry = SGSingEngineReadStats(engine).dryFrames - started;
+    made.alone = late;
+    CHECK(!atomic_load(&sg_renderAllocations), "no allocation on the render thread (%u)", atomic_load(&sg_renderAllocations));
+    SGSingEngineDestroy(engine);
+    return made;
+}
+
+static double farthest(Audio a, Audio b, size_t from, size_t to) {
+    double most = 0;
+    for (size_t i = from; i < to; i++) most = fmax(most, fmax(fabsf(a.left[i] - b.left[i]), fabsf(a.right[i] - b.right[i])));
+    return most;
+}
+
+static void checkSwitchAt(double rate) {
+    double seconds = 16;
+    size_t frames = (size_t)(24 * rate);
+    Audio song = makeAudio(frames);
+    for (size_t i = 0; i < frames; i++) {
+        for (int t = 0; t < kTones; t++) {
+            float x = (float)(0.1 * sin(2 * M_PI * kToneHz[t] * i / rate));
+            song.left[i] += x;
+            song.right[i] += 0.5f * x;
+        }
+    }
+    size_t start = (size_t)(3 * rate), end = (size_t)(seconds * rate) / 1024 * 1024;   // the vocals are in by then
+    Switched voice = switching(song, rate, 0, 1e9, 1e9, 1e9, 1, seconds, 0.05, 0.05, 0);
+    Switched both = switching(song, rate, 0, 0, 1e9, 1e9, 1, seconds, 0.05, 0.05, 0);
+    double off = farthest(voice.out, both.out, start, end);
+    CHECK(off == 0, "at %.0f Hz with every level at 100%%, Combined without Instruments plays what it plays with it, sample for sample (%.2g off)", rate, off);
+    // In at 5.3 s, out at 10 s: whatever window it falls in.
+    Switched there = switching(song, rate, 0, 5.3, 10, 1e9, 1, seconds, 0.05, 0.05, 0);
+    off = farthest(voice.out, there.out, start, end);
+    CHECK(off < 0.0005 && !there.dry, "Instruments in and out as it plays: at most %.2g off (-%.0f dB), and none of it dry (%llu frames)",
+          off, -20 * log10(off / 0.4), there.dry);
+    CHECK(there.alone > 0 && there.alone < 1.2, "the drums and the bass are apart in what plays %.2f s after it is in", there.alone);
+    // The drums gone, with Instruments there from the start (what Combined did before), and with it in at 5.3 s, before the slider moves and after.
+    double bends[3];
+    for (int k = 0; k < 3; k++) {
+        double moved = k == 2 ? 5 : 8, heard = -1;
+        Switched cut = switching(song, rate, 0, k ? 5.3 : 0, 1e9, moved, 0, seconds, 0.05, 0.05, 0);
+        size_t block = (size_t)(0.05 * rate);
+        for (size_t at = (size_t)(moved * rate); at + block <= end && heard < 0; at += block / 5) {
+            if (toneIn(cut.out.left + at, block, kToneHz[1], rate, NULL) < 0.1 * 0.05) heard = at / rate;
+        }
+        // How far each sample is off the line through the ones beside it: a jump stands out of the tones.
+        bends[k] = 0;
+        for (size_t i = start; i + 2 < end; i++) bends[k] = fmax(bends[k], fabs(cut.out.left[i] - 2 * cut.out.left[i + 1] + cut.out.left[i + 2]));
+        if (!k) continue;
+        double late = heard - fmax(moved, 5.3);
+        off = 0;
+        for (int t = 2; t < kTones; t++) off = fmax(off, fabs(toneIn(cut.out.left + (size_t)(moved * rate) + block, (size_t)(3 * rate), kToneHz[t], rate, NULL) / 0.1 - 1));
+        CHECK(heard >= 0 && late < (k == 1 ? 0.1 : 1.2) && off < 0.01 && !cut.dry,
+              "Instruments in at 5.3 s, the drums' slider to 0 at %.0f s: they are gone %.2f s after both, the bass and the rest as they were (%.3f off), none of it dry", moved, late, off);
+        CHECK(bends[k] <= bends[0] * 1.02, "with no jump on the way (%.4f, %.4f with Instruments from the start)", bends[k], bends[0]);
+    }
+}
+static void checkSwitch44(void) { checkSwitchAt(kSGSingRate); }
+static void checkSwitch48(void) { checkSwitchAt(48000); }
+
+// Instruments in with a slow model: what is held is written no nearer to what plays than the engine may, and nothing goes dry.
+static void checkSwitchSlow(void) {
+    size_t frames = 30 * kSGSingRate;
+    Audio song = makeAudio(frames);
+    for (size_t i = 0; i < frames; i++) for (int t = 0; t < kTones; t++) song.left[i] = song.right[i] += (float)(0.1 * sin(2 * M_PI * kToneHz[t] * i / kSGSingRate));
+    // As it is, then with a first window late for part of what it was for, and for all of it: longer than is held, so some is dry.
+    static const double kTimes[][3] = {{0.6, 0.5, 0}, {0.3, 0.2, 0.7}, {0.3, 0.2, 1.8}};
+    for (int k = 0; k < 3; k++) {
+        const double *times = kTimes[k];
+        Switched voice = switching(song, kSGSingRate, 0, 1e9, 1e9, 1e9, 1, 20, times[0], times[1], 0);
+        Switched there = switching(song, kSGSingRate, 0, 8.4, 14, 1e9, 1, 20, times[0], times[1], times[2]);
+        double off = farthest(voice.out, there.out, (k == 2 ? 12 : 5) * kSGSingRate, 20 * kSGSingRate / 1024 * 1024);
+        CHECK(off < 0.0005 && there.dry <= (k == 2 ? kSGSingRate : 0) && there.alone > 0, "%.1f s and %.1f s a window, the first %.1f s more, in and out: at most %.2g off, %llu frames dry, apart after %.2f s",
+              times[0], times[1], times[2], off, there.dry, there.alone);
+    }
+    // The drums at 0 as Instruments comes in: where the way through what is held has to end early, they fade back and out again.
+    static const double kFirst[] = {0, 0.4, 0.7, 1, 1.3, 1.8};
+    double bends[6];
+    for (int k = 0; k < 6; k++) {
+        Switched cut = switching(song, kSGSingRate, 0, k ? 8.4 : 0, 1e9, 8.4, 0, 20, 0.3, 0.2, kFirst[k]);
+        bends[k] = 0;
+        for (size_t i = 5 * kSGSingRate; i + 2 < 19 * kSGSingRate; i++) bends[k] = fmax(bends[k], fabs(cut.out.left[i] - 2 * cut.out.left[i + 1] + cut.out.left[i + 2]));
+        if (k) CHECK(bends[k] <= bends[0] * 1.02, "the first %.1f s more, the drums at 0: no jump (%.4f, %.4f with Instruments from the start), apart after %.2f s, %llu frames dry", kFirst[k], bends[k], bends[0], cut.alone, cut.dry);
+    }
+}
+
+// Combined re-separation (`through` active with `keepUnder` populated) when `played` advances past `start`
+// (both `< held` and `>= held`): `fadeUnder` must run and clear `[underFrom, underTo)` before jumping `start`.
+static void checkThroughJump(void) {
+    bool wasClock = sg_clock.enabled;
+    sg_clock.enabled = true;
+    size_t frames = 24 * kSGSingRate;
+    Audio song = makeAudio(frames);
+    for (size_t i = 0; i < frames; i++)
+        for (int t = 0; t < kTones; t++) song.left[i] = song.right[i] += (float)(0.1 * sin(2 * M_PI * kToneHz[t] * i / kSGSingRate));
+    for (int pastHeld = 0; pastHeld < 2; pastHeld++) {
+        SGSingEngine *engine = SGSingEngineCreate();
+        SGSingSeparator *voice = [[SGSingSeparator alloc] initWithModel:voiceBands(0.05)];
+        SGSingSeparator *both = [[SGSingSeparator alloc] initWithVoice:voice instruments:[[SGSingSeparator alloc] initWithModel:stemBands(0.05)]];
+        SGSingEngineSetSeparator(engine, voice);
+        SGSingEngineSetLevel(engine, 0);
+        SGSingEngineSetOn(engine, true);
+        Source source = {song, 0};
+        Audio primed = play(engine, song, &source, 1024, 8, ^(double played) {});
+        free(primed.left); free(primed.right);
+        SGSingEngineSetSeparator(engine, both);
+        float l[1024], r[1024];
+        bool populated = false;
+        for (int i = 0; i < 120 && !populated; i++) {
+            advanceTo(engine, playbackTime() + 1024.0 / kSGSingRate);
+            SGSingEngineRender(engine, 1024, l, r, pullSource, &source);
+            pthread_mutex_lock(&engine->lock);
+            populated = engine->underTo > engine->underFrom;
+            pthread_mutex_unlock(&engine->lock);
+        }
+        SGSingEngineSetPaused(engine, true);
+        advanceTo(engine, playbackTime() + 0.05);
+        pthread_mutex_lock(&engine->lock);
+        uint64_t underFrom = engine->underFrom, underTo = engine->underTo, held = atomic_load(&engine->ready);
+        uint64_t newPlayed = pastHeld ? held + 1024 : underFrom + 100;
+        if (atomic_load(&engine->written) < newPlayed + kSGSingWindowFrames + 1024) {
+            atomic_store(&engine->written, newPlayed + kSGSingWindowFrames + 1024);
+            atomic_store(&engine->reserved, newPlayed + kSGSingWindowFrames + 1024);
+        }
+        atomic_store(&engine->played, newPlayed);
+        atomic_store(&engine->averageMicroseconds, 2000000);
+        pthread_mutex_unlock(&engine->lock);
+        CHECK(populated && underFrom < underTo && underFrom < held,
+              "through jump (%s): keepUnder populated before jump (%llu..%llu, held %llu)",
+              pastHeld ? "played >= held" : "played < held", underFrom, underTo, held);
+        SGSingEngineSetPaused(engine, false);
+        advanceTo(engine, playbackTime() + 0.2);
+        pthread_mutex_lock(&engine->lock);
+        bool cleared = engine->underFrom == 0 && engine->underTo == 0;
+        pthread_mutex_unlock(&engine->lock);
+        CHECK(cleared, "through jump (%s): fadeUnder cleared under range before jumping start",
+              pastHeld ? "played >= held" : "played < held");
+        SGSingEngineDestroy(engine);
+    }
+    free(song.left); free(song.right);
+    sg_clock.enabled = wasClock;
+}
+
+// Combined's second model comes and goes beside the voice model, which nothing of it touches.
+static void checkParts(void) {
+    bool wasClock = sg_clock.enabled;
+    sg_clock.enabled = false;
+    atomic_store(&sg_voiceLoads, 0);
+    atomic_store(&sg_stemsLoads, 0);
+    sg_stemsFail = false;
+    standInModels(0.2);
+    NSURL *voice = [NSURL fileURLWithPath:@"/separator-ane.mlmodelc"], *stems = [NSURL fileURLWithPath:@"/separator-stems.mlmodelc"];
+    NSArray<NSURL *> *alone = @[voice], *both = @[voice, stems];
+    bool (^settled)(void) = ^bool { return SGSingLoaderOutstanding() == 0; };
+    SGSingLoaderKeepSeconds = 1.5;
+    SGSingLoaderSetForeground(YES);
+    SGSingLoaderWant(alone, YES);
+    waitFor(5, ^bool { return SGSingLoaderFastState() == SGSingFastReady; });
+    SGSingSeparator *first = SGSingLoaderSeparator();
+    CHECK(first.stems == 1 && atomic_load(&sg_voiceLoads) == 2 && !atomic_load(&sg_stemsLoads), "the voice model alone: both its copies, and nothing of Instruments");
+    SGSingLoaderWant(both, YES);
+    CHECK(SGSingLoaderCurrentState() == SGSingLoaderReady && SGSingLoaderSeparator() == first && SGSingLoaderPartsSeconds() >= 0, "Instruments wanted: it loads, and the voice model goes on");
+    waitFor(5, ^bool { return SGSingLoaderSeparator().stems > 1; });
+    SGSingSeparator *pair = SGSingLoaderSeparator();
+    CHECK(pair.stems == 3 && SGSingLoaderPartsSeconds() < 0, "its CPU copy in, both separate");
+    waitFor(5, ^bool { return SGSingLoaderPartsFastState() == SGSingFastReady; });
+    CHECK(SGSingLoaderPartsFastState() == SGSingFastReady && atomic_load(&sg_voiceLoads) == 2 && atomic_load(&sg_stemsLoads) == 2, "then its Neural Engine copy, the voice model's loaded once each");
+
+    SGSingLoaderReleaseParts();
+    CHECK(SGSingLoaderSeparator() == first, "nobody needs it: the voice model alone at once");
+    spinFor(0.5);
+    SGSingLoaderWant(alone, YES);
+    SGSingLoaderWant(both, YES);
+    CHECK(SGSingLoaderSeparator() == pair && atomic_load(&sg_stemsLoads) == 2, "needed again within the time kept: there at once, nothing loads");
+    spinFor(2);
+    CHECK(SGSingLoaderSeparator() == pair, "and the time of before drops nothing");
+    SGSingLoaderWant(alone, YES);
+    spinFor(1);
+    SGSingLoaderWant(alone, YES);   // wanted over and over, which puts nothing off
+    waitFor(1, ^bool { return SGSingLoaderPartsFastState() == SGSingFastNone; });
+    CHECK(SGSingLoaderPartsFastState() == SGSingFastNone && SGSingLoaderSeparator() == first && SGSingLoaderFastState() == SGSingFastReady, "past it Instruments is dropped, the voice model stays");
+
+    SGSingLoaderSetForeground(NO);
+    SGSingLoaderWant(both, YES);
+    spinFor(0.5);
+    CHECK(SGSingLoaderSeparator() == first && atomic_load(&sg_stemsLoads) == 2, "behind Spotify it does not load");
+    SGSingLoaderSetForeground(YES);
+    waitFor(5, ^bool { return SGSingLoaderSeparator().stems > 1; });
+    CHECK(SGSingLoaderSeparator().stems == 3, "in front again it does");
+    SGSingLoaderWant(both, NO);
+    waitFor(5, settled);
+    CHECK(SGSingLoaderPartsFastState() == SGSingFastNone && SGSingLoaderFastState() == SGSingFastNone && SGSingLoaderSeparator().stems == 3, "on the CPU alone, both on the CPU");
+    SGSingLoaderPurge(@"the harness");
+    CHECK(!SGSingLoaderSeparator() && SGSingLoaderCurrentState() == SGSingLoaderIdle, "a purge drops both");
+    int loads = atomic_load(&sg_stemsLoads);
+    SGSingLoaderWant(both, YES);
+    SGSingLoaderPurge(@"the harness, on the way");
+    waitFor(5, settled);
+    spinFor(0.3);
+    CHECK(!SGSingLoaderSeparator() && atomic_load(&sg_stemsLoads) == loads, "and on the way in, Instruments never begins");
+
+    // Refused, or no room: the voice model works, and it is tried again when it is needed anew, or with the next return to Spotify.
+    sg_stemsFail = true;
+    SGSingLoaderWant(both, YES);
+    waitFor(5, ^bool { return SGSingLoaderPartsError() != nil; });
+    CHECK(SGSingLoaderSeparator().stems == 1 && SGSingLoaderCurrentState() == SGSingLoaderReady && [SGSingLoaderPartsError() containsString:@"refused"], "Instruments refused: the voice model works, and why is told: %s", SGSingLoaderPartsError().UTF8String);
+    loads = atomic_load(&sg_stemsLoads);
+    for (int i = 0; i < 5; i++) SGSingLoaderWant(both, YES);
+    spinFor(0.5);
+    CHECK(atomic_load(&sg_stemsLoads) == loads, "wanted on, it is not tried over and over");
+    sg_stemsFail = false;
+    SGSingLoaderReleaseParts();
+    SGSingLoaderMemoryLeft = 300ull * 1000 * 1000;
+    SGSingLoaderWant(both, YES);
+    spinFor(0.3);
+    CHECK(SGSingLoaderSeparator().stems == 1 && [SGSingLoaderPartsError() containsString:@"memory"], "too little memory for it: the voice model works (%s)", SGSingLoaderPartsError().UTF8String ?: "");
+    SGSingLoaderMemoryLeft = 0;
+    SGSingLoaderSetForeground(NO);
+    SGSingLoaderSetForeground(YES);
+    waitFor(5, ^bool { return SGSingLoaderSeparator().stems > 1; });
+    CHECK(SGSingLoaderSeparator().stems == 3 && !SGSingLoaderPartsError(), "with the memory back, the return to Spotify brings it");
+
+    // The compile ahead of the mic is of both; a want of the voice model alone takes it over.
+    SGSingLoaderPurge(@"the harness");
+    waitFor(5, settled);
+    CHECK(SGSingLoaderPrepareNeural(both, nil), "the compile ahead of both starts");
+    SGSingLoaderWant(alone, YES);
+    waitFor(5, ^bool { return SGSingLoaderFastState() == SGSingFastReady; });
+    CHECK(SGSingLoaderFastState() == SGSingFastReady && SGSingLoaderSeparator().stems == 1, "and the voice model wanted meanwhile takes its copy");
+    waitFor(5, settled);
+    // Only Instruments fails there, and then alone with nobody needing it any more.
+    SGSingLoaderPurge(@"the harness");
+    sg_stemsFail = true;
+    CHECK(SGSingLoaderPrepareNeural(both, nil), "the compile ahead of both, Instruments refused");
+    SGSingLoaderWant(alone, YES);
+    waitFor(5, ^bool { return SGSingLoaderFastState() == SGSingFastReady; });
+    CHECK(SGSingLoaderFastState() == SGSingFastReady, "the voice model's copy comes in all the same");
+    waitFor(5, settled);
+    SGSingLoaderWant(both, YES);
+    SGSingLoaderRelease();
+    waitFor(5, settled);
+    sg_stemsFail = false;
+    CHECK(!SGSingLoaderPartsError(), "refused with nobody needing it: no word of it");
+    SGSingLoaderWant(both, YES);
+    waitFor(5, ^bool { return SGSingLoaderSeparator().stems > 1; });
+    CHECK(SGSingLoaderSeparator().stems == 3, "and it is tried again when it is needed");
+    waitFor(5, settled);
+    SGSingLoaderPurge(nil);
+    SGSingLoaderKeepSeconds = 60;
+    method_setImplementation(class_getClassMethod(MLModel.class, @selector(modelWithContentsOfURL:configuration:error:)), sg_modelLoader);
+    sg_clock.enabled = wasClock;
+}
+
 // Combined's two models on a real song, against its stems: the four parts by themselves and the song without each, beside
 // Instruments alone on the same windows. `stemsDir` has drums.wav, bass.wav, other.wav and vocals.wav, the song their sum.
 static int runCombined(NSString *voicePath, NSString *stemsPath, NSString *stemsDir, bool neural) {
@@ -2329,7 +2611,7 @@ static int runCombined(NSString *voicePath, NSString *stemsPath, NSString *stems
     SGSingLoaderSetForeground(YES);
     for (int both = 0; both < 2; both++) {
         SGSingLoaderWant(both ? @[voice, instruments] : @[instruments], neural);
-        waitFor(900, ^bool { return SGSingLoaderCurrentState() != SGSingLoaderLoading && SGSingLoaderFastState() != SGSingFastLoading; });
+        waitFor(900, ^bool { return SGSingLoaderSeparator().stems > 1 && SGSingLoaderFastState() != SGSingFastLoading && (!both || !neural || SGSingLoaderPartsFastState() == SGSingFastReady); });
         SGSingSeparator *separator = SGSingLoaderSeparator();
         CHECK(separator.stems == kSGSingMostStems && (!neural || SGSingLoaderFastState() == SGSingFastReady), "%s loads", both ? "Combined" : "Instruments");
         if (!separator) return 1;
@@ -2358,18 +2640,358 @@ static int runCombined(NSString *voicePath, NSString *stemsPath, NSString *stems
     return sg_failures ? 1 : 0;
 }
 
+// The Karaoke page opened as a song sings with Combined's voice model alone, and closed again: from the page to a slider that
+// works, what of it is heard at 100% and what it takes in memory. `folder` as for runCombined.
+static int runPage(NSString *voicePath, NSString *stemsPath, NSString *folder, bool neural) {
+    static const double opens = 8;
+    Audio song = {0};
+    for (NSString *name in @[@"vocals", @"drums", @"bass", @"other"]) {
+        Audio part = readAudio([folder stringByAppendingPathComponent:[name stringByAppendingString:@".wav"]]);
+        if (!song.frames) song = makeAudio(part.frames);
+        for (size_t i = 0; i < song.frames; i++) song.left[i] += part.left[i], song.right[i] += part.right[i];
+    }
+    double seconds = floor((double)song.frames / kSGSingRate) - 5;
+    NSArray<NSURL *> *alone = @[[NSURL fileURLWithPath:voicePath]], *both = @[alone[0], [NSURL fileURLWithPath:stemsPath]];
+    SGSingLoaderSetForeground(YES);
+    SGSingLoaderKeepSeconds = 2;
+    SGSingLoaderWant(alone, neural);
+    waitFor(900, ^bool { return SGSingLoaderSeparator() && SGSingLoaderFastState() != SGSingFastLoading; });
+    CHECK(SGSingLoaderSeparator().stems == 1 && (!neural || SGSingLoaderFastState() == SGSingFastReady), "the voice model alone is in: %s", SGSingMemoryText().UTF8String);
+    Audio outs[2];
+    for (int page = 0; page < 2; page++) {
+        SGSingEngine *engine = SGSingEngineCreate();
+        SGSingEngineSetSeparator(engine, SGSingLoaderSeparator());
+        SGSingEngineSetLevel(engine, 0);
+        SGSingEngineSetOn(engine, true);
+        Source source = {song, 0};
+        __block double in = -1, apart = -1;
+        __block unsigned long long started = 0;
+        outs[page] = play(engine, song, &source, 1024, seconds, ^(double played) {
+            if (played < 5) started = SGSingEngineReadStats(engine).dryFrames;
+            if (!page || played < opens) return;
+            static bool asked;
+            if (!asked) SGSingLoaderWant(both, neural), asked = true;
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true);
+            SGSingSeparator *separator = SGSingLoaderSeparator();
+            if (in < 0 && separator.stems > 1) in = played - opens;
+            SGSingEngineSetSeparator(engine, separator);
+            if (in >= 0 && apart < 0 && !SGSingEngineVocalsAlone(engine)) apart = played - opens;
+        });
+        SGSingEngineStats stats = SGSingEngineReadStats(engine);
+        if (page) CHECK(apart > 0, "Instruments is in %.2f s after the page opens, and its sliders are heard %.2f s after it", in, apart);
+        CHECK(stats.dryFrames == started, "%llu windows at %.0f ms, none of it dry", stats.windows, stats.averageMS);
+        SGSingEngineDestroy(engine);
+    }
+    size_t from = 5 * kSGSingRate, to = (size_t)(seconds * kSGSingRate) / 1024 * 1024;
+    printf("  info  at 100%%, the page opened or not: %.1f dB alike\n", snr(outs[0], outs[1], from, to));
+    waitFor(60, ^bool { return !neural || SGSingLoaderPartsFastState() == SGSingFastReady; });
+    printf("  info  with Instruments: %s\n", SGSingMemoryText().UTF8String);
+    SGSingLoaderReleaseParts();
+    spinFor(3);
+    printf("  info  let go of again: %s\n", SGSingMemoryText().UTF8String);
+    // On the same window the vocals are the voice model's own, whichever separates.
+    Audio vocals[2][kSGSingMostStems];
+    double slowest, average;
+    separateOffline(SGSingLoaderSeparator(), song, vocals[0], &slowest, &average);
+    SGSingLoaderWant(both, neural);
+    waitFor(60, ^bool { return SGSingLoaderSeparator().stems > 1 && (!neural || SGSingLoaderPartsFastState() == SGSingFastReady); });
+    separateOffline(SGSingLoaderSeparator(), song, vocals[1], &slowest, &average);
+    CHECK(!memcmp(vocals[0][0].left, vocals[1][0].left, song.frames * sizeof(float)) && !memcmp(vocals[0][0].right, vocals[1][0].right, song.frames * sizeof(float)),
+          "the vocals of the whole song, with Instruments and without, are the same to the bit");
+    return sg_failures ? 1 : 0;
+}
+
 #include "replay.inc"
 
 static const struct { const char *name; void (*run)(void); } sg_modelless[] = {
-    {"store", checkStore}, {"kept", checkKept}, {"kept-seek", checkKeptSeek}, {"kept-next", checkKeptNext},
+    {"store", checkStore}, {"store-parts", checkStoreParts}, {"kept-parts", checkKeptParts}, {"kept", checkKept}, {"kept-seek", checkKeptSeek}, {"kept-break", checkKeptBreak}, {"kept-next", checkKeptNext},
     {"kept-48", checkKept48}, {"kept-quiet", checkKeptQuiet}, {"kept-races", checkKeptRaces},
     {"silence", checkSilence}, {"failing", checkFailing}, {"buffers", checkNoBuffers},
     {"stft", checkSTFT}, {"quiet", checkQuietStart}, {"warm", checkWarmUpErrors},
     {"hold", checkHold}, {"cap", checkCap}, {"rate", checkRate}, {"starved", checkStarved}, {"boundary", checkBoundary},
     {"placing", checkSpatial}, {"front", checkFront}, {"instruments", checkInstruments}, {"stage", checkStage}, {"start", checkStarts}, {"break", checkBreak},
-    {"behind", checkFallingBehind}, {"loading", checkFasterCopyLoading}, {"faults", checkNeuralFaults}, {"combined", checkCombined},
+    {"behind", checkFallingBehind}, {"loading", checkFasterCopyLoading}, {"compile", checkWaitsForCompile}, {"faults", checkNeuralFaults},
+    {"combined", checkCombined}, {"switch", checkSwitch44}, {"switch48", checkSwitch48}, {"switchslow", checkSwitchSlow}, {"throughjump", checkThroughJump}, {"parts", checkParts},
 };
 enum { kModelless = sizeof sg_modelless / sizeof *sg_modelless };
+
+@interface SGZeroVocalSeparator : SGSingSeparator
+@end
+@implementation SGZeroVocalSeparator
+- (int)stems { return kSGSingMostStems; }
+- (BOOL)separateLeft:(const float *)left right:(const float *)right vocalsLeft:(float *)vocalsLeft vocalsRight:(float *)vocalsRight error:(NSError **)error {
+    memset(vocalsLeft, 0, kSGSingWindowFrames * sizeof(float));
+    memset(vocalsRight, 0, kSGSingWindowFrames * sizeof(float));
+    return YES;
+}
+- (void)readStem:(int)stem left:(float *)left right:(float *)right {
+    memset(left, 0, kSGSingWindowFrames * sizeof(float));
+    memset(right, 0, kSGSingWindowFrames * sizeof(float));
+}
+@end
+
+typedef struct { const float *left, *right; int frames, pos; } SixStemBuf;
+static OSStatus pullSixStem(void *ctx, UInt32 cnt, float *l, float *r, UInt32 *s) {
+    SixStemBuf *b = ctx;
+    int avail = MIN((int)cnt, b->frames - b->pos);
+    if (avail > 0) {
+        memcpy(l, b->left + b->pos, avail * sizeof(float));
+        memcpy(r, b->right + b->pos, avail * sizeof(float));
+        b->pos += avail;
+    }
+    if (avail < (int)cnt) {
+        memset(l + avail, 0, ((int)cnt - avail) * sizeof(float));
+        memset(r + avail, 0, ((int)cnt - avail) * sizeof(float));
+    }
+    if (s) *s = (UInt32)avail;
+    return noErr;
+}
+
+static double toneAmp(const float *x, int from, int count, double hz, double rate) {
+    double c = 0, s = 0;
+    for (int i = 0; i < count; i++) {
+        double phase = 2 * M_PI * hz * (from + i) / rate;
+        c += x[from + i] * cos(phase);
+        s += x[from + i] * sin(phase);
+    }
+    return 2.0 * hypot(c, s) / count;
+}
+
+static int renderSixStemPass(double rate, const float *inL, const float *inR, int frames,
+                             float guitar, float piano, float other, float *outL, float *outR, bool *mixedOut) {
+    SGSingEngine *engine = SGSingEngineCreate();
+    SGSingEngineChangeOutput(engine, rate);
+    SGSingEngineSetOn(engine, true);
+    SGSingEngineSetLevel(engine, 1.0f);
+    SGSingEngineSetSixStems(engine, 1.0f, 1.0f, guitar, piano, other);
+    SGSingSeparator *sep = [[SGZeroVocalSeparator alloc] initWithModel:nil];
+    SGSingEngineSetSeparator(engine, sep);
+    SixStemBuf buf = {inL, inR, frames, 0};
+    int mixedAt = -1;
+    for (int at = 0; at < frames; at += 512) {
+        int n = MIN(512, frames - at);
+        SGSingEngineRender(engine, (UInt32)n, outL + at, outR + at, pullSixStem, &buf);
+        SGSingEngineStats st = SGSingEngineReadStats(engine);
+        if (mixedAt < 0 && st.mixing) mixedAt = at;
+        // Once a full 2s window is in the ring, let the worker finish separating before playback outruns it.
+        if (st.written >= (uint64_t)(2.0 * rate) + 512 && st.ready < 0.5) {
+            for (int wait = 0; wait < 100 && SGSingEngineReadStats(engine).ready < 0.5; wait++) usleep(1000);
+        }
+    }
+    if (mixedOut) *mixedOut = (mixedAt >= 0);
+    SGSingEngineDestroy(engine);
+    return mixedAt;
+}
+
+typedef struct {
+    SGSingEngine *engine;
+    atomic_int phase;
+    atomic_int writerPhase;
+    atomic_bool stop;
+} ConcurrentGainCtx;
+
+static void *concurrentGainWriter(void *arg) {
+    ConcurrentGainCtx *ctx = arg;
+    for (int i = 0; !atomic_load_explicit(&ctx->stop, memory_order_relaxed); i++) {
+        // Alternate correlated audible tuples across both gain groups (instrumentBits[kOther] and subBits[kSubPiano]).
+        // Guitar stays 0 in both tuples; any torn snapshot yields (0,0) or (1,1).
+        int phase = atomic_load_explicit(&ctx->phase, memory_order_acquire);
+        if (phase == 0) {
+            SGSingEngineSetSixStems(ctx->engine, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f);
+            atomic_store_explicit(&ctx->writerPhase, 0, memory_order_release);
+            usleep(50);
+        } else if (phase == 1) {
+            SGSingEngineSetSixStems(ctx->engine, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f);
+            atomic_store_explicit(&ctx->writerPhase, 1, memory_order_release);
+            usleep(50);
+        } else {
+            if (atomic_load_explicit(&ctx->writerPhase, memory_order_relaxed) < 2) {
+                atomic_store_explicit(&ctx->writerPhase, 2, memory_order_release);
+            }
+            if (i & 1) SGSingEngineSetSixStems(ctx->engine, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f);
+            else SGSingEngineSetSixStems(ctx->engine, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f);
+        }
+    }
+    return NULL;
+}
+
+static void checkSixStems(void) {
+    const double rates[] = {44100, 48000, 96000};
+    for (int r = 0; r < 3; r++) {
+        double rate = rates[r];
+        int frames = (int)(rate * 4);
+        int settle = (int)(rate * 2.5);
+        int measure = (int)(rate * 0.5);
+        float *inL = calloc(frames, sizeof(float)), *inR = calloc(frames, sizeof(float));
+        for (int i = 0; i < frames; i++) {
+            float p = 0.25f * sinf(2 * (float)M_PI * 300.0f * i / (float)rate);
+            float g = 0.25f * sinf(2 * (float)M_PI * 2400.0f * i / (float)rate);
+            float o = 0.25f * sinf(2 * (float)M_PI * 9000.0f * i / (float)rate);
+            inL[i] = inR[i] = p + g + o;
+        }
+        float *neutL = calloc(frames, sizeof(float)), *neutR = calloc(frames, sizeof(float));
+        float *pL = calloc(frames, sizeof(float)), *pR = calloc(frames, sizeof(float));
+        float *gL = calloc(frames, sizeof(float)), *gR = calloc(frames, sizeof(float));
+        float *oL = calloc(frames, sizeof(float)), *oR = calloc(frames, sizeof(float));
+
+        bool mixedN = false, mixedP = false, mixedG = false, mixedO = false;
+        int atN = renderSixStemPass(rate, inL, inR, frames, 1, 1, 1, neutL, neutR, &mixedN);
+        int atP = renderSixStemPass(rate, inL, inR, frames, 0, 1, 0, pL, pR, &mixedP);
+        int atG = renderSixStemPass(rate, inL, inR, frames, 1, 0, 0, gL, gR, &mixedG);
+        int atO = renderSixStemPass(rate, inL, inR, frames, 0, 0, 1, oL, oR, &mixedO);
+        CHECK(mixedN && mixedP && mixedG && mixedO && atN < settle && atP < settle && atG < settle && atO < settle,
+              "%.0f Hz: 6-stem passes genuinely entered separated mixing", rate);
+
+        // 1. Neutral bit-identical bypass.
+        double maxNeutDiff = 0;
+        for (int i = settle; i < settle + measure; i++) {
+            maxNeutDiff = fmax(maxNeutDiff, fabs(neutL[i] - inL[i]));
+            maxNeutDiff = fmax(maxNeutDiff, fabs(neutR[i] - inR[i]));
+        }
+        CHECK(maxNeutDiff == 0, "%.0f Hz: 6-stem neutral is bit-identical (maxDiff %.3g)", rate, maxNeutDiff);
+
+        // 2. Exact complementary unity sum across all 3 sub-bands.
+        double maxUnityErr = 0;
+        for (int i = settle; i < settle + measure; i++) {
+            float sumL = pL[i] + gL[i] + oL[i];
+            float sumR = pR[i] + gR[i] + oR[i];
+            maxUnityErr = fmax(maxUnityErr, fabs(sumL - inL[i]));
+            maxUnityErr = fmax(maxUnityErr, fabs(sumR - inR[i]));
+        }
+        CHECK(maxUnityErr < 1e-4, "%.0f Hz: 3-band crossover sums to unity (maxErr %.3g)", rate, maxUnityErr);
+
+        // 3. Genuine independent band attenuation.
+        double p300 = toneAmp(pL, settle, measure, 300, rate), p9000 = toneAmp(pL, settle, measure, 9000, rate);
+        double g2400 = toneAmp(gL, settle, measure, 2400, rate), g300 = toneAmp(gL, settle, measure, 300, rate);
+        double o9000 = toneAmp(oL, settle, measure, 9000, rate), o300 = toneAmp(oL, settle, measure, 300, rate);
+        CHECK(p300 > 0.20 && p9000 < 0.04, "%.0f Hz: piano solo preserves 300 Hz (%.3f) and attenuates 9 kHz (%.3f)", rate, p300, p9000);
+        CHECK(g2400 > 0.08 && g300 < 0.06, "%.0f Hz: guitar solo preserves 2.4 kHz (%.3f) and attenuates 300 Hz (%.3f)", rate, g2400, g300);
+        CHECK(o9000 > 0.15 && o300 < 0.03, "%.0f Hz: other solo preserves 9 kHz (%.3f) and attenuates 300 Hz (%.3f)", rate, o9000, o300);
+
+        // 4. Nonfinite PCM sanitization + concurrent coherent gain publication + post-flush rate-change rendering.
+        SGSingEngine *engine = SGSingEngineCreate();
+        SGSingEngineChangeOutput(engine, rate);
+        SGSingEngineSetOn(engine, true);
+        SGSingEngineSetLevel(engine, 1.0f);
+        SGSingEngineSetSixStems(engine, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f);
+        SGSingSeparator *sep = [[SGZeroVocalSeparator alloc] initWithModel:nil];
+        SGSingEngineSetSeparator(engine, sep);
+        float *poisonL = calloc(frames, sizeof(float)), *poisonR = calloc(frames, sizeof(float));
+        memcpy(poisonL, inL, (size_t)frames * sizeof(float));
+        memcpy(poisonR, inR, (size_t)frames * sizeof(float));
+        // Inject NAN/INFINITY once separated mixing is active, 300 ms before settle so crossover state converges cleanly.
+        int nanAt = (int)(rate * 2.20);
+        poisonL[nanAt] = NAN;
+        poisonR[nanAt + 1] = INFINITY;
+        SixStemBuf pbuf = {poisonL, poisonR, frames, 0};
+        ConcurrentGainCtx cctx = {engine, 0, -1, false};
+        pthread_t writer;
+        pthread_create(&writer, NULL, concurrentGainWriter, &cctx);
+        bool postNanFinite = true, seenPiano = false, seenOther = false;
+        int pMixedAt = -1, pianoStreak = 0, otherStreak = 0, checkedBufs = 0;
+        double worstTemplateErr = 0;
+        int checkEnd = (int)(rate * 3.5);
+        for (int at = 0; at < frames; at += 512) {
+            int n = MIN(512, frames - at);
+            SGSingEngineStats stBefore = SGSingEngineReadStats(engine);
+            SGSingEngineRender(engine, (UInt32)n, neutL + at, neutR + at, pullSixStem, &pbuf);
+            SGSingEngineStats st = SGSingEngineReadStats(engine);
+            if (st.written >= (uint64_t)(2.0 * rate) + 512 && at < checkEnd && st.ready < 0.5) {
+                for (int wait = 0; wait < 100 && SGSingEngineReadStats(engine).ready < 0.5; wait++) usleep(1000);
+            }
+            bool mixingNow = st.mixing && stBefore.mixing && stBefore.ready > 0.1;
+            if (pMixedAt < 0 && st.mixing) pMixedAt = at;
+            if (at >= nanAt) {
+                for (int i = 0; i < n; i++) postNanFinite &= isfinite(neutL[at + i]) && isfinite(neutR[at + i]);
+            }
+            if (mixingNow && pMixedAt >= 0 && at >= settle && at + n <= checkEnd && at > pMixedAt + (int)(rate * 0.25) && n == 512) {
+                double errP = 0, errO = 0, errPO = 0, errOP = 0;
+                for (int i = 0; i < n; i++) {
+                    float t = (float)(i + 1) / (float)n;
+                    float l = neutL[at + i], r = neutR[at + i];
+                    float pl = pL[at + i], pr = pR[at + i];
+                    float ol = oL[at + i], or_ = oR[at + i];
+                    float pol = (1.0f - t) * pl + t * ol, por = (1.0f - t) * pr + t * or_;
+                    float opl = (1.0f - t) * ol + t * pl, opr = (1.0f - t) * or_ + t * pr;
+                    errP = fmax(errP, fmax(fabs(l - pl), fabs(r - pr)));
+                    errO = fmax(errO, fmax(fabs(l - ol), fabs(r - or_)));
+                    errPO = fmax(errPO, fmax(fabs(l - pol), fabs(r - por)));
+                    errOP = fmax(errOP, fmax(fabs(l - opl), fabs(r - opr)));
+                }
+                double bufErr = fmin(fmin(errP, errO), fmin(errPO, errOP));
+                worstTemplateErr = fmax(worstTemplateErr, bufErr);
+                checkedBufs++;
+                int phase = atomic_load_explicit(&cctx.phase, memory_order_relaxed);
+                if (phase == 0) {
+                    if (errP < 1e-3 && errO > 0.1) {
+                        if (++pianoStreak >= 2) {
+                            seenPiano = true;
+                            atomic_store_explicit(&cctx.phase, 1, memory_order_release);
+                            for (int w = 0; w < 200 && atomic_load_explicit(&cctx.writerPhase, memory_order_acquire) < 1; w++) usleep(50);
+                        }
+                    } else {
+                        pianoStreak = 0;
+                    }
+                } else if (phase == 1) {
+                    if (errO < 1e-3 && errP > 0.1) {
+                        if (++otherStreak >= 2) {
+                            seenOther = true;
+                            atomic_store_explicit(&cctx.phase, 2, memory_order_release);
+                            for (int w = 0; w < 200 && atomic_load_explicit(&cctx.writerPhase, memory_order_acquire) < 2; w++) usleep(50);
+                        }
+                    } else {
+                        otherStreak = 0;
+                    }
+                }
+            }
+        }
+        atomic_store_explicit(&cctx.stop, true, memory_order_relaxed);
+        pthread_join(writer, NULL);
+        CHECK(pMixedAt >= 0 && postNanFinite && seenPiano && seenOther && checkedBufs >= 10 && worstTemplateErr < 1e-3,
+              "%.0f Hz: nonfinite PCM recovers cleanly and concurrent Piano/Other updates stay coherent (seenPiano=%d seenOther=%d bufs=%d worstErr=%.3g)",
+              rate, seenPiano, seenOther, checkedBufs, worstTemplateErr);
+
+        double nextRate = (rate == 48000) ? 44100 : 48000;
+        SGSingEngineFlush(engine);
+        SGSingEngineChangeOutput(engine, nextRate);
+        SGSingEngineSetSixStems(engine, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f);
+        int nextFrames = (int)(nextRate * 4), nextSettle = (int)(nextRate * 2.5), nextMeasure = (int)(nextRate * 0.5);
+        float *nextInL = calloc(nextFrames, sizeof(float)), *nextInR = calloc(nextFrames, sizeof(float));
+        float *nextOutL = calloc(nextFrames, sizeof(float)), *nextOutR = calloc(nextFrames, sizeof(float));
+        for (int i = 0; i < nextFrames; i++) {
+            float p = 0.25f * sinf(2 * (float)M_PI * 300.0f * i / (float)nextRate);
+            float g = 0.25f * sinf(2 * (float)M_PI * 2400.0f * i / (float)nextRate);
+            float o = 0.25f * sinf(2 * (float)M_PI * 9000.0f * i / (float)nextRate);
+            nextInL[i] = nextInR[i] = p + g + o;
+        }
+        SixStemBuf nbuf = {nextInL, nextInR, nextFrames, 0};
+        int postMixedAt = -1;
+        for (int at = 0; at < nextFrames; at += 512) {
+            int n = MIN(512, nextFrames - at);
+            SGSingEngineRender(engine, (UInt32)n, nextOutL + at, nextOutR + at, pullSixStem, &nbuf);
+            SGSingEngineStats st = SGSingEngineReadStats(engine);
+            if (postMixedAt < 0 && st.mixing) postMixedAt = at;
+            if (st.written >= (uint64_t)(2.0 * nextRate) + 512 && st.ready < 0.5) {
+                for (int wait = 0; wait < 100 && SGSingEngineReadStats(engine).ready < 0.5; wait++) usleep(1000);
+            }
+        }
+        bool postRateFinite = true;
+        for (int i = nextSettle; i < nextSettle + nextMeasure; i++) {
+            postRateFinite &= isfinite(nextOutL[i]) && isfinite(nextOutR[i]);
+        }
+        double post300 = toneAmp(nextOutL, nextSettle, nextMeasure, 300, nextRate);
+        double post9000 = toneAmp(nextOutL, nextSettle, nextMeasure, 9000, nextRate);
+        CHECK(postMixedAt >= 0 && postMixedAt < nextSettle && postRateFinite && post300 > 0.20 && post9000 < 0.04,
+              "%.0f->%.0f Hz: post-flush rate change renders finite separated output (300 Hz %.3f, 9 kHz %.3f)",
+              rate, nextRate, post300, post9000);
+        free(nextInL); free(nextInR); free(nextOutL); free(nextOutR);
+        SGSingEngineDestroy(engine);
+
+        free(poisonL); free(poisonR);
+        free(inL); free(inR); free(neutL); free(neutR);
+        free(pL); free(pR); free(gL); free(gR); free(oL); free(oR);
+    }
+}
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -2387,6 +3009,8 @@ int main(int argc, char **argv) {
                 checkLoadsInTurn();
                 checkWorkerWake();
                 checkQuietStart();
+                checkSixStems();
+                checkThroughJump();
             }
             return sg_failures ? 1 : 0;
         }
@@ -2414,11 +3038,12 @@ int main(int argc, char **argv) {
             return runStems(@(argv[2]), @(argv[3]), argc < 6 || !strcmp(argv[5], "ane"));
         }
         if (argc > 4 && !strcmp(argv[1], "both")) return runCombined(@(argv[2]), @(argv[3]), @(argv[4]), argc < 6 || !strcmp(argv[5], "ane"));
+        if (argc > 4 && !strcmp(argv[1], "page")) return runPage(@(argv[2]), @(argv[3]), @(argv[4]), argc < 6 || !strcmp(argv[5], "ane"));
         if (argc < 4 || (argc > 4 && strcmp(argv[4], "ane") && strcmp(argv[4], "cpu"))) {
             printf("usage: sing <separator-ane.mlmodelc> <voice> <out dir> [ane|cpu]   (with the Neural Engine copy beside the CPU's, the default, or the CPU's alone)\n"
                    "       sing spatial   (the checks without the model) | sing <one of them>   (sing names lists them)\n"
                    "       sing stems <separator-stems.mlmodelc> <song> <out dir> [ane|cpu]\n"
-                   "       sing both <separator-ane.mlmodelc> <separator-stems.mlmodelc> <folder of stems> [ane|cpu]\n");
+                   "       sing both|page <separator-ane.mlmodelc> <separator-stems.mlmodelc> <folder of stems> [ane|cpu]\n");
             return 2;
         }
         NSString *modelPath = @(argv[1]);

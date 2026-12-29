@@ -46,7 +46,7 @@ static NSSet<NSString *> *keys(NSArray<id<SGDJQueued>> *songs) {
     NSSet<NSString *> *_stay;  // addresses, of the only ones of the session's songs to come that stay
     void (^_addedDone)(BOOL);
     NSUInteger _tries;
-    BOOL _asking, _again, _due;
+    BOOL _asking, _again, _due, _incomplete;
     NSUInteger _changes;
     BOOL _changing;            // what plays or the queue changed less than kWhole ago: a report can lack songs that are in it
     BOOL _new;                 // the context began less than kNew ago, and no more than kFirst songs were to come in it so far
@@ -262,7 +262,7 @@ static BOOL arrived(NSArray *song, NSCountedSet<NSString *> *queued) {
     [_player after:kWhole do:^{
         if (change != self->_changes) return;
         self->_changing = NO;
-        if (self->_again) [self look];
+        if (self->_again || self->_incomplete) [self look];
     }];
 }
 
@@ -270,13 +270,17 @@ static BOOL arrived(NSArray *song, NSCountedSet<NSString *> *queued) {
 
 - (void)look {
     if (_asking || _changing || _edited || _starting || (_held && ![self owns:_context] && ![self isOthers:_context])) { _again = YES; return; }
-    _again = NO;
+    _again = _incomplete = NO;
     [self ask:^(void (^answer)(id)) { [self->_player readQueue:answer]; } then:^(SGDJQueueNow *now) {
         // An edit made during the read is looked at when it has settled, and a start when it plays.
         if (self->_edited || self->_starting) { self->_again = YES; return; }
         if (![self isNow:now]) { [self retry]; return; }
         [self newest:now];
-        if ([self mayLack:now]) { self->_again = YES; return; }
+        if ([self mayLack:now]) {
+            self->_again = self->_changing;
+            self->_incomplete = !self->_changing;
+            return;
+        }
         if ([self owns:now.context]) [self session:now];
         else [self other:now];
     }];
@@ -335,7 +339,7 @@ static BOOL arrived(NSArray *song, NSCountedSet<NSString *> *queued) {
         [_player after:kNew do:^{
             if (![context isEqualToString:self->_context]) return;
             self->_new = NO;
-            if (self->_again) [self look];
+            if (self->_again || self->_incomplete) [self look];
         }];
         // The first of two starts in a row can be the one that plays.
         if (_started[context] && ![_sessions containsObject:context]) {
@@ -359,6 +363,7 @@ static BOOL arrived(NSArray *song, NSCountedSet<NSString *> *queued) {
         if (_later) [self keep:[self missingIn:now]];   // the other device put them back, and the listener can take them out again
         if ([self hasOurs:now]) { _settled = NO; _tries = kTries; [self look]; }
     }
+    if (_incomplete && ![self mayLack:now]) [self look];
 }
 
 // Whether songs of a session are to come although something else plays.

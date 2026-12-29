@@ -221,6 +221,7 @@ static void publish(SPTPlayerState *state) {
     if (updateStateIdentity(state)) {
         changeIndex = 0;
         pendingChanges = sg_changeObservers.allObjects;
+        [NSNotificationCenter.defaultCenter postNotificationName:@"spotifyglass.playerStateChanged" object:state];
     }
     while (changeIndex < pendingChanges.count) {
         if (serial != sg_publicationSerial) return;
@@ -297,6 +298,10 @@ typedef void (^SGPlatformPresentation)(id platform, id player, id state);
 static SPTPlayerState *(*sg_lens)(id,SPTPlayerState *);
 static __weak id sg_platform, sg_endpointPlayer;
 static uint64_t sg_endpointDomain;
+
+id<SGNowPlayingPlayer> SGNowPlayingPlayer(void) {
+    return sg_platform;
+}
 static SGPlatformPresentation sg_present;
 static _Atomic uint64_t sg_completions;
 static _Atomic NSUInteger sg_writers;

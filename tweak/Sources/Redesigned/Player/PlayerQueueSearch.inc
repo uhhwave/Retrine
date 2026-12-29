@@ -12,6 +12,7 @@ static const CGFloat kQueueSearchHeight = 48;
     _search.returnKeyType = UIReturnKeyDone;
     _search.autocorrectionType = UITextAutocorrectionTypeNo;
     [_search addTarget:self action:@selector(searchChanged) forControlEvents:UIControlEventEditingChanged];
+    if (_musicStyle) [_search addTarget:self action:@selector(closeSwipe) forControlEvents:UIControlEventEditingDidBegin];
     [_search addTarget:_search action:@selector(resignFirstResponder) forControlEvents:UIControlEventEditingDidEndOnExit];
     _jump = [UIButton buttonWithType:UIButtonTypeSystem];
     [_jump setImage:[UIImage systemImageNamed:@"scope"] forState:UIControlStateNormal];
@@ -88,8 +89,8 @@ static const CGFloat kQueueSearchHeight = 48;
     for (SGRQueueGroup *group in _groups) {
         NSMutableArray *positions = [NSMutableArray array];
         NSIndexSet *indices = [group.tracks indexesOfObjectsPassingTest:^BOOL(SPTPlayerTrack *track, NSUInteger i, BOOL *stop) {
-            if ([track.trackTitle rangeOfString:self->_query options:options].location == NSNotFound &&
-                [(track.artistName ?: @"") rangeOfString:self->_query options:options].location == NSNotFound) return NO;
+            if ([([self titleForTrack:track] ?: @"") rangeOfString:self->_query options:options].location == NSNotFound &&
+                [([self artistForTrack:track] ?: @"") rangeOfString:self->_query options:options].location == NSNotFound) return NO;
             if (group.upcoming) [positions addObject:@(start + i)];
             return YES;
         }];

@@ -2,7 +2,8 @@
 #import "Core/SGLocalize.h"
 
 BOOL SGLocalMusicSupportsVersion(NSString *version) {
-    return [version isEqual:@"9.1.90"] || [version isEqual:@"9.2.0"];
+    return [version isEqual:@"9.1.90"] || [version isEqual:@"9.2.0"] ||
+        [version isEqual:@"9.2.6"] || [version isEqual:@"9.2.10"];
 }
 
 BOOL SGLocalMusicObservationContract(Class stateClass, Class trackClass) {

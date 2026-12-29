@@ -232,6 +232,7 @@ static void observeScrollEnd(void) {
         if (_player) _retiring = _player;
         [_layer removeObserver:self forKeyPath:@"readyForDisplay" context:&kReady];
         [_loop removeObserver:self forKeyPath:@"status" context:&kStatus];
+        [_player removeObserver:self forKeyPath:@"currentItem.status" context:&kStatus];
         [_player pause];
         [_loop disableLooping];
         _loop = nil;
@@ -413,13 +414,15 @@ static void observeScrollEnd(void) {
     [self place];
     [_slot.parent.layer addSublayer:_layer];
     [_loop addObserver:self forKeyPath:@"status" options:0 context:&kStatus];
+    [_player addObserver:self forKeyPath:@"currentItem.status" options:0 context:&kStatus];
     [_layer addObserver:self forKeyPath:@"readyForDisplay" options:0 context:&kReady];
     [self ready];
 }
 - (void)ready {
     if (!_slot) return;
-    if (![self current:_slot revision:_revision] || _loop.status == AVPlayerLooperStatusFailed) {
-        if (_loop.status == AVPlayerLooperStatusFailed) _slot.missed = YES;
+    BOOL failed = _loop.status == AVPlayerLooperStatusFailed || _player.currentItem.status == AVPlayerItemStatusFailed;
+    if (![self current:_slot revision:_revision] || failed) {
+        if (failed) _slot.missed = YES;
         [self revoke]; [self changed]; return;
     }
     if (_layer.readyForDisplay) {
@@ -451,7 +454,8 @@ static void observeScrollEnd(void) {
         dispatch_async(dispatch_get_main_queue(), ^{
             SGRAnimatedCovers *arbiter = weakSelf;
             id source = weakSource;
-            if (arbiter && source && (source == arbiter->_layer || source == arbiter->_loop)) [arbiter ready];
+            if (arbiter && source && (source == arbiter->_layer || source == arbiter->_loop || source == arbiter->_player))
+                [arbiter ready];
         });
     }
 }

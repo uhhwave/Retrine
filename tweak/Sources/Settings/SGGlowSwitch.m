@@ -1,9 +1,12 @@
 #import "SGGlowSwitch.h"
-
+#import "SGMotion.h"
+#import "Core/SGLocalize.h"
 static const CGFloat kWidth = 56, kHeight = 32, kKnobInset = 3, kKnobStretch = 5;
 static const CGFloat kRimWidth = 2, kGlowWidth = 5, kGlowRadius = 6, kGlowBleed = 14;
 static const CFTimeInterval kTurn = 4;   // seconds for the rainbow to go round once
 static NSString *const kTurnKey = @"turn";
+// The last turn asked for. A page puts a new switch in the place of the old one as it reloads, and the new one goes on with it.
+static CFTimeInterval sg_turnBegan = -kTurn;
 
 @interface CAFilter : NSObject
 + (instancetype)filterWithType:(NSString *)type;
@@ -59,9 +62,7 @@ static CAShapeLayer *newStroke(CGFloat width) {
     if (@available(iOS 17.0, *)) self.accessibilityTraits = UIAccessibilityTraitToggleButton;
 
     _track = [CAShapeLayer layer];
-    _track.lineWidth = 1;
     [self.layer addSublayer:_track];
-
     // The rainbow washed faintly over the inside of the track.
     _wash = [CALayer layer];
     _washMask = [CAShapeLayer layer];
@@ -158,36 +159,49 @@ static CAShapeLayer *newStroke(CGFloat width) {
     _knob.layer.cornerRadius = side / 2;
 }
 
-// Colors for the state. Off is meant to tempt: the rainbow already circles the rim, softer, with a
-// fainter glow. On it comes in full, glow and all.
+// Colors for the state. Off it is a plain grey rim with no color, so it reads as off; on the rainbow comes in full,
+// glow and all.
 - (void)paint {
     BOOL on = self.on;
     BOOL glow = !UIAccessibilityIsReduceTransparencyEnabled();
     _track.fillColor = [UIColor colorWithWhite:on ? 0.08 : 0.12 alpha:1].CGColor;
-    _track.strokeColor = UIColor.clearColor.CGColor;
-    _wash.opacity = on ? 0.3 : 0.16;
-    _rim.opacity = on ? 1 : 0.6;
-    _glow.opacity = glow ? (on ? 0.9 : 0.45) : 0;
+    _track.lineWidth = kRimWidth;
+    _track.strokeColor = on ? UIColor.clearColor.CGColor : [UIColor colorWithWhite:0.5 alpha:1].CGColor;
+    _wash.opacity = on ? 0.3 : 0;
+    _rim.opacity = on ? 1 : 0;
+    _glow.opacity = glow && on ? 0.9 : 0;
     _knob.alpha = self.enabled ? 1 : 0.5;
     self.alpha = self.enabled ? 1 : 0.4;
-    self.accessibilityValue = on ? @"On" : @"Off";
+    self.accessibilityValue = on ? SGL(@"common.on", @"On") : SGL(@"common.off", @"Off");
     [self updateMotion];
 }
 
++ (void)turnOnce {
+    if (CACurrentMediaTime() < sg_turnBegan + kTurn) return;   // the one under way is this one, or the colors would jump
+    sg_turnBegan = CACurrentMediaTime();
+}
+
 - (void)updateMotion {
-    BOOL moving = self.window && !UIAccessibilityIsReduceMotionEnabled();
+    BOOL endless = SGFlag(SGKeyMotionRainbow, NO);
+    BOOL moving = self.on && (endless || CACurrentMediaTime() < sg_turnBegan + kTurn) && self.window && !UIAccessibilityIsReduceMotionEnabled() && !SGLowPowerStills();
     for (CAGradientLayer *colors in @[_rimColors, _glowColors, _washColors]) {
-        if (!moving) {
-            [colors removeAnimationForKey:kTurnKey];
-            continue;
-        }
-        if ([colors animationForKey:kTurnKey]) continue;
+        CAAnimation *running = [colors animationForKey:kTurnKey];
+        CFTimeInterval began = [colors convertTime:sg_turnBegan fromLayer:nil];
+        if (moving && running && (endless ? running.repeatCount > 1 : running.repeatCount <= 1 && fabs(running.beginTime - began) < 0.01)) continue;
+        [colors removeAnimationForKey:kTurnKey];
+        if (!moving) continue;
         CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
         turn.fromValue = @0;
         turn.toValue = @(M_PI * 2);
         turn.duration = kTurn;
-        turn.repeatCount = HUGE_VALF;
-        turn.removedOnCompletion = NO;
+        if (endless) {
+            turn.repeatCount = HUGE_VALF;
+            turn.removedOnCompletion = NO;
+        } else {
+            turn.beginTime = began;
+            turn.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        }
+        turn.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
         [colors addAnimation:turn forKey:kTurnKey];
     }
 }
@@ -195,9 +209,19 @@ static CAShapeLayer *newStroke(CGFloat width) {
 // The app going to the background drops layer animations; they start again on the way back.
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    [NSNotificationCenter.defaultCenter removeObserver:self name:UIApplicationWillEnterForegroundNotification object:nil];
-    if (self.window) [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(paint) name:UIApplicationWillEnterForegroundNotification object:nil];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    for (NSNotificationName name in @[UIApplicationWillEnterForegroundNotification, NSProcessInfoPowerStateDidChangeNotification, SGMotionChangedNotification]) [center removeObserver:self name:name object:nil];
+    if (self.window) {
+        [center addObserver:self selector:@selector(paint) name:UIApplicationWillEnterForegroundNotification object:nil];
+        [center addObserver:self selector:@selector(updateMotionSoon) name:NSProcessInfoPowerStateDidChangeNotification object:nil];
+        [center addObserver:self selector:@selector(updateMotion) name:SGMotionChangedNotification object:nil];
+    }
     [self updateMotion];
+}
+
+// The power state is reported off the main thread.
+- (void)updateMotionSoon {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self updateMotion]; });
 }
 
 - (void)dealloc {
@@ -261,6 +285,7 @@ static CAShapeLayer *newStroke(CGFloat width) {
 }
 
 - (void)flip {
+    if (!self.on) [SGGlowSwitch turnOnce];
     [self setOn:!self.on animated:YES];
     [_haptic impactOccurred];
     [self sendActionsForControlEvents:UIControlEventValueChanged];

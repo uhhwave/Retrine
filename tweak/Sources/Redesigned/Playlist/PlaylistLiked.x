@@ -5,6 +5,7 @@
 #import "Redesigned/Kit/SGRDrawnCover.h"
 #import "Redesigned/Library/SGRLikedArtwork.h"
 #import "Shared/ContextMenu/SGMenuPageURI.h"
+#import "Shared/ArtistProfile/SGArtistProfileStore.h"
 #import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
 #import "Playlist.h"
 #import <substrate.h>
@@ -84,6 +85,7 @@ UIImage *SGRPlaylistDrawnCover(id model, UIView *layout) {
 #pragma mark - an artist's photo
 
 static NSCache<NSString *, UIImage *> *sPhotos;
+static NSHashTable<UIView *> *sArtistLayouts;
 static NSMutableSet<NSString *> *sPhotosAsked;
 static NSMutableDictionary<NSString *, NSDate *> *sPhotosFailed;
 static const NSTimeInterval kPhotoAge = 7 * 24 * 60 * 60;
@@ -119,9 +121,6 @@ static void trimPhotos(NSURL *folder) {
 }
 
 static NSString *artistIDOf(UIView *root) {
-    static char kIDKey;
-    NSString *known = objc_getAssociatedObject(root, &kIDKey);
-    if (known) return known;
     static NSString *const kMark = @":collection:artist:";
     for (UIResponder *r = root; r; r = r.nextResponder) {
         if (![r isKindOfClass:UIViewController.class]) continue;
@@ -130,7 +129,6 @@ static NSString *artistIDOf(UIView *root) {
         if (!link || mark.location == NSNotFound) continue;
         NSString *artist = [link substringFromIndex:NSMaxRange(mark)];
         if (!SGSpotifyValidURI([@"spotify:artist:" stringByAppendingString:artist], @"artist")) continue;
-        objc_setAssociatedObject(root, &kIDKey, artist, OBJC_ASSOCIATION_COPY_NONATOMIC);
         return artist;
     }
     return nil;
@@ -187,9 +185,13 @@ static void readPhoto(NSString *artist) {
 }
 
 UIImage *SGRPlaylistArtistPhoto(UIView *root, UIView *layout) {
-    waitForPicture(layout);
     NSString *artist = artistIDOf(root);
     if (!artist) return likedArtwork(layout);
+    if (!sArtistLayouts) sArtistLayouts = [NSHashTable weakObjectsHashTable];
+    [sArtistLayouts addObject:layout];
+    UIImage *poster = [SGArtistProfile forArtist:[@"spotify:artist:" stringByAppendingString:artist]].poster;
+    if (poster) return poster;
+    waitForPicture(layout);
     if (!sPhotos) {
         sPhotos = [NSCache new];
         sPhotos.countLimit = 8;
@@ -206,9 +208,10 @@ UIImage *SGRPlaylistArtistPhoto(UIView *root, UIView *layout) {
 #pragma mark - the header's height
 
 // These Swift generics only exist once instantiated, and each has its own headerHeight implementation.
-static CGFloat (*sOrigLikedHeight)(id, SEL), (*sOrigLocalHeight)(id, SEL);
+static CGFloat (*sOrigLikedHeight)(id, SEL), (*sOrigLocalHeight)(id, SEL), (*sOrigEpisodesHeight)(id, SEL);
 static char kBaseHeight;
 static const char *const kLikedImpl = "CollectionSongs_PlaylistImpl", *const kLocalImpl = "LocalFiles_LocalFilesHeaderImpl";
+static const char *const kEpisodesImpl = "CollectionEpisodes_PlaylistImpl";
 
 static BOOL isImpl(Class cls, const char *impl) {
     return strstr(class_getName(cls), impl) != NULL;
@@ -238,6 +241,15 @@ static CGFloat likedHeaderHeight(id self, SEL _cmd) {
 static CGFloat localHeaderHeight(id self, SEL _cmd) {
     CGFloat height = sOrigLocalHeight(self, _cmd);
     return isImpl(object_getClass(self), kLocalImpl) ? roomierHeight(self, height) : height;
+}
+
+static CGFloat episodesHeaderHeight(id self, SEL _cmd) {
+    CGFloat height = sOrigEpisodesHeight(self, _cmd);
+    return isImpl(object_getClass(self), kEpisodesImpl) ? roomierHeight(self, height) : height;
+}
+
+BOOL SGRPlaylistIsYourEpisodes(id controller) {
+    return sOrigEpisodesHeight && controller && isImpl(object_getClass(controller), kEpisodesImpl);
 }
 
 // Fixed constraints can survive a fresh header count when the description arrives or disappears.
@@ -389,6 +401,8 @@ void SGRPlaylistArtistSettle(UIScrollView *list, UIView *root) {
             MSHookMessageEx(cls, sel, (IMP)likedHeaderHeight, (IMP *)&sOrigLikedHeight);
         if (!sOrigLocalHeight && isImpl(cls, kLocalImpl))
             MSHookMessageEx(cls, sel, (IMP)localHeaderHeight, (IMP *)&sOrigLocalHeight);
+        if (!sOrigEpisodesHeight && isImpl(cls, kEpisodesImpl))
+            MSHookMessageEx(cls, sel, (IMP)episodesHeaderHeight, (IMP *)&sOrigEpisodesHeight);
     }
     return %orig;
 }
@@ -402,6 +416,10 @@ void SGRPlaylistArtistSettle(UIScrollView *list, UIView *root) {
         %init;
     }
     SGRequireClasses(@[@"SPTFreeTierPlaylistEncoreBaseHeaderControllerImplementation"]);
+    for (NSString *name in @[SGArtistProfileDidChange, SGAccountDidChange])
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            for (UIView *layout in sArtistLayouts.allObjects) [layout setNeedsLayout];
+        }];
     [NSNotificationCenter.defaultCenter addObserverForName:SGRLikedStyleChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
         coverChanged();
         UIImage *before = [note.object isKindOfClass:NSNumber.class] ? SGRLikedSongsCover([note.object integerValue]) : note.object;

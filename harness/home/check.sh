@@ -16,7 +16,7 @@ sed -n -e '/^@implementation SGModRow {$/,/^@end/p' \
     -e '/^SGModRow \*SGSwitchRow(/,/^}/p' -e '/^SGModRow \*SGHideRow(/,/^}/p' -e '/^SGModRow \*SGShownRow(/,/^}/p' \
     -e '/^SGModRow \*SGWithSymbol(/,/^}/p' -e '/^SGModRow \*SGStatRow(/,/^}/p' -e '/^SGModRow \*SGMenuRow(/,/^}/p' \
     -e '/^SGModRow \*SGActionRow(/,/^}/p' -e '/^SGModRow \*SGAppliesAtOnce(/,/^}/p' \
-    "$SRC/Settings/SGModPage.m" > "$OUT/rows.inc"
+    "$SRC/Settings/SGModPageRows.inc" "$SRC/Settings/SGModPageChoice.inc" > "$OUT/rows.inc"
 sed -n -e '/^#define kFirstShelf /p' -e '/^    NSArray<NSString \*> \*shelves = /,/^    });/p' \
     -e '/^    NSMutableArray<SGModRow \*> \*rows = /,/^    \[rows insertObject:restore /p' "$SRC/Redesigned/Home/HomeSettings.m" > "$OUT/shelves.inc"
 SDK=$(xcrun --sdk macosx --show-sdk-path)

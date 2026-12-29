@@ -59,8 +59,18 @@ BOOL SGLogFirst(NSMutableSet<NSString *> *__strong *logged, NSString *key) {
     return YES;
 }
 
+Class SGFindClass(NSString *name) {
+    static NSMutableSet<NSString *> *missing;
+    if ([missing containsObject:name]) return Nil;
+    Class found = NSClassFromString(name);
+    if (found) return found;
+    if (!missing) missing = [NSMutableSet set];
+    [missing addObject:name];
+    return Nil;
+}
+
 void SGRequireClasses(NSArray<NSString *> *names) {
     for (NSString *name in names) {
-        if (!NSClassFromString(name)) SGLog(@"class %@ not found, its hooks are inactive", name);
+        if (!SGFindClass(name)) SGLog(@"class %@ not found, its hooks are inactive", name);
     }
 }

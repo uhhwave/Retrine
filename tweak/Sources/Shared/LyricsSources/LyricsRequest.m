@@ -7,6 +7,7 @@
 @property (nonatomic) NSTimeInterval until;
 @property (nonatomic) NSTimeInterval streakExpiry;
 @property (nonatomic) NSUInteger streak;
+@property (nonatomic) NSUInteger pauseCount;
 @property (nonatomic) BOOL originUnavailable;
 @end
 @implementation SGLyricsHostLimit
@@ -38,7 +39,10 @@ static void noteHostOutcome(NSString *host, BOOL failed, BOOL slow, NSTimeInterv
         // A concurrent success must not shorten another request's Retry-After.
         limit.streak = 0;
         limit.streakExpiry = 0;
-        if (limit.until <= now) [sg_hostRateLimits removeObjectForKey:key];
+        if (limit.until <= now) {
+            limit.pauseCount = 0;
+            [sg_hostRateLimits removeObjectForKey:key];
+        }
         os_unfair_lock_unlock(&sg_hostRateLimitLock);
         return;
     }
@@ -110,6 +114,22 @@ BOOL SGLyricsSkipRateLimitedHost(SGLyricsRequestContext *context, NSURL *url) {
 
 BOOL SGLyricsRemotePathBlocked(void) {
     return SGOptionalWorkPathKnownUnsatisfied();
+}
+
+NSTimeInterval SGLyricsPauseHost(NSString *host, NSTimeInterval basePause, NSTimeInterval maxPause) {
+    NSString *key = normalizedHost(host);
+    if (!key || basePause <= 0) return 0;
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    os_unfair_lock_lock(&sg_hostRateLimitLock);
+    if (!sg_hostRateLimits) sg_hostRateLimits = [NSMutableDictionary dictionary];
+    SGLyricsHostLimit *limit = sg_hostRateLimits[key];
+    if (!limit) sg_hostRateLimits[key] = limit = [SGLyricsHostLimit new];
+    NSTimeInterval pause = MIN(basePause * (1 << MIN(limit.pauseCount, (NSUInteger)4)), MAX(basePause, maxPause));
+    limit.pauseCount++;
+    limit.until = MAX(limit.until, now + pause);
+    NSTimeInterval until = limit.until;
+    os_unfair_lock_unlock(&sg_hostRateLimitLock);
+    return until;
 }
 
 void SGLyricsResetHostRateLimits(void) {
@@ -199,6 +219,7 @@ BOOL SGLyricsReplyFailed(NSURLResponse *response, NSError *error) {
         return;
     }
     [self noteFailure:SGLyricsReplyFailed(response, error)];
+    if ([error.domain isEqual:NSURLErrorDomain] && error.code == NSURLErrorTimedOut) self.timedOut = YES;
     NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
     if (error || (status && (status < 200 || status >= 300) && status != 404))
         @synchronized (self) { _nameSearchFailed = YES; }

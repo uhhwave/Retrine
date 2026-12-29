@@ -492,7 +492,7 @@ static void import(NSArray<NSURL *> *picked, void (^done)(UIAlertController *)) 
         NSString *message = !fonts ? SGL(@"settings.font.failed.invalid_files.alert.message", @"iOS cannot read this file as a font. It may be damaged, or not a font at all. Choose another .ttf, .otf, .ttc or .otc file.")
             : !family ? SGL(@"settings.font.failed.multiple_families.alert.message", @"These files are more than one family. Pick the files of one family together.")
             : SGL(@"settings.font.failed.save.alert.message", @"The font could not be saved. Free some space on this device and add it again.");
-        done(importAlert(SGL(@"settings.font.failed.alert.title", @"Font not imported"), message));
+        done(importAlert(SGL(@"settings.font.failed.alert.title", @"Font Not Imported"), message));
     });
     });
 }
@@ -685,7 +685,6 @@ static void deleteFamily(NSDictionary *target, dispatch_block_t done) {
     NSArray<SGLibraryFont *> *_free;   // the free families on this iPhone
     NSDictionary *_displayedImport;
     UIView *_footer;
-    id _observer;
     BOOL _visible;             // between viewWillAppear: and viewDidDisappear:
 }
 
@@ -706,21 +705,14 @@ static void deleteFamily(NSDictionary *target, dispatch_block_t done) {
     self.tableView.tableFooterView = _footer;
 }
 
-- (void)dealloc {
-    if (_observer) [NSNotificationCenter.defaultCenter removeObserver:_observer];
-}
-
 - (void)viewDidLoad {
     [super viewDidLoad];
     [self refreshFooter];
-    __weak SGFontPage *page = self;
-    // Posted on the main thread only (FontLibrary.m): a family registered off main is now drawable, or a
-    // family was added or removed.
-    _observer = [NSNotificationCenter.defaultCenter addObserverForName:SGFontLibraryChangedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        SGFontPage *strong = page;
-        if (!strong || !strong->_visible) return;   // viewWillAppear: refreshes it when it comes back
-        [strong reloadFree];
-    }];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(libraryChanged:) name:SGFontLibraryChangedNotification object:nil];
+}
+
+- (void)libraryChanged:(NSNotification *)note {
+    if (_visible) [self reloadFree];
 }
 
 - (void)viewWillLayoutSubviews {

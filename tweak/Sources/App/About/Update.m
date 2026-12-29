@@ -39,6 +39,12 @@ static BOOL sg_running;
 @end
 
 @implementation SGUpdateRelease
+@synthesize changes = _changes;
+
+- (NSArray<SGUpdateChange *> *)changes {
+    if (!_changes) _changes = SGUpdateChangesIn(self.notes ?: @"");
+    return _changes;
+}
 @end
 
 static NSString *withoutBuild(NSString *version) {
@@ -222,7 +228,7 @@ NSArray<SGUpdateRelease *> *SGUpdateReleases(void) {
         NSDictionary *pins = entry[@"kitDigests"];
         if ([pins isKindOfClass:NSDictionary.class] && validDigest(pins[SGUpdateKitArchive]) &&
             validDigest(pins[SGUpdateKitChecksum])) release.kitDigests = pins;
-        release.changes = SGUpdateChangesIn(stringOr(entry[@"notes"], @""));
+        release.notes = stringOr(entry[@"notes"], @"");
         [releases addObject:release];
     }
     return releases;

@@ -122,23 +122,34 @@ static inline BOOL sgr_validPlaylistURI(NSString *uri) {
     return YES;
 }
 
+enum { SGRPlaylistEditLimit = 500, SGRPlaylistFieldLimit = 2000 };
+
+static inline BOOL SGRPlaylistEntryValid(id key, id fields) {
+    if (!sgr_validPlaylistURI(key) || ![fields isKindOfClass:NSDictionary.class]) return NO;
+    if (![fields count] || [fields count] > 2) return NO;
+    for (id field in fields) {
+        if (![field isKindOfClass:NSString.class]) return NO;
+        if (![field isEqual:@"name"] && ![field isEqual:@"description"]) return NO;
+        NSString *text = fields[field];
+        if (![text isKindOfClass:NSString.class] || text.length > SGRPlaylistFieldLimit) return NO;
+    }
+    return YES;
+}
+
 static inline BOOL SGRPlaylistEditsValid(id value) {
     if (![value isKindOfClass:NSDictionary.class]) return NO;
     NSDictionary *dict = (NSDictionary *)value;
-    if (dict.count > 500) return NO;
-    for (id key in dict) {
-        if (!sgr_validPlaylistURI(key)) return NO;
-        id entry = dict[key];
-        if (![entry isKindOfClass:NSDictionary.class]) return NO;
-        NSDictionary *fields = (NSDictionary *)entry;
-        if (fields.count == 0 || fields.count > 2) return NO;
-        for (id fieldKey in fields) {
-            if (![fieldKey isKindOfClass:NSString.class]) return NO;
-            if (![fieldKey isEqualToString:@"name"] && ![fieldKey isEqualToString:@"description"]) return NO;
-            id fieldVal = fields[fieldKey];
-            if (![fieldVal isKindOfClass:NSString.class]) return NO;
-            if (((NSString *)fieldVal).length > 2000) return NO;
-        }
-    }
+    if (dict.count > SGRPlaylistEditLimit) return NO;
+    for (id key in dict) if (!SGRPlaylistEntryValid(key, dict[key])) return NO;
     return YES;
+}
+
+static inline NSDictionary *SGRPlaylistValidEdits(id raw) {
+    if (![raw isKindOfClass:NSDictionary.class]) return @{};
+    NSMutableDictionary *edits = [NSMutableDictionary dictionary];
+    for (id key in raw) {
+        if (!SGRPlaylistEntryValid(key, raw[key])) continue;
+        edits[key] = raw[key];
+    }
+    return [edits copy];
 }

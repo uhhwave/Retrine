@@ -32,6 +32,9 @@
 #import "Redesigned/Navbar/BarTint.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Shared/Player/EpisodeStep.h"
+#import "Shared/WebRemote/WebRemote.h"
+#import "Shared/MusicRecognition/MusicRecognition.h"
+#import "Shared/ListeningParty/ListeningParty.h"
 #import "Shared/VitrineDJ/VitrineDJ.h"
 #import "Redesigned/Lyrics/LyricsLook.h"
 #import "Redesigned/Library/Library.h"
@@ -70,30 +73,6 @@
 #import "Redesigned/Artist/Artist.h"
 #import "Redesigned/Playlist/Playlist.h"
 #import "Pages.h"
-
-static atomic_bool sg_flagOverrideCountDirty = true;
-static _Atomic(NSUInteger) sg_flagOverrideCount;
-
-static NSUInteger cachedFlagOverrideCount(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification
-                                                        object:nil
-                                                         queue:nil
-                                                    usingBlock:^(NSNotification *note) {
-            atomic_store_explicit(&sg_flagOverrideCountDirty, true, memory_order_release);
-        }];
-    });
-    if (!atomic_load_explicit(&sg_flagOverrideCountDirty, memory_order_acquire))
-        return atomic_load_explicit(&sg_flagOverrideCount, memory_order_acquire);
-    atomic_store_explicit(&sg_flagOverrideCountDirty, false, memory_order_release);
-    NSUInteger forced = 0;
-    for (NSString *key in NSUserDefaults.standardUserDefaults.dictionaryRepresentation) {
-        forced += [key hasPrefix:SGFlagOverridePrefix];
-    }
-    atomic_store_explicit(&sg_flagOverrideCount, forced, memory_order_release);
-    return forced;
-}
 
 static const CGFloat kRowHeight = 56;
 static char kRowKey, kInsetKey;
@@ -249,7 +228,23 @@ static NSArray *canonicalPlace(NSArray *place) {
 
 @interface SGRootSettingsPage : SGModPage
 @end
-@implementation SGRootSettingsPage
+@implementation SGRootSettingsPage {
+    NSNumber *_flagOverrideCount;
+}
+- (void)viewWillAppear:(BOOL)animated {
+    // Flag editors and backup/reset live on child pages. Refresh before the root ticks its rows.
+    _flagOverrideCount = nil;
+    [super viewWillAppear:animated];
+}
+- (NSString *)flagOverrideSummary {
+    if (!_flagOverrideCount) {
+        NSUInteger forced = 0;
+        for (NSString *key in [NSUserDefaults.standardUserDefaults persistentDomainForName:NSBundle.mainBundle.bundleIdentifier])
+            forced += [key hasPrefix:SGFlagOverridePrefix];
+        _flagOverrideCount = @(forced);
+    }
+    return _flagOverrideCount.unsignedIntegerValue ? _flagOverrideCount.stringValue : nil;
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     [self leadWithPreview:[SGRootHeader new] below:nil];
@@ -437,7 +432,17 @@ static UIViewController *modSettingsPage(void) {
     NSArray *audio = @[audioEffects, sing, stage, autoMix, playback, vibrations];
     for (SGModRow *row in audio) row.tint = sound;
     [sections addObject:SGSection(SGL(@"settings.main.sound", @"Audio, playback & vibrations"), audio)];
-    [outside addObjectsFromArray:@[pip, airpods]];
+    SGModRow *remote = foundBy(pageRow(SGL(@"webremote.title", @"Web remote"), @"network", UIColor.systemOrangeColor,
+        ^UIViewController *{ return SGWebRemotePage(); }), namedFor(@"webRemote"),
+        SGL(@"webremote.keywords", @"browser LAN Wi-Fi playback queue synced lyrics passcode"));
+    remote.value = ^NSString *{ return onOff(SGHidden(SGKeyWebRemote)); };
+    SGModRow *recognition = foundBy(pageRow(SGL(@"settings.tabbar.preset.music_recognition", @"Music Recognition"),
+        @"waveform.circle.fill", UIColor.systemMintColor, ^UIViewController *{ return SGMusicRecognitionPage(); }),
+        namedFor(@"musicRecognition"), @"ShazamKit AudD");
+    SGModRow *party = foundBy(pageRow(SGL(@"party.title", @"Listening Party"), @"person.2.wave.2.fill", UIColor.systemTealColor,
+        ^UIViewController *{ return SGListeningPartyPage(); }), namedFor(@"listeningParty"),
+        SGL(@"party.keywords", @"listen together sync host guest room code"));
+    [outside addObjectsFromArray:@[pip, airpods, remote, recognition, party]];
     for (SGModRow *row in outside) row.tint = SGColorRGB(0xDB5F00);
     [sections addObject:SGSection(SGL(@"settings.main.outside.header", @"Outside Spotify & devices"), outside)];
     NSMutableArray *privacy = [NSMutableArray arrayWithObject:
@@ -474,10 +479,6 @@ static UIViewController *modSettingsPage(void) {
     SGModRow *flags = foundBy(pageRow(SGL(@"settings.main.all_flags.title", @"All flags"), @"flag.fill", UIColor.systemOrangeColor, ^UIViewController *{ return SGAllFlagsPage(); }),
                               namedFor(@"allflags"),
                               SGL(@"settings.search.all_flags.keywords", @"remote config feature flags overrides"));
-    flags.value = ^NSString *{
-        NSUInteger forced = cachedFlagOverrideCount();
-        return forced ? @(forced).stringValue : nil;
-    };
     SGModRow *apiKeys = foundBy(pageRow(SGL(@"settings.dj.retrine.keys", @"API keys"), @"key.fill", UIColor.systemGrayColor, ^UIViewController *{ return SGAPIKeysPage(); }),
                                 namedFor(@"apiKeys"), SGL(@"settings.api_keys.keywords", @"lyrics translation AI Gemini Claude OpenAI DeepL Spicy Lyrics Deezer"));
     apiKeys.searchDescendantKeywords = [@[lyrics.title, SGL(@"settings.lyrics.translation_ai.title", @"Translation & AI"), dj.title] componentsJoinedByString:@" "];
@@ -490,7 +491,9 @@ static UIViewController *modSettingsPage(void) {
             flags,
             mod,
     ])];
-    SGModPage *page = [[SGRootSettingsPage alloc] initWithTitle:@"Retrine" intro:nil sections:sections footer:nil];
+    SGRootSettingsPage *page = [[SGRootSettingsPage alloc] initWithTitle:@"Retrine" intro:nil sections:sections footer:nil];
+    __weak SGRootSettingsPage *weakPage = page;
+    flags.value = ^NSString *{ return [weakPage flagOverrideSummary]; };
     page.tiles = YES;
     page.searchable = YES;
     SGSettingsIndexMovesWith(page, ^NSArray *(NSArray *place) { return canonicalPlace(place); });
@@ -661,11 +664,11 @@ static void placeRow(UICollectionView *list, SGModSettingsRow *row) {
     row.center = CGPointMake(list.bounds.size.width / 2, row.drawer ? -kRowHeight / 2 : bottom + kRowHeight / 2);
 
     UIEdgeInsets inset = list.contentInset;
-    NSValue *applied = objc_getAssociatedObject(list, &kInsetKey);
-    if (applied && UIEdgeInsetsEqualToEdgeInsets(inset, applied.UIEdgeInsetsValue)) return;
-    if (row.drawer) inset.top += kRowHeight;
-    else inset.bottom += kRowHeight;
-    objc_setAssociatedObject(list, &kInsetKey, [NSValue valueWithUIEdgeInsets:inset], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSNumber *applied = objc_getAssociatedObject(list, &kInsetKey);
+    CGFloat *edge = row.drawer ? &inset.top : &inset.bottom;
+    if (applied && *edge == applied.doubleValue) return;
+    *edge += kRowHeight;
+    objc_setAssociatedObject(list, &kInsetKey, @(*edge), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     list.contentInset = inset;
 }
 
@@ -696,13 +699,13 @@ static BOOL isSettingsRoot(UIViewController *list) {
         // as that took; the row goes again as soon as it can be seen for what it is.
         if (!root && !row.drawer) {
             UICollectionView *list = (UICollectionView *)sub;
-            NSValue *applied = objc_getAssociatedObject(list, &kInsetKey);
+            NSNumber *applied = objc_getAssociatedObject(list, &kInsetKey);
             objc_setAssociatedObject(list, &kInsetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [row untrack];
             [row removeFromSuperview];
             objc_setAssociatedObject(sub, &kRowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             UIEdgeInsets inset = list.contentInset;
-            if (row && applied && inset.bottom == applied.UIEdgeInsetsValue.bottom) {
+            if (row && applied && inset.bottom == applied.doubleValue) {
                 inset.bottom -= kRowHeight;
                 list.contentInset = inset;
             }

@@ -5,9 +5,8 @@
 #import "Core/SGCore.h"
 #import "Onboarding.h"
 
-static BOOL newVersion(void) {
-    return ![[NSUserDefaults.standardUserDefaults stringForKey:SGKeyWhatsNewSeen] isEqualToString:@(SG_VERSION)];
-}
+extern BOOL SGWhatsNewPending(void);
+extern void SGShowLaunchOnboarding(void);
 
 %hook _TtC19Home_FunkisPageImpl20FunkisViewController
 - (void)viewDidAppear:(BOOL)animated {
@@ -15,10 +14,7 @@ static BOOL newVersion(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            BOOL fresh = newVersion();
-            [NSUserDefaults.standardUserDefaults setObject:@(SG_VERSION) forKey:SGKeyWhatsNewSeen];
-            if (!SGFlag(SGKeyOnboardingSeen, NO)) SGShowFirstOnboarding();
-            else if (fresh) SGShowWhatsNew();
+            SGShowLaunchOnboarding();
         });
     });
 }
@@ -27,7 +23,7 @@ static BOOL newVersion(void) {
 %ctor {
     SGCheckEnvironmentOnce();
     if (SGHidden(SGKeyStock)) return;
-    if (SGFlag(SGKeyOnboardingSeen, NO) && !newVersion()) return;
+    if (SGFlag(SGKeyOnboardingSeen, NO) && !SGWhatsNewPending()) return;
     %init;
     SGRequireClasses(@[@"_TtC19Home_FunkisPageImpl20FunkisViewController"]);
 }

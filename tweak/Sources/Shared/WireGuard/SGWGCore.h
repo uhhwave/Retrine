@@ -133,6 +133,8 @@ void SGWGRequestRebind(NSString *reason);
 // A session that goes through the tunnel (used by diagnostics). Returns nil
 // when the tunnel is not active in this launch.
 NSURLSession *_Nullable SGWGTunnelSession(id<NSURLSessionDelegate> _Nullable delegate);
+NSURLSession *_Nullable SGWGTunnelSessionWithConfiguration(NSURLSessionConfiguration *configuration,
+                                                           id<NSURLSessionDelegate> _Nullable delegate);
 
 // Counters of proxy application, for diagnostics.
 NSDictionary *SGWGProxyCounters(void);

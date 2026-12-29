@@ -152,3 +152,37 @@ SGOneStats *SGStatsOfOne(NSArray<SGPlay *> *plays, SGChartKind kind, NSString *u
     if (kind != SGChartKindSongs) one.tracks = SGStatsSince(matches, INT64_MIN, kind == SGChartKindArtists ? 10 : NSUIntegerMax).tracks;
     return one;
 }
+
+#pragma mark - the plays day by day
+
+@implementation SGPlayDay
+@end
+
+NSArray<SGPlayDay *> *SGPlaysByDay(NSArray<SGPlay *> *plays, NSCalendar *calendar) {
+    NSCalendar *cal = [calendar copy];
+    // Turned around first, so that of two plays of one second, or of one minute of the basic export, the later in the log leads.
+    NSArray<SGPlay *> *newest = [plays.reverseObjectEnumerator.allObjects sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(SGPlay *a, SGPlay *b) {
+        return a.end > b.end ? NSOrderedAscending : a.end < b.end ? NSOrderedDescending : NSOrderedSame;
+    }];
+    NSMutableArray<SGPlayDay *> *days = [NSMutableArray array];
+    for (NSUInteger from = 0; from < newest.count;) {
+        SGPlayDay *day = [SGPlayDay new];
+        day.start = midnight(newest[from].end, 0, cal);
+        NSUInteger to = from + 1;
+        while (to < newest.count && newest[to].end >= day.start) to++;
+        day.plays = [newest subarrayWithRange:NSMakeRange(from, to - from)];
+        [days addObject:day];
+        from = to;
+    }
+    return days;
+}
+
+NSString *SGSongKey(SGPlay *play) {
+    return [NSString stringWithFormat:@"%@\t%@", play.title ?: @"", play.artist ?: @""].lowercaseString;
+}
+
+NSDictionary<NSString *, NSString *> *SGSongAddresses(NSArray<SGPlay *> *plays) {
+    NSMutableDictionary<NSString *, NSString *> *addresses = [NSMutableDictionary dictionary];
+    for (SGPlay *play in plays) if (play.uri.length) addresses[SGSongKey(play)] = play.uri;
+    return addresses;
+}

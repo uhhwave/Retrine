@@ -25,9 +25,10 @@
 #import "NavbarRadio.h"
 #import "Shared/Navigation/BarTabs.h"
 #import "Shared/Navigation/Links.h"
+#import "Shared/MusicRecognition/MusicRecognition.h"
 #import "Shared/Navigation/StartPage.h"
 #import "Shared/Navigation/TabIcons.h"
-#import "Shared/WireGuard/SGWGABI.h"
+#import "Shared/Navigation/StockTabItems.h"
 #import <objc/message.h>
 
 static const CGFloat kIconSize = 24;
@@ -176,6 +177,10 @@ static UIView *iconView(NSDictionary *entry) {
 // Through the app's own link dispatcher (Shared/Navigation/Links.h). What the dispatcher makes of the
 // URI goes to the log first, so a tab that ends in Spotify's "Couldn't open link" says why.
 - (void)open {
+    if (SGIsMusicURI(self.uri)) {
+        SGOpenSpotifyURI([NSURL URLWithString:self.uri]);
+        return;
+    }
     if (self.radio) {
         if (SGRRadioLocation() != SGRRadioTab) return;
         if (sg_radioTab == self) { [self.browser scrollToTop]; return; }
@@ -262,7 +267,11 @@ static NSMutableDictionary<id<NSCopying>, SGRTabItemView *> *customItems(UIStack
 void SGRComposeTabBar(UIView *tabBar, SGRTabItemPass *pass) {
     UIStackView *stack = SGRowIn(tabBar);
     if (!stack) return;
-    sg_navbarRoot = tabBar;
+    if (sg_navbarRoot != tabBar) {
+        sg_navbarRoot = tabBar;
+        NSDictionary *pages = [SGStockTabItems pagesIn:tabBar];
+        if (pages) SGRSetNavbarStockURIs(pages);
+    }
 
     NSMutableDictionary *stockViews = [NSMutableDictionary dictionary];
     NSMutableArray<UIView *> *stockItems = [NSMutableArray array];
@@ -278,7 +287,7 @@ void SGRComposeTabBar(UIView *tabBar, SGRTabItemPass *pass) {
             fullyLabelled = NO;
             ident = SGRLastStockID(item);
         }
-        if (ident) SGBarTabPlaced(SGBarStockTabID(ident, SGRNavbarStockPage(ident)), nil, item);
+        if (ident) SGBarTabPlaced(SGBarStockTabID(ident, SGStockNavbarPage(ident)), nil, item);
         id key = ident ?: (id)@([arranged indexOfObjectIdenticalTo:item]);
         if (stockViews[key]) continue;
         stockViews[key] = item;
@@ -495,43 +504,11 @@ void SGRRefreshTabBar(void) {
     SGRRefreshSystemTabBar();
 }
 
-// Whether Spotify reads its own item list through this ObjC bridge decides whether the bar can be
-// composed at the model level, where the order, the taps and the widths would all follow by
-// themselves, instead of by moving views about. Silence in the log says it cannot. It does read it (phone log,
-// 9.1.90: 홈 · spotify:home, 검색하기 · spotify:find, 내 라이브러리 · spotify:collection, 만들기 ·
-// spotify:internal:playlist-creation-container), each title the label under the tab's icon, so the pages the tabs
-// open are kept by those labels for Apple symbols (SGRNavbarStockURIs). The bar lays out again when they change, on the
-// main queue, as nothing says Spotify reads the list on the main thread.
 %group SGRStockItems
 %hook _TtC28NavigationUI_TabBarItemsImpl29TabBarItemsNavigationListImpl
 - (NSArray *)items {
     NSArray *items = %orig;
-    if (![items isKindOfClass:NSArray.class]) {
-        SGRSetNavbarStockURIs(@{});
-        return items;
-    }
-    NSMutableString *out = [NSMutableString stringWithFormat:@"list read, %lu items", (unsigned long)items.count];
-    NSMutableDictionary<NSString *, NSString *> *uris = [NSMutableDictionary dictionary];
-    for (id item in items) {
-        if (![item respondsToSelector:@selector(title)] || ![item respondsToSelector:NSSelectorFromString(@"viewURI")]) {
-            static dispatch_once_t once;
-            dispatch_once(&once, ^{ SGLog(@"navbar: item title or viewURI unavailable"); });
-            continue;
-        }
-        id title = [item valueForKey:@"title"], uri = [item valueForKey:@"viewURI"];
-        [out appendFormat:@"\n  %@ · %@", title, uri];
-        NSString *page = [uri isKindOfClass:NSURL.class] ? [uri absoluteString] : [uri isKindOfClass:NSString.class] ? uri : nil;
-        if ([title isKindOfClass:NSString.class] && page.length) uris[title] = page;
-    }
-    SGRSetNavbarStockURIs(uris);
-    // Spotify may read the list on any thread; the dedupe's last line is shared between them.
-    static NSString *last;
-    BOOL changed;
-    @synchronized ([(id)self class]) {
-        changed = ![out isEqualToString:last];
-        if (changed) last = [out copy];
-    }
-    if (changed) SGLogLong(@"navbar", out);
+    SGRSetNavbarStockURIs(SGStockListPages(items));
     return items;
 }
 %end
@@ -544,11 +521,8 @@ void SGRRefreshTabBar(void) {
         SGRRefreshTabBar();
     }];
     %init;
-    Class list = NSClassFromString(@"_TtC28NavigationUI_TabBarItemsImpl29TabBarItemsNavigationListImpl");
-    if (SGWGMethodMatches(class_getInstanceMethod(list, @selector(items)), "@", @[])) {
+    if (SGStockListAvailable()) {
         %init(SGRStockItems);
-    } else if (list) {
-        SGLog(@"navbar: stock items getter unavailable");
     }
     SGRequireClasses(@[
         @"SPNavigationController",

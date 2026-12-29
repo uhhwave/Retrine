@@ -7,6 +7,7 @@
 #import <objc/runtime.h>
 
 static UIUserInterfaceIdiom skinIdiom = UIUserInterfaceIdiomPhone;
+BOOL SGRPlayerStylesFitDevice(void) { return skinIdiom == UIUserInterfaceIdiomPhone; }
 @interface SkinDevice : NSObject
 @end
 @implementation SkinDevice
@@ -62,7 +63,8 @@ static void checkSkinQueues(UIView *host) {
     footer.accessibilityIdentifier = @"retrine.player.queue";
     __block BOOL opened;
     footer.onTap = ^{ opened = YES; };
-    for (Class style in @[SGRSkinPrint.class, SGRSkinRecord.class, SGRSkinHandheld.class, SGRSkinWater.class]) {
+    for (Class style in @[SGRSkinPrint.class, SGRSkinRecord.class, SGRSkinHandheld.class, SGRSkinWater.class,
+                          SGRSkinAmp.class, SGRSkinMedia9.class, SGRSkinMedia11.class]) {
         sg_style++;
         place(list);
         SGRSkinView *skin = (id)list.subviews.lastObject;
@@ -71,20 +73,27 @@ static void checkSkinQueues(UIView *host) {
         HARNESS_CHECK(CGSizeEqualToSize(skin.bounds.size, list.bounds.size) && !CGRectIsEmpty(skin.title.frame));
         HARNESS_CHECK(!CGRectIsEmpty(skin.queue.frame) && CGRectContainsRect(skin.bounds, skin.queue.frame) &&
                       [skin hitTest:skin.queue.center withEvent:nil] == skin.queue);
-        queueWindow = nil;
-        [skin.queue sendActionsForControlEvents:UIControlEventTouchUpInside];
-        HARNESS_CHECK(queueWindow == host.window);
-        queueWindow = nil;
-        [list addSubview:footer];
-        opened = NO;
-        [skin.queue sendActionsForControlEvents:UIControlEventTouchUpInside];
-        HARNESS_CHECK(opened && !queueWindow);
-        [list addSubview:native];
-        opened = native.selected = NO;
-        [skin.queue sendActionsForControlEvents:UIControlEventTouchUpInside];
-        HARNESS_CHECK(native.selected && !opened && !queueWindow);
-        [native removeFromSuperview];
-        [footer removeFromSuperview];
+        NSMutableArray<UIControl *> *queues = [NSMutableArray arrayWithObject:skin.queue];
+        if ([skin isKindOfClass:SGRSkinMedia9.class]) {
+            [queues addObject:[skin valueForKey:@"_list"]];
+            [queues addObject:[skin valueForKey:@"_tabQueue"]];
+        }
+        for (UIControl *trigger in queues) {
+            queueWindow = nil;
+            [trigger sendActionsForControlEvents:UIControlEventTouchUpInside];
+            HARNESS_CHECK(queueWindow == host.window);
+            queueWindow = nil;
+            [list addSubview:footer];
+            opened = NO;
+            [trigger sendActionsForControlEvents:UIControlEventTouchUpInside];
+            HARNESS_CHECK(opened && !queueWindow);
+            [list addSubview:native];
+            opened = native.selected = NO;
+            [trigger sendActionsForControlEvents:UIControlEventTouchUpInside];
+            HARNESS_CHECK(native.selected && !opened && !queueWindow);
+            [native removeFromSuperview];
+            [footer removeFromSuperview];
+        }
     }
     SPTPlayerState *state = SGPlayerState();
     [state setValue:SGDJContextURI forKey:@"contextURI"];

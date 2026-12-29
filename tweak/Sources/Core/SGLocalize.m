@@ -105,7 +105,7 @@ static void load(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSInteger choice = [NSUserDefaults.standardUserDefaults integerForKey:SGKeyLanguage];
-        NSArray<NSString *> *languages = @[@"en", @"ko", @"es", @"vi", @"ru", @"zh-Hans", @"cs", @"uk", @"pl", @"it", @"zh-Hant"];
+        NSArray<NSString *> *languages = @[@"en", @"ko", @"es", @"vi", @"ru", @"zh-Hans", @"cs", @"uk", @"pl", @"it", @"zh-Hant", @"de"];
         NSString *wanted = choice > 0 && (NSUInteger)choice <= languages.count ? languages[choice - 1] : appLanguage();
         if ([wanted isEqualToString:@"en"]) return;
         NSBundle *bundle = SGResourceBundle();
@@ -169,4 +169,34 @@ NSArray<NSString *> *SGClassicModeTitles(void) {
              SGL(@"settings.visual_mode.sundown", @"Route 66"),
              SGL(@"settings.visual_mode.luna", @"Luna XP"),
              SGL(@"settings.visual_mode.tokyo_stereo", @"Tokyo Stereo")];
+}
+
+NSLocale *SGLanguageLocale(void) {
+    static NSLocale *locale;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableDictionary *parts = [[NSLocale componentsFromLocaleIdentifier:SGLanguage()] mutableCopy];
+        if (!parts[NSLocaleCountryCode]) parts[NSLocaleCountryCode] = NSLocale.currentLocale.countryCode;
+        locale = [NSLocale localeWithLocaleIdentifier:[NSLocale localeIdentifierFromComponents:parts]];
+    });
+    return locale;
+}
+
+NSString *SGLDuration(NSTimeInterval seconds, NSCalendarUnit units) {
+    NSDateComponentsFormatter *formatter = [NSDateComponentsFormatter new];
+    NSCalendar *calendar = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+    calendar.locale = SGLanguageLocale();
+    formatter.calendar = calendar;
+    formatter.unitsStyle = NSDateComponentsFormatterUnitsStyleAbbreviated;
+    formatter.allowedUnits = units;
+    formatter.zeroFormattingBehavior = NSDateComponentsFormatterZeroFormattingBehaviorDropAll;
+    return [formatter stringFromTimeInterval:round(MAX(0, seconds))];
+}
+
+NSString *SGLTimeSaved(NSTimeInterval seconds) {
+    seconds = round(seconds);
+    NSCalendarUnit units = seconds < 60 ? NSCalendarUnitSecond
+        : seconds < 3600 ? NSCalendarUnitMinute | NSCalendarUnitSecond
+        : seconds < 86400 ? NSCalendarUnitHour | NSCalendarUnitMinute : NSCalendarUnitDay | NSCalendarUnitHour;
+    return SGLDuration(seconds, units);
 }

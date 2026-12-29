@@ -10,6 +10,7 @@ static const NSTimeInterval SGLyricsMissSeconds = 7 * 24 * 60 * 60;
 
 // The codec preserves each translation's own language provenance, independently of preferences.
 NSDictionary *SGLyricsStoreEncode(NSArray<SGKaraokeLine *> *lines, NSString *credit);
+BOOL SGLyricsStoreSameLines(NSArray<SGKaraokeLine *> *a, NSArray<SGKaraokeLine *> *b);
 NSArray<SGKaraokeLine *> *SGLyricsStoreDecode(id record, NSString **credit);
 // Shared live/store acceptance rule. Copies only changed lines (including nested lines);
 // Any keeps all, a specific target drops unknown/mismatched provider translations.

@@ -25,3 +25,5 @@ with tempfile.TemporaryDirectory() as tmp:
     plist.unlink()
     subprocess.run([binary, "--check-empty"], check=True)
     print("PASS missing catalog")
+    subprocess.run([Path(tmp, "guard-check")], check=True)
+    print("PASS launch guard")

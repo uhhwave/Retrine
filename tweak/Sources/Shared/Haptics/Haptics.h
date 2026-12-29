@@ -59,9 +59,10 @@ typedef NS_ENUM(NSInteger, SGFeedback) {
     SGFeedbackToggle,    // shuffle, repeat
     SGFeedbackAdd,       // the add button: liked songs, a playlist
     SGFeedbackGrab,      // a finger takes the scrubber
-    SGFeedbackDetent,    // the scrubber passing a tenth of the song, a cover swipe passing halfway
+    SGFeedbackDetent,    // the scrubber passing a tenth of the song, the volume a tenth, a cover swipe passing halfway
     SGFeedbackEdge,      // the scrubber reaching the start or the end
     SGFeedbackRelease,   // the scrubber let go
+    SGFeedbackFull,      // the volume reaching its most
 };
 
 // Plays `feedback` while Controls is on.
@@ -90,8 +91,17 @@ void SGMusicHapticsSetSystemCovers(BOOL covers);
 BOOL SGMusicHapticsSystemCovers(void);
 // From its strength and its choice of what to follow: reads them again, for the next tap.
 void SGMusicHapticsSettingsChanged(void);
-void SGScrubBegan(float position);
-void SGScrubMoved(float position);
+// The taps of a bar under the finger, at its place from 0 to 1: the grab, then one at each tenth and at either end.
+// Each bar keeps its own SGScrub, as two can be held at once. `song`: the bar is the song's; the volume's full end
+// has a tap of its own (SGFeedbackFull). Main thread.
+typedef struct {
+    int tenth;
+    float at;
+    BOOL atEdge, song;
+    NSUInteger ticks;
+} SGScrub;
+void SGScrubBarBegan(SGScrub *scrub, float position, BOOL song);
+void SGScrubBarMoved(SGScrub *scrub, float position);
 // One kick of the mod's own at its strength, with the rumble under it unless it follows the beat alone, played
 // at once: the Vibrations preview's tap. Nothing while the mod's own is not listening.
 void SGMusicHapticsPreview(void);
@@ -107,9 +117,12 @@ BOOL SGSystemMusicHapticsOn(void);
 void SGSetSystemMusicHapticsOn(BOOL on);
 extern NSNotificationName const SGSystemMusicHapticsChangedNotification;
 
-// A Spotify track URI's ISRC from Spotify's own metadata (SystemMusicHaptics.x), nil for none, on the main queue.
-// Kept for the last 100 tracks; `tries` asks again 4 s apart when Spotify does not answer.
+// A Spotify track URI's ISRC from Spotify's own metadata (SpotifyISRC.m), nil for none, on the main queue.
+// Kept for the last 100 tracks; `tries` asks again 4 s apart when Spotify does not answer. Everyone who asks
+// while a request for the track is out shares its answer.
 void SGSpotifyISRC(NSString *uri, NSUInteger tries, void (^done)(NSString *isrc));
+// The ISRC when it is one of those kept, with nothing asked; nil when it is not, or has none.
+NSString *SGKnownISRC(NSString *uri);
 // Same request/cache/retry policy, with failures distinguished from a definitive missing ISRC.
 dispatch_block_t SGSpotifyISRCWithOutcome(NSString *uri, NSUInteger tries, void (^done)(NSString *isrc, BOOL failed));
 // `answered` means Spotify supplied the track, even if its metadata has no ISRC.

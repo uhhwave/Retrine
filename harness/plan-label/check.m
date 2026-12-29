@@ -129,6 +129,7 @@ static void clearPlanLabelDefaults(void) {
     [defaults removeObjectForKey:SGKeyPlanLabelText];
     [defaults removeObjectForKey:SGKeyPlanLabelColor];
     [defaults removeObjectForKey:SGKeyPlanLabelBackgroundColor];
+    [defaults removeObjectForKey:SGKeyPlanLabelDisableTap];
     SGPrefsChanged();
     SGRefreshPlanLabels();
 }
@@ -304,6 +305,124 @@ static void pickColor(PresenterController *presenter, SGModRow *row, NSInteger r
 #pragma clang diagnostic pop
 }
 
+@interface SideDrawerListCollectionView : UICollectionView
+@end
+@implementation SideDrawerListCollectionView
+@end
+
+@interface DrawerActions : NSObject <UICollectionViewDataSource, UICollectionViewDelegate>
+@property (nonatomic) NSIndexPath *opened;
+@end
+@implementation DrawerActions
+- (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
+    return 6;
+}
+- (UICollectionViewCell *)collectionView:(UICollectionView *)list cellForItemAtIndexPath:(NSIndexPath *)path {
+    return [list dequeueReusableCellWithReuseIdentifier:@"item" forIndexPath:path];
+}
+- (BOOL)collectionView:(UICollectionView *)list shouldHighlightItemAtIndexPath:(NSIndexPath *)path {
+    return YES;
+}
+- (BOOL)collectionView:(UICollectionView *)list shouldSelectItemAtIndexPath:(NSIndexPath *)path {
+    return YES;
+}
+- (void)collectionView:(UICollectionView *)list didSelectItemAtIndexPath:(NSIndexPath *)path {
+    self.opened = path;
+}
+@end
+
+static UICollectionView *mountedList(Class cls, UIView *root, DrawerActions *actions) {
+    UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
+    layout.itemSize = CGSizeMake(300, 48);
+    UICollectionView *list = [[cls alloc] initWithFrame:CGRectMake(0, 0, 300, 180) collectionViewLayout:layout];
+    [list registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"item"];
+    list.dataSource = actions;
+    list.delegate = actions;
+    [root addSubview:list];
+    [list layoutIfNeeded];
+    return list;
+}
+
+static BOOL canOpen(UICollectionView *list, NSIndexPath *path) {
+    DrawerActions *actions = (id)list.delegate;
+    actions.opened = nil;
+    BOOL highlight = [list.delegate collectionView:list shouldHighlightItemAtIndexPath:path];
+    BOOL select = [list.delegate collectionView:list shouldSelectItemAtIndexPath:path];
+    [list.delegate collectionView:list didSelectItemAtIndexPath:path];
+    expect(highlight == select && select == [actions.opened isEqual:path], @"highlight, selection and navigation agree");
+    return select;
+}
+
+static void checkDrawerTaps(PresenterController *presenter) {
+    DrawerActions *actions = [DrawerActions new];
+    UICollectionView *list = mountedList(SideDrawerListCollectionView.class, presenter.view, actions);
+    NSIndexPath *plan = [NSIndexPath indexPathForItem:1 inSection:0];
+    NSIndexPath *other = [NSIndexPath indexPathForItem:0 inSection:0];
+    UICollectionViewCell *cell = [list cellForItemAtIndexPath:plan];
+    UIView *row = [[UIView alloc] initWithFrame:cell.contentView.bounds];
+    row.accessibilityIdentifier = @"Components.UI.YourPlanRowSideDrawer";
+    [cell.contentView addSubview:row];
+    UIButton *button = [[UIButton alloc] initWithFrame:row.bounds];
+    button.isAccessibilityElement = YES;
+    [row addSubview:button];
+    UITapGestureRecognizer *tap = [UITapGestureRecognizer new];
+    [row addGestureRecognizer:tap];
+    CGPoint point = [button convertPoint:CGPointMake(20, 20) toView:list];
+    expect([list hitTest:point withEvent:nil] == button && canOpen(list, plan), @"fresh drawer plan is tappable");
+    IMP before = [UICollectionView instanceMethodForSelector:@selector(hitTest:withEvent:)];
+    SGModPage *page = (id)SGPlanLabelSettingsPage();
+    [page loadViewIfNeeded];
+    page.tableView.frame = CGRectMake(0, 0, 390, 800);
+    [page.tableView layoutIfNeeded];
+    SGModRow *setting = page.sections.lastObject.rows.firstObject;
+    expect([setting.searchIdentifier isEqualToString:@"spotifyglass.planLabel.disableTap"] &&
+           [setting.searchKeywords containsString:@"tap"] && setting.appliesAtOnce && !setting.needsRestart,
+           @"drawer toggle searchable and live");
+    UITableViewCell *toggleCell = [page.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:2]];
+    UISwitch *toggle = (id)SGFirstView(toggleCell, ^BOOL(UIView *v) { return [v isKindOfClass:UISwitch.class]; });
+    expect(toggle && !toggle.on, @"drawer switch rendered off by default");
+    toggle.on = YES;
+    [toggle sendActionsForControlEvents:UIControlEventValueChanged];
+    expect(before != [UICollectionView instanceMethodForSelector:@selector(hitTest:withEvent:)],
+           @"drawer hook first installed on activation");
+    expect(!SGPlanLabelIsActive() && !canOpen(list, plan), @"mounted plan navigation blocked independently of styling");
+    expect([list hitTest:point withEvent:nil] == list && list.panGestureRecognizer.enabled &&
+           list.panGestureRecognizer.view == list && list.scrollEnabled && list.contentSize.height > list.bounds.size.height,
+           @"hit bypasses inner button and row tap recognizer but reaches scroll pan");
+    expect(canOpen(list, other), @"another drawer item still opens");
+    UIControl *settings = [[UIControl alloc] initWithFrame:CGRectMake(0, 0, 300, 40)];
+    [list addSubview:settings];
+    expect([list hitTest:CGPointMake(20, 20) withEvent:nil] == settings, @"injected settings sibling still receives touches");
+    row.accessibilityIdentifier = @"Recents";
+    expect(canOpen(list, plan) && [list hitTest:point withEvent:nil] == button, @"reuse by identifier restores interaction");
+    YourPlanSideDrawerItemContainerView *container = [[YourPlanSideDrawerItemContainerView alloc] initWithFrame:row.bounds];
+    [cell.contentView addSubview:container];
+    [container addSubview:row];
+    SGPlanLabelSetCustomText(@"Plus");
+    SGPlanLabelSetMode(SGPlanLabelModeCustom);
+    expect(!canOpen(list, plan) && [list hitTest:point withEvent:nil] == list, @"class-only plan row blocked in Custom");
+    SGPlanLabelSetMode(SGPlanLabelModeHidden);
+    expect(!canOpen(list, plan), @"Hidden leaves tap blocking enabled");
+    UICollectionView *account = mountedList(UICollectionView.class, presenter.view, actions);
+    UIView *overview = [[_TtGC13Element_UIKit11ElementViewVV34SubscriptionManagement_SettingsKit19PlanOverviewElement5PropsP_P__ alloc] initWithFrame:row.bounds];
+    [[account cellForItemAtIndexPath:plan].contentView addSubview:overview];
+    [overview addSubview:container];
+    expect(canOpen(list, plan) && canOpen(account, plan) && [account hitTest:point withEvent:nil] == button,
+           @"reparenting frees drawer cell and never affects Account with shared delegate");
+    [cell.contentView addSubview:container];
+    [account removeFromSuperview];
+    SGPlanLabelSetMode(SGPlanLabelModeDefault);
+    toggle.on = NO;
+    [toggle sendActionsForControlEvents:UIControlEventValueChanged];
+    associatedObjectLookups = 0;
+    expect(canOpen(list, plan) && [list hitTest:point withEvent:nil] == button && button.isAccessibilityElement &&
+           button.enabled && tap.enabled && tap.view == row && !cell.accessibilityElementsHidden,
+           @"live off restores control, gesture and cell without altering accessibility");
+    expect(associatedObjectLookups == 0, @"inactive drawer hooks skip associated objects");
+    [list removeFromSuperview];
+    clearPlanLabelDefaults();
+}
+
 static void checkSettingsUI(PresenterController *presenter) {
     clearPlanLabelDefaults();
 
@@ -316,7 +435,7 @@ static void checkSettingsUI(PresenterController *presenter) {
 
     SGModPage *page = (SGModPage *)entryRow.page();
     expect([page isKindOfClass:SGModPage.class], @"settings page is SGModPage");
-    expect(page.sections.count == 2, @"settings page has Display and Custom appearance sections");
+    expect(page.sections.count == 3, @"settings page includes separate drawer option");
     [page loadViewIfNeeded];
     page.tableView.frame = CGRectMake(0, 0, 390, 800);
     [page.tableView layoutIfNeeded];
@@ -1041,6 +1160,7 @@ static void checkNotificationRefresh(UIWindow *window) {
             // Zero-overhead check MUST run before any activation installs the lazy hook.
             checkZeroDefaultOverhead(window);
             checkRetrineBootstrap();
+            checkDrawerTaps(presenter);
             checkConfigAndSanitization();
             checkSettingsUI(presenter);
             checkDiscoveryAndRuntimeBehavior(window);

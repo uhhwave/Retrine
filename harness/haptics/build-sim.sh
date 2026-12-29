@@ -48,7 +48,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     $EXTRA -I"$SRC" -I"$SRC/Shared/Haptics" -I"$SRC/Shared/Player" -I"$OUT/gen" -Isim \
     sim/main.m sim/fakehaptics.m ../scene.m ../audio-effects/player-observer-stub.m output-driver.m "$PLAYER" "$SRC/Shared/Player/SGMixerLimit.m" "$SRC/Shared/Player/SGTimePitch.m" "$HAPTICS/SGMusicAnalyzer.m" $SETTINGS \
     "$SRC/Shared/Player/SGTrimSilence.m" -framework Accelerate \
-    "$SRC/Core/SGRebind.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGGlass.m" \
+    "$SRC/Core/SGRebind.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGBackdropLuma.m" \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework AudioToolbox -framework AVFoundation -framework Foundation \
     "$@" -o "$OUT/HapticsHarness.app/HapticsHarness"

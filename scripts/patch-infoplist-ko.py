@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Localize overlay permission prompts in Korean, Czech, Ukrainian, Polish and Italian InfoPlist.strings.
+"""Localize overlay permission prompts in Korean, Czech, Ukrainian, Polish, Italian and German InfoPlist.strings.
 
 Usage: patch-infoplist-ko.py <ipa|app> <Payload/X.app/> [original-ipa]
 Pass the original IPA after injection: the overlay may already have supplied
@@ -35,6 +35,10 @@ PROMPTS = {
            "Annuisci due volte per mettere Mi piace a un brano o scuoti la testa per saltarlo. "
            "In modalità karaoke, la voce continua a provenire da davanti a te anche quando giri la testa.",
            "Cerca altoparlanti e dispositivi nelle vicinanze per Spotify Connect e Cast."),
+    "de": ("Für die Gestensteuerung mit AirPods und die räumliche Wiedergabe der Stimme werden deine Kopfbewegungen erfasst. "
+           "Nicke zweimal, um einen Song mit „Gefällt mir“ zu markieren, oder schüttle den Kopf, um ihn zu überspringen. "
+           "Beim Karaoke hörst du die Stimme immer von vorne, auch wenn du den Kopf drehst.",
+           "Sucht nach Lautsprechern und anderen Geräten in deiner Nähe für Spotify Connect und Cast."),
 }
 
 

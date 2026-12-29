@@ -33,6 +33,8 @@ import (
 
 var (
 	bridgeMu          sync.Mutex
+	transition        chan struct{}
+	stopRequested     bool
 	current           *Engine
 	lastError         string
 	stateCallback     atomic.Uintptr
@@ -40,6 +42,8 @@ var (
 )
 
 const (
+	bridgeStarted           = C.SGWGStarted
+	bridgeStartRefused      = C.SGWGStartRefused
 	engineStopped           = int(C.SGWGEngineStopped)
 	engineAvailable         = int(C.SGWGEngineAvailable)
 	engineUnavailable       = int(C.SGWGEngineUnavailable)
@@ -130,18 +134,41 @@ func drainBacklog(fd int, accept func(int) (int, syscall.Sockaddr, error)) error
 //export SGWGStart
 func SGWGStart(text, user, pass *C.char, listenerFD C.int) C.enum_SGWGStartResult {
 	file := os.NewFile(uintptr(listenerFD), "local-proxy")
-	p, err := ParseProfile(C.GoString(text))
-	var e *Engine
-	if err == nil {
+	return startBridge(file, func() (*Engine, error) {
+		p, err := ParseProfile(C.GoString(text))
+		if err != nil {
+			return nil, err
+		}
 		reservation := &reservedSocket{file: file}
-		e, err = StartEngine(p, C.GoString(user), C.GoString(pass), EngineOptions{
+		return StartEngine(p, C.GoString(user), C.GoString(pass), EngineOptions{
 			Listen:       reservation.listen,
 			Admitted:     func() bool { return C.isAdmitted(C.uintptr_t(admissionCallback.Load())) != 0 },
 			StateChanged: func(state int) { C.reportEngineState(C.uintptr_t(stateCallback.Load()), C.int(state)) },
 		})
+	})
+}
+
+func finishTransitionLocked() {
+	close(transition)
+	transition = nil
+	stopRequested = false
+}
+
+func startBridge(file *os.File, bootstrap func() (*Engine, error)) C.enum_SGWGStartResult {
+	bridgeMu.Lock()
+	if current != nil || transition != nil {
+		bridgeMu.Unlock()
+		file.Close()
+		return bridgeStartRefused
 	}
+	transition = make(chan struct{})
+	bridgeMu.Unlock()
+
+	// Bootstrap and teardown invoke state callbacks; keep status queries live.
+	e, err := bootstrap()
 	bridgeMu.Lock()
 	defer bridgeMu.Unlock()
+	defer finishTransitionLocked()
 	if err != nil {
 		file.Close()
 		lastError = err.Error()
@@ -151,23 +178,41 @@ func SGWGStart(text, user, pass *C.char, listenerFD C.int) C.enum_SGWGStartResul
 		case errListenerTemporary, errResourceExhausted:
 			return C.SGWGStartResourceUnavailable
 		default:
-			return C.SGWGStartRefused
+			return bridgeStartRefused
 		}
 	}
 	e.anchor = file
+	if stopRequested {
+		bridgeMu.Unlock()
+		e.Close()
+		bridgeMu.Lock()
+		return bridgeStartRefused
+	}
 	current, lastError = e, ""
-	return C.SGWGStarted
+	return bridgeStarted
 }
 
 //export SGWGStop
 func SGWGStop() {
 	bridgeMu.Lock()
+	if done := transition; done != nil {
+		stopRequested = true
+		bridgeMu.Unlock()
+		<-done
+		return
+	}
 	e := current
+	if e == nil {
+		bridgeMu.Unlock()
+		return
+	}
+	transition = make(chan struct{})
 	current = nil
 	bridgeMu.Unlock()
-	if e != nil {
-		e.Close()
-	}
+	e.Close()
+	bridgeMu.Lock()
+	finishTransitionLocked()
+	bridgeMu.Unlock()
 }
 
 //export SGWGStatus

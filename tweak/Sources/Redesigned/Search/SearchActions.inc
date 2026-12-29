@@ -152,8 +152,9 @@ static void updateCompletion(UICollectionView *list) {
         for (NSIndexPath *path in [list.indexPathsForVisibleItems sortedArrayUsingSelector:@selector(compare:)]) {
             UICollectionViewCell *cell = [list cellForItemAtIndexPath:path];
             if (cell.superview != list) continue;
-            UIView *query = queryRow(cell);
-            if (!query || !suggestionShown(query, cell, list)) continue;
+            SGRSearchRowParts *parts = partsIn(cell);
+            UIView *query = parts.query;
+            if (![query.accessibilityIdentifier isEqual:kSuggestionRow] || !suggestionShown(query, cell, list)) continue;
             BOOL folded = objc_getAssociatedObject(cell, &kPillNatural) != nil;
             if (folded && !path.section && !path.item) {
                 pills = objc_getAssociatedObject(cell, &kPillsKey);
@@ -165,7 +166,11 @@ static void updateCompletion(UICollectionView *list) {
                 rows = [NSMutableArray array];
                 titles = [NSMutableArray array];
             }
-            UILabel *candidate = suggestionLabel(query);
+            UILabel *candidate = parts.suggestion;
+            if (![candidate isDescendantOfView:query] || !candidate.text.length || !SGShownUnder(candidate, query)) {
+                candidate = suggestionLabel(query);
+                parts.suggestion = candidate;
+            }
             if (!candidate) continue;
             hasSuggestions = YES;
             if (folded) {
@@ -338,14 +343,9 @@ static void removeSave(UICollectionViewCell *cell) {
 }
 
 static void updateSave(UICollectionViewCell *cell, BOOL result) {
-    static char trackKey, slotKey, stockKey;
-    UIView *track = result ? SGFindRemembered(cell.contentView, &trackKey, ^BOOL(UIView *v) {
-        return [v.accessibilityIdentifier isEqual:@"Components.UI.TrackRowSearch"];
-    }) : nil;
-    UIView *slot = SGFindIdentifier(track, @"Components.TrackRowSearch.SaveButton", &slotKey);
-    UIButton *stock = (UIButton *)SGFindRemembered(slot, &stockKey, ^BOOL(UIView *v) {
-        return [v isKindOfClass:UIButton.class] && [v.accessibilityIdentifier isEqual:@"Components.UI.AddToButton"];
-    });
+    SGRSearchRowParts *parts = result ? partsIn(cell) : nil;
+    UIView *slot = parts.saveSlot;
+    UIButton *stock = parts.stock;
     if (!stock || !SGShownUnder(stock, cell) || stock.alpha <= 0 || CGRectIsEmpty(slot.bounds)) {
         removeSave(cell);
         return;

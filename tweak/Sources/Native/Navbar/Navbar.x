@@ -22,7 +22,7 @@
 #import "Shared/Navigation/StartPage.h"
 #import "Shared/Navigation/StockNavbar.h"
 #import "Shared/Navigation/TabIcons.h"
-#import "Shared/WireGuard/SGWGABI.h"
+#import "Shared/Navigation/StockTabItems.h"
 #import <objc/message.h>
 
 static const CGFloat kIconSize = 24;
@@ -257,7 +257,11 @@ void SGComposeTabBar(UIView *tabBar) {
     if (stack != sg_row) resetRow();
     SGTabPass *pass = objc_getAssociatedObject(stack, &kPassKey);
     BOOL sameRow = tabBar == sg_navbarRoot && stack == sg_row;
-    sg_navbarRoot = tabBar;
+    if (sg_navbarRoot != tabBar) {
+        sg_navbarRoot = tabBar;
+        NSDictionary *pages = [SGStockTabItems pagesIn:tabBar];
+        if (pages) SGSetStockNavbarURIs(pages, SGRefreshTabBar);
+    }
     sg_row = stack;
     NSArray *members = stack.arrangedSubviews;
     NSMutableArray<NSString *> *labels = [NSMutableArray array];
@@ -448,28 +452,11 @@ void SGRefreshTabBar(void) {
     [sg_navbarRoot setNeedsLayout];
 }
 
-// Whether Spotify reads its own item list through this ObjC bridge decides whether the bar can be
-// composed at the model level, where the order, the taps and the widths would all follow by
-// themselves, instead of by moving views about. Silence in the log says it cannot.
 %group SGStockItems
 %hook _TtC28NavigationUI_TabBarItemsImpl29TabBarItemsNavigationListImpl
 - (NSArray *)items {
     NSArray *items = %orig;
-    if (![items isKindOfClass:NSArray.class]) return items;
-    NSMutableString *out = [NSMutableString stringWithFormat:@"list read, %lu items", (unsigned long)items.count];
-    for (id item in items) {
-        if (![item respondsToSelector:@selector(title)] || ![item respondsToSelector:NSSelectorFromString(@"viewURI")]) {
-            static dispatch_once_t once;
-            dispatch_once(&once, ^{ SGLog(@"navbar: item title or viewURI unavailable"); });
-            continue;
-        }
-        [out appendFormat:@"\n  %@ · %@", [item valueForKey:@"title"], [item valueForKey:@"viewURI"]];
-    }
-    static NSString *last;
-    if (![out isEqualToString:last]) {
-        last = [out copy];
-        SGLogLong(@"navbar", out);
-    }
+    SGSetStockNavbarURIs(SGStockListPages(items), SGRefreshTabBar);
     return items;
 }
 %end
@@ -488,11 +475,8 @@ void SGRefreshTabBar(void) {
         SGRefreshTabBar();
     });
     %init;
-    Class list = NSClassFromString(@"_TtC28NavigationUI_TabBarItemsImpl29TabBarItemsNavigationListImpl");
-    if (SGWGMethodMatches(class_getInstanceMethod(list, @selector(items)), "@", @[])) {
+    if (SGStockListAvailable()) {
         %init(SGStockItems);
-    } else if (list) {
-        SGLog(@"navbar: stock items getter unavailable");
     }
     SGRequireClasses(@[
         @"SPTEncoreIcon",

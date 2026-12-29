@@ -2,6 +2,7 @@
 // Only a matching word in matching surroundings can supply letters for stars.
 #import <NaturalLanguage/NaturalLanguage.h>
 #import "LyricsSources.h"
+#import <simd/simd.h>
 #import "LyricsWordMatch.h"
 
 static const NSInteger kFarMs = 8000;
@@ -9,8 +10,8 @@ static const NSInteger kFarMs = 8000;
 static const NSUInteger kMostCells = 1 << 25;
 
 typedef struct {
-    uint32_t word, stem, row;
-    NSInteger start;
+    uint32_t word, stem, row, count;
+    int32_t start;
     NSRange range;
     BOOL masked, leads, spelled, dash;
 } SGToken;
@@ -35,8 +36,14 @@ typedef struct {
 - (NSUInteger)count { return _tokens.length / sizeof(SGToken); }
 @end
 
+// Of a script or the punctuation most lyrics are in, and no accent: two side by side are two letters.
+static BOOL standsAlone(unichar c) {
+    return c < 0x80 || (c >= 0xC0 && c < 0x250) || (c >= 0x2010 && c < 0x2028) || (c >= 0x3041 && c < 0x3097) || (c >= 0x30A1 && c < 0x30FB)
+        || (c >= 0x4E00 && c < 0xA000) || (c >= 0xAC00 && c < 0xD7A4);
+}
+
 static NSRange letterAt(NSString *text, NSUInteger i) {
-    BOOL plain = [text characterAtIndex:i] < 0x80 && (i + 1 == text.length || [text characterAtIndex:i + 1] < 0x80);
+    BOOL plain = standsAlone([text characterAtIndex:i]) && (i + 1 == text.length || standsAlone([text characterAtIndex:i + 1]));
     return plain ? NSMakeRange(i, 1) : [text rangeOfComposedCharacterSequenceAtIndex:i];
 }
 
@@ -49,7 +56,10 @@ static BOOL apostrophe(NSString *letter) {
 }
 
 static BOOL isLetter(NSString *letter) {
-    return letter.length && [letter rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet.invertedSet].location == NSNotFound;
+    static NSCharacterSet *others;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ others = NSCharacterSet.letterCharacterSet.invertedSet; });
+    return letter.length && [letter rangeOfCharacterFromSet:others].location == NSNotFound;
 }
 
 static BOOL isUpper(NSString *letter) {
@@ -88,6 +98,45 @@ static NSString *folded(NSString *letter) {
     return [bare isEqual:@"*"] ? letter : bare;
 }
 
+// What the functions above say of a Latin letter, a digit or a mark, worked out once.
+typedef struct {
+    __unsafe_unretained NSString *folded;
+    unichar characters[2];
+    uint8_t length;
+    BOOL inWord, star, apostrophe, letter;
+} SGKnownLetter;
+
+enum { kLatinEnd = 0x250, kMarks = 0x2010, kMarksEnd = 0x2028 };
+
+// NULL for a letter that is none of those.
+static const SGKnownLetter *knownLetter(unichar c) {
+    static SGKnownLetter known[kLatinEnd + kMarksEnd - kMarks];
+    static NSMutableArray<NSString *> *kept;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        kept = [NSMutableArray array];
+        for (NSUInteger i = 0; i < sizeof known / sizeof *known; i++) {
+            unichar each = (unichar)(i < kLatinEnd ? i : i - kLatinEnd + kMarks);
+            NSString *letter = [NSString stringWithCharacters:&each length:1], *bare = folded(letter);
+            [kept addObject:bare];
+            known[i] = (SGKnownLetter){bare, {0}, (uint8_t)bare.length, inWord(letter), isStar(bare), apostrophe(letter), isLetter(bare)};
+            [bare getCharacters:known[i].characters range:NSMakeRange(0, bare.length)];
+        }
+    });
+    return c < kLatinEnd ? &known[c] : c >= kMarks && c < kMarksEnd ? &known[kLatinEnd + c - kMarks] : NULL;
+}
+
+static BOOL hasEither(NSString *text, unichar a, unichar b) {
+    CFIndex length = (CFIndex)text.length;
+    CFStringInlineBuffer buffer;
+    CFStringInitInlineBuffer((__bridge CFStringRef)text, &buffer, CFRangeMake(0, length));
+    for (CFIndex i = 0; i < length; i++) {
+        unichar c = CFStringGetCharacterFromInlineBuffer(&buffer, i);
+        if (c == a || c == b) return YES;
+    }
+    return NO;
+}
+
 static BOOL isMasked(NSArray<NSString *> *letters) {
     NSUInteger count = letters.count, stars = 0;
     for (NSString *letter in letters) stars += isStar(letter);
@@ -107,7 +156,7 @@ static uint32_t numberOf(NSString *word, NSMutableDictionary *numbers) {
 }
 
 static NSArray<NSTextCheckingResult *> *dashesIn(NSString *text) {
-    if (![text containsString:@"–"] && ![text containsString:@"-"]) return nil;
+    if (!hasEither(text, 0x2013, '-')) return nil;
     static NSRegularExpression *dash;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -134,38 +183,65 @@ static void addRow(SGWordSheet *sheet, NSString *text, NSInteger start, BOOL das
     BOOL leads = YES;
     NSEnumerator *matches = dashes ? dashesIn(text).objectEnumerator : nil;
     NSTextCheckingResult *next = matches.nextObject;
-    for (NSUInteger i = 0; i < text.length;) {
+    NSUInteger length = text.length;
+    // The row's characters, and after them a word's folded ones, of which a known letter has two at most.
+    NSMutableData *characters = [NSMutableData dataWithLength:3 * length * sizeof(unichar)];
+    unichar *of = characters.mutableBytes, *said = of + length;
+    [text getCharacters:of range:NSMakeRange(0, length)];
+    NSRange (^letterOf)(NSUInteger) = ^NSRange(NSUInteger i) {
+        BOOL alone = standsAlone(of[i]) && (i + 1 == length || standsAlone(of[i + 1]));
+        return alone ? NSMakeRange(i, 1) : [text rangeOfComposedCharacterSequenceAtIndex:i];
+    };
+    for (NSUInteger i = 0; i < length;) {
         NSUInteger from = i;
-        NSRange letter = letterAt(text, i);
+        NSRange letter = letterOf(i);
         BOOL dash = next && i == next.range.location;
         if (dash) {
             i = NSMaxRange(next.range);
             next = matches.nextObject;
         }
-        while (!dash && inWord([text substringWithRange:letter])) {
-            BOOL alone = sheet.single && isIdeograph([text substringWithRange:letter]);
+        BOOL plain = !dash;
+        while (!dash) {
+            const SGKnownLetter *known = letter.length == 1 ? knownLetter(of[letter.location]) : NULL;
+            NSString *written = known ? nil : [text substringWithRange:letter];
+            if (!(known ? known->inWord : inWord(written))) break;
+            BOOL alone = sheet.single && !known && isIdeograph(written);
             if (alone && i > from) break;
+            plain = plain && known && !known->star;
             i = NSMaxRange(letter);
-            if (alone || i == text.length) break;
-            letter = letterAt(text, i);
+            if (alone || i == length) break;
+            letter = letterOf(i);
         }
         if (i == from) {
             i = NSMaxRange(letter);
             continue;
         }
         NSRange range = NSMakeRange(from, i - from);
-        NSMutableArray *letters = [NSMutableArray array];
-        for (NSString *each in lettersOf([text substringWithRange:range])) [letters addObject:folded(each)];
-        if (dash) [letters replaceObjectsInRange:NSMakeRange(0, 1) withObjectsFromArray:@[@"*", @"*", @"*", @"*"]];
-        BOOL masked = isMasked(letters);
-        if (!masked) [letters removeObject:@"*"];
-        NSString *bare = [letters componentsJoinedByString:@""];
+        NSMutableArray *letters = [NSMutableArray arrayWithCapacity:range.length];
+        BOOL masked = NO, spelled = YES;
+        NSString *bare;
+        if (plain) {
+            NSUInteger count = 0;
+            for (NSUInteger at = from; at < i; at++) {
+                const SGKnownLetter *known = knownLetter(of[at]);
+                if (known->apostrophe) continue;
+                [letters addObject:known->folded];
+                for (int k = 0; k < known->length; k++) said[count++] = known->characters[k];
+                spelled = spelled && known->letter;
+            }
+            bare = [NSString stringWithCharacters:said length:count];
+        } else {
+            for (NSString *each in lettersOf([text substringWithRange:range])) [letters addObject:folded(each)];
+            if (dash) [letters replaceObjectsInRange:NSMakeRange(0, 1) withObjectsFromArray:@[@"*", @"*", @"*", @"*"]];
+            masked = isMasked(letters);
+            if (!masked) [letters removeObject:@"*"];
+            for (NSString *each in letters) spelled = spelled && isLetter(each);
+            bare = [letters componentsJoinedByString:@""];
+        }
         if (!bare.length) continue;
         if (sheet.single && isIdeograph(bare)) bare = [bare stringByApplyingTransform:@"Hant-Hans" reverse:NO] ?: bare;
-        BOOL spelled = YES;
-        for (NSString *each in letters) spelled = spelled && isLetter(each);
         SGToken token = {numberOf(bare, numbers), bare.length >= 4 ? numberOf([bare substringToIndex:4], numbers) : 0,
-                         row, start, range, masked, leads, spelled, dash};
+                         row, (uint32_t)letters.count, (int32_t)start, range, masked, leads, spelled, dash};
         [sheet.tokens appendBytes:&token length:sizeof token];
         [sheet.letters addObject:letters];
         sheet.masked += masked;
@@ -216,7 +292,7 @@ NSUInteger SGLyricsMaskedWords(NSArray<NSString *> *texts) {
     NSUInteger masked = 0;
     BOOL dashes = dashesHideWords(texts);
     for (NSString *text in texts) {
-        if (![text containsString:@"*"] && ![text containsString:@"＊"] && !(dashes && dashesIn(text).count)) continue;
+        if (!hasEither(text, '*', 0xFF0A) && !(dashes && dashesIn(text).count)) continue;
         SGWordSheet *sheet = SGWordSheet.new;
         addRow(sheet, text, -1, dashes, [NSMutableDictionary dictionary]);
         masked += sheet.masked;
@@ -256,53 +332,95 @@ NSArray *SGLyricsSelectWords(NSArray<SGKaraokeLine *> *lines, BOOL filled) {
 }
 
 // Four stars, possibly followed by a short suffix, are Apple's mark for a word of any length.
-static BOOL fits(NSArray<NSString *> *mask, NSArray<NSString *> *word) {
+static BOOL ofAnyLength(NSArray<NSString *> *mask) {
     NSUInteger stars = 0, count = mask.count;
     while (stars < count && [mask[stars] isEqual:@"*"]) stars++;
-    NSUInteger after = count - stars;
-    BOOL any = stars == 4 && after <= 2 && [mask indexOfObject:@"*" inRange:NSMakeRange(stars, after)] == NSNotFound;
-    if (any ? word.count < after + 2 : word.count != count) return NO;
-    for (NSUInteger i = any ? stars : 0; i < count; i++)
+    return stars == 4 && count - stars <= 2 && [mask indexOfObject:@"*" inRange:NSMakeRange(stars, count - stars)] == NSNotFound;
+}
+
+static BOOL fits(NSArray<NSString *> *mask, BOOL any, NSArray<NSString *> *word) {
+    NSUInteger count = mask.count;
+    if (any ? word.count < count - 2 : word.count != count) return NO;
+    for (NSUInteger i = any ? 4 : 0; i < count; i++)
         if (![mask[i] isEqual:@"*"] && ![mask[i] isEqual:word[word.count - (count - i)]]) return NO;
     return YES;
 }
 
 enum { kSame = 6, kFits = 4, kNear = 2, kGap = -2, kOther = -3, kNever = -100 };
+enum { kPair = 0, kSkipOurs, kSkipTheirs };
+
+static simd_int4 four(const int32_t *from) { return *(const simd_packed_int4 *)from; }
+
+// What a pair of our word, no starred one, and each of theirs is worth. `count` is a multiple of four here and below.
+static void weigh(int32_t *pairs, const int32_t *words, const int32_t *stems, NSUInteger count, SGToken ours) {
+    simd_int4 word = (int32_t)ours.word, stem = ours.stem ? (int32_t)ours.stem : -1;   // -1: no word's stem
+    for (NSUInteger j = 0; j < count; j += 4) {
+        simd_int4 other = simd_bitselect((simd_int4)kOther, (simd_int4)kNear, stem == four(stems + j));
+        *(simd_packed_int4 *)(pairs + j) = simd_bitselect(other, (simd_int4)kSame, word == four(words + j));
+    }
+}
+
+static void forbidFar(int32_t *pairs, const int32_t *starts, NSUInteger count, int32_t start) {
+    for (NSUInteger j = 0; j < count; j += 4) {
+        simd_int4 their = four(starts + j), far = (their >= 0) & (simd_abs((simd_int4)start - their) > (int32_t)kFarMs);
+        *(simd_packed_int4 *)(pairs + j) = simd_bitselect(four(pairs + j), (simd_int4)kNever, far);
+    }
+}
+
+// A row of the table from the one above: the scores in `row`, whose first is set, and the step that gave each.
+static void fillRow(int32_t *row, uint8_t *steps, const int32_t *above, const int32_t *pairs, NSUInteger count) {
+    simd_int4 last = row[0];
+    const simd_int4 none = INT32_MIN / 2;
+    for (NSUInteger j = 0; j < count; j += 4) {
+        simd_int4 up = four(above + j + 1), paired = four(above + j) + four(pairs + j);
+        // The best without leaving out one of theirs last, then with one to four of them left out.
+        simd_int4 best = simd_max(up + kGap, paired);
+        best = simd_max(best, simd_make_int4(none.x, best.xyz) + kGap);
+        best = simd_max(best, simd_make_int4(none.xy, best.xy) + 2 * kGap);
+        best = simd_max(best, last.wwww + kGap * simd_make_int4(1, 2, 3, 4));
+        simd_int4 before = simd_make_int4(last.w, best.xyz);
+        simd_int4 step = simd_bitselect(simd_bitselect((simd_int4)kSkipOurs, (simd_int4)kSkipTheirs, before > up), (simd_int4)kPair, best == paired);
+        *(simd_packed_int4 *)(row + j + 1) = best;
+        *(simd_packed_uchar4 *)(steps + j + 1) = simd_uchar(step);
+        last = best;
+    }
+}
 
 // The best alignment's opposite index for every word, or -1 across a gap.
 static NSData *opposites(SGWordSheet *a, SGWordSheet *b) {
     NSUInteger n = a.count, m = b.count;
     if (!n || !m || n > kMostCells / m) return nil;
     const SGToken *of = a.words, *from = b.words;
-    NSMutableData *path = [NSMutableData dataWithLength:(n + 1) * (m + 1)];
-    NSMutableData *scores = [NSMutableData dataWithLength:2 * (m + 1) * sizeof(int32_t)];
-    enum { kPair, kSkipOurs, kSkipTheirs };
+    NSUInteger count = (m + 3) / 4 * 4, width = count + 1;   // the words past the end reach none before them
+    NSMutableData *path = [NSMutableData dataWithLength:(n + 1) * width];
+    NSMutableData *scores = [NSMutableData dataWithLength:2 * width * sizeof(int32_t)];
+    // Their words, stems and starts side by side, so that four are weighed at a time.
+    NSMutableData *columns = [NSMutableData dataWithLength:4 * count * sizeof(int32_t)];
+    int32_t *words = columns.mutableBytes, *stems = words + count, *starts = stems + count, *pairs = starts + count;
+    for (NSUInteger j = 0; j < m; j++) words[j] = (int32_t)from[j].word, stems[j] = (int32_t)from[j].stem, starts[j] = from[j].start;
     uint8_t *steps = path.mutableBytes;
-    int32_t *above = scores.mutableBytes, *row = above + m + 1;
-    for (NSUInteger j = 1; j <= m; j++) above[j] = (int32_t)j * kGap;
+    int32_t *above = scores.mutableBytes, *row = above + width;
+    for (NSUInteger j = 1; j <= m; j++) {
+        above[j] = (int32_t)j * kGap;
+        steps[j] = kSkipTheirs;
+    }
     for (NSUInteger i = 1; i <= n; i++) {
         SGToken ours = of[i - 1];
-        uint8_t *step = steps + i * (m + 1);
+        uint8_t *step = steps + i * width;
         row[0] = (int32_t)i * kGap;
-        for (NSUInteger j = 1; j <= m; j++) {
-            SGToken theirs = from[j - 1];
-            int32_t best = above[j] + kGap;
-            step[j] = kSkipOurs;
-            if (row[j - 1] + kGap > best) {
-                best = row[j - 1] + kGap;
-                step[j] = kSkipTheirs;
+        step[0] = kSkipOurs;
+        if (ours.masked) {
+            NSArray<NSString *> *mask = a.letters[i - 1];
+            BOOL any = ofAnyLength(mask);
+            for (NSUInteger j = 0; j < m; j++) {
+                BOOL fit = !from[j].masked && from[j].spelled && (any || from[j].count == ours.count) && fits(mask, any, b.letters[j]);
+                pairs[j] = ours.word == from[j].word ? kNear : fit ? kFits : kNever;
             }
-            int32_t pair;
-            if (ours.start >= 0 && theirs.start >= 0 && labs(ours.start - theirs.start) > kFarMs) pair = kNever;
-            else if (ours.word == theirs.word) pair = ours.masked ? kNear : kSame;
-            else if (ours.masked) pair = theirs.spelled && fits(a.letters[i - 1], b.letters[j - 1]) ? kFits : kNever;
-            else pair = ours.stem && ours.stem == theirs.stem ? kNear : kOther;
-            if (above[j - 1] + pair >= best) {
-                best = above[j - 1] + pair;
-                step[j] = kPair;
-            }
-            row[j] = best;
+        } else {
+            weigh(pairs, words, stems, count, ours);
         }
+        if (ours.start >= 0) forbidFar(pairs, starts, count, ours.start);
+        fillRow(row, step, above, pairs, count);
         int32_t *spare = above;
         above = row;
         row = spare;
@@ -311,7 +429,7 @@ static NSData *opposites(SGWordSheet *a, SGWordSheet *b) {
     int32_t *opposite = found.mutableBytes;
     memset(opposite, 0xFF, found.length);
     for (NSUInteger i = n, j = m; i && j;) {
-        uint8_t step = steps[i * (m + 1) + j];
+        uint8_t step = steps[i * width + j];
         if (step == kPair) opposite[--i] = (int32_t)--j;
         else if (step == kSkipOurs) i--;
         else j--;
@@ -407,7 +525,7 @@ static NSDictionary *lettersFrom(SGWordSheet *a, SGWordSheet *b) {
         SGToken ours = of[i];
         if (!ours.masked || opposite[i] < 0) continue;
         SGToken theirs = from[opposite[i]];
-        if (theirs.masked || !theirs.spelled || !fits(a.letters[i], b.letters[(NSUInteger)opposite[i]])) continue;
+        if (theirs.masked || !theirs.spelled || !fits(a.letters[i], ofAnyLength(a.letters[i]), b.letters[(NSUInteger)opposite[i]])) continue;
         NSString *mask = [a.letters[i] componentsJoinedByString:@""];
         BOOL letters = [mask rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet].length && ![mask hasPrefix:@"****"];
         if (!samePlace(a, b, opposite, (NSInteger)i, opposite[i], letters)) continue;
@@ -427,7 +545,7 @@ static NSString *rewritten(NSString *text, NSUInteger offset, NSDictionary *lett
     return full;
 }
 
-static SGKaraokeLine *filledLine(SGKaraokeLine *line, NSDictionary *letters) {
+static SGKaraokeLine *rewrittenLine(SGKaraokeLine *line, NSDictionary *letters, BOOL reversible) {
     NSMutableArray<SGKaraokeWord *> *words = [NSMutableArray arrayWithCapacity:line.words.count];
     NSUInteger offset = 0;
     for (SGKaraokeWord *word in line.words) {
@@ -442,9 +560,9 @@ static SGKaraokeLine *filledLine(SGKaraokeLine *line, NSDictionary *letters) {
         else [words addObject:full];
     }
     SGKaraokeLine *copy = [line copy];
-    copy.sourceWords = line.sourceWords ?: line.words;
+    copy.sourceWords = reversible ? (line.sourceWords ?: line.words) : nil;
     copy.words = words;
-    copy.filledWords = copy.words;
+    copy.filledWords = reversible ? copy.words : nil;
     return copy;
 }
 
@@ -454,8 +572,8 @@ static NSArray *applyLetters(NSArray<SGKaraokeLine *> *lines, NSDictionary *lett
     NSUInteger row = 0;
     for (SGKaraokeLine *line in lines) {
         NSDictionary *own = letters[@(row++)], *backing = line.backing ? letters[@(row++)] : nil;
-        SGKaraokeLine *copy = own ? filledLine(line, own) : backing ? [line copy] : line;
-        if (backing) copy.backing = filledLine(line.backing, backing);
+        SGKaraokeLine *copy = own ? rewrittenLine(line, own, YES) : backing ? [line copy] : line;
+        if (backing) copy.backing = rewrittenLine(line.backing, backing, YES);
         [full addObject:copy];
     }
     return full.copy;
@@ -709,27 +827,6 @@ static NSUInteger eachOtherRun(SGWordSheet *a, SGWordSheet *b, const int32_t *op
     return same;
 }
 
-static SGKaraokeLine *rewrittenLine(SGKaraokeLine *line, NSDictionary *letters) {
-    NSMutableArray<SGKaraokeWord *> *words = [NSMutableArray arrayWithCapacity:line.words.count];
-    NSUInteger offset = 0;
-    for (SGKaraokeWord *word in line.words) {
-        if (offset && !word.joined) offset++;
-        SGKaraokeWord *full = SGKaraokeWord.new;
-        full.text = rewritten(word.text ?: @"", offset, letters);
-        full.start = word.start;
-        full.end = word.end;
-        full.joined = word.joined;
-        offset += word.text.length;
-        if (word.text.length && !full.text.length) words.lastObject.end = word.end;
-        else [words addObject:full];
-    }
-    SGKaraokeLine *copy = [line copy];
-    copy.words = words;
-    copy.sourceWords = nil;
-    copy.filledWords = nil;
-    return copy;
-}
-
 NSArray<SGKaraokeLine *> *SGLyricsJoinedLines(NSArray<SGKaraokeLine *> *timed, NSArray<SGKaraokeLine *> *words, BOOL clean) {
     if (SGKaraokeLinesTiming(timed) != SGKaraokeTimingWords) return nil;
     NSMutableDictionary<NSString *, NSNumber *> *numbers = [NSMutableDictionary dictionary];
@@ -769,7 +866,7 @@ NSArray<SGKaraokeLine *> *SGLyricsJoinedLines(NSArray<SGKaraokeLine *> *timed, N
     for (SGKaraokeLine *line in timed) {
         NSDictionary *own = letters[@(row)];
         row += line.backing ? 2 : 1;
-        SGKaraokeLine *full = own ? rewrittenLine(line, own) : line;
+        SGKaraokeLine *full = own ? rewrittenLine(line, own, NO) : line;
         if (own) full.givenText = line.givenText;
         [joined addObject:full];
     }

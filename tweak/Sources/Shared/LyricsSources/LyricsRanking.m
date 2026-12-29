@@ -48,6 +48,13 @@ SGKaraokeTiming SGLyricsSheetTiming(NSArray<SGKaraokeLine *> *lines) {
     return quality(lines).timing;
 }
 
+BOOL SGLyricsTimingAllowed(NSString *key, SGKaraokeTiming timing) {
+    if ([key isEqualToString:SGImportedLRCKey]) return YES;
+    SGLyricsTypes allowed = SGLyricsSourceTypes(key);
+    if (allowed == SGLyricsTypesWords) return timing == SGKaraokeTimingWords;
+    return allowed != SGLyricsTypesSynced || timing != SGKaraokeTimingNone;
+}
+
 // Within a timing class, leave priority intact when at least three quarters of the sung lines have usable clocks.
 static BOOL healthyCoverage(SGSheetQuality sheet) {
     NSUInteger usable = sheet.timing == SGKaraokeTimingWords ? sheet.words : sheet.distinct;
@@ -188,14 +195,11 @@ static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsR
     NSArray<SGKaraokeLine *> *incomingLines = linesOf(fresh);
     NSArray<NSString *> *incomingTexts = pageOf(fresh);
     NSArray<NSNumber *> *incomingStarts = fresh.clean.starts ?: fresh.starts;
-    SGLyricsTypes allowed = SGLyricsSourceTypes(provider.key);
     SGSheetQuality candidate = quality(incomingLines);
     if (incomingLines.count && !candidate.sung && ![provider.key isEqual:SGImportedLRCKey]) return YES;
     SGKaraokeTiming timing = incomingLines.count ? candidate.timing
         : fresh.synced ? SGKaraokeTimingLine : SGKaraokeTimingNone;
-    if (![provider.key isEqualToString:SGImportedLRCKey] &&
-        ((allowed == SGLyricsTypesSynced && timing == SGKaraokeTimingNone) ||
-         (allowed == SGLyricsTypesWords && timing != SGKaraokeTimingWords))) return YES;
+    if (!SGLyricsTimingAllowed(provider.key, timing)) return YES;
     if (!walk.offline) SGLyricsNoteCredit(fresh);
     if (fresh.instrumental) {
         if (walk.concurrent) {

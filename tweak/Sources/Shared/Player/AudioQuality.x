@@ -195,10 +195,23 @@ static CGFloat panelTint(CGFloat lightness, BOOL contrast) {
 static CGFloat sg_panelTint = kPanelTintDark;
 static UIVisualEffect *(*sg_makePanelGlass)(void);
 static BOOL sg_clearMaterial;
+static UIMenu *(*sg_makeRedesignedMenu)(void);
+static NSString *(*sg_nextText)(void);
+static BOOL (*sg_fitsBeside)(UIView *unit, CGFloat width, CGFloat room);
+static void (*sg_registerChip)(UIView *unit, UIControl *chip);
 
 void SGAudioQualitySetRedesignedGlass(UIVisualEffect *(*makeEffect)(void), BOOL clearMaterial) {
     sg_makePanelGlass = makeEffect;
     sg_clearMaterial = clearMaterial;
+}
+
+void SGAudioQualitySetRedesignedMenu(UIMenu *(*makeMenu)(void), NSString *(*nextText)(void),
+                                     BOOL (*fitsBeside)(UIView *unit, CGFloat width, CGFloat room),
+                                     void (*registerChip)(UIView *unit, UIControl *chip)) {
+    sg_makeRedesignedMenu = makeMenu;
+    sg_nextText = nextText;
+    sg_fitsBeside = fitsBeside;
+    sg_registerChip = registerChip;
 }
 
 // The redesign's details on the listener's glass, rounded and with no arrow, dark whatever the system's style. The
@@ -441,9 +454,11 @@ static void checkDetails(void) {
 @end
 
 // Drawn rather than built of labels: a look that walks the time unit's labels (the native look's time font) leaves it be.
-@interface SGAudioQualityBadge : UIView
+@interface SGAudioQualityBadge : UIButton
 @property (nonatomic, readonly) SGAudioTier tier;
 @property (nonatomic, readonly) SGAudioQualityTransitionStatus status;
+@property (nonatomic, copy, readonly) NSString *overrideText;
+@property (nonatomic, readonly) BOOL menuUp;
 // The redesign's words and glyph (AudioQuality.h), set before the tier.
 @property (nonatomic) BOOL redesigned;
 // The redesign's ink, fill and whether plusL carries them, as it works them out from the backdrop behind the badge
@@ -456,6 +471,7 @@ static void checkDetails(void) {
 @property (nonatomic) BOOL shown;
 @property (nonatomic, strong) SGAudioQualityTap *tap;
 - (void)sg_open;
+- (CGFloat)widthForText:(NSString *)text;
 @end
 
 @implementation SGAudioQualityTap
@@ -509,13 +525,29 @@ static void checkDetails(void) {
     return YES;
 }
 
-- (void)showTier:(SGAudioTier)tier status:(SGAudioQualityTransitionStatus)status {
-    if (tier == _tier && status == _status) return;
+- (void)showTier:(SGAudioTier)tier status:(SGAudioQualityTransitionStatus)status overrideText:(NSString *)overrideText {
+    BOOL sameOverride = overrideText == _overrideText || [overrideText isEqualToString:_overrideText];
+    BOOL wantsMenu = _redesigned && !status && sg_makeRedesignedMenu != NULL;
+    if (tier == _tier && status == _status && sameOverride && (self.showsMenuAsPrimaryAction == wantsMenu)) return;
     _tier = tier;
     _status = status;
-    _tap.enabled = !status;
-    self.accessibilityTraits = status ? UIAccessibilityTraitStaticText : UIAccessibilityTraitButton;
-    self.accessibilityHint = status ? nil : SGL(@"player.audio_quality.hint", @"Shows the details");
+    _overrideText = [overrideText copy];
+    if (wantsMenu) {
+        self.userInteractionEnabled = YES;
+        if (!self.menu) self.menu = sg_makeRedesignedMenu();
+        self.showsMenuAsPrimaryAction = YES;
+        self.preferredMenuElementOrder = UIContextMenuConfigurationElementOrderFixed;
+        _tap.enabled = NO;
+        self.accessibilityTraits = UIAccessibilityTraitButton;
+        self.accessibilityHint = SGL(@"player.audio_quality.menu.hint", @"Opens a menu to change it");
+    } else {
+        self.userInteractionEnabled = NO;
+        self.menu = nil;
+        self.showsMenuAsPrimaryAction = NO;
+        _tap.enabled = !status;
+        self.accessibilityTraits = status ? UIAccessibilityTraitStaticText : UIAccessibilityTraitButton;
+        self.accessibilityHint = status ? nil : SGL(@"player.audio_quality.hint", @"Shows the details");
+    }
     if (status == SGAudioQualityTransitionStatusMixing)
         self.accessibilityLabel = SGL(@"player.automix.mixing.accessibility", @"Mixing into the next song");
     else if (status == SGAudioQualityTransitionStatusCrossfading)
@@ -528,10 +560,19 @@ static void checkDetails(void) {
 - (NSString *)text {
     if (_status == SGAudioQualityTransitionStatusMixing) return SGL(@"player.automix.mixing", @"Mixing");
     if (_status == SGAudioQualityTransitionStatusCrossfading) return SGL(@"player.automix.crossfading", @"Crossfading");
+    if (_redesigned && _overrideText.length) return _overrideText;
     return _redesigned ? SGAudioTierBadgeName(_tier) : SGAudioTierName(_tier);
 }
 
-- (UIFont *)font {
+- (CGFloat)widthForText:(NSString *)text {
+    UIFont *font = self.badgeFont;
+    UIImage *glyph = [self glyphIn:font];
+    CGFloat textWidth = [text ?: @"" sizeWithAttributes:@{NSFontAttributeName: font}].width;
+    CGFloat glyphWidth = glyph ? glyph.size.width + kGlyphGap : 0;
+    return ceil(2 * kPadX + glyphWidth + textWidth);
+}
+
+- (UIFont *)badgeFont {
     UIFontWeight weight = UIFontWeightSemibold;
     return [[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2] scaledFontForFont:[UIFont systemFontOfSize:kFontSize weight:weight]
                                                                        maximumPointSize:kFontMax compatibleWithTraitCollection:self.traitCollection];
@@ -573,7 +614,7 @@ static void checkDetails(void) {
 }
 
 - (CGSize)sizeThatFits:(CGSize)size {
-    UIFont *font = self.font;
+    UIFont *font = self.badgeFont;
     UIImage *glyph = [self glyphIn:font];
     CGFloat text = [self.text ?: @"" sizeWithAttributes:@{NSFontAttributeName: font}].width;
     CGFloat glyphWidth = glyph ? glyph.size.width + kGlyphGap : 0;
@@ -588,8 +629,11 @@ static void checkDetails(void) {
     UITraitCollection *traits = self.traitCollection;
     BOOL lit = self.lit;
     CGContextRef context = UIGraphicsGetCurrentContext();
-    UIColor *ink = lit ? (_inkColor ?: [UIColor colorWithWhite:1 alpha:kRedesignInkLight]) : [UIColor.secondaryLabelColor resolvedColorWithTraitCollection:traits];
-    UIColor *fill = lit ? (_fillColor ?: [UIColor colorWithWhite:1 alpha:kRedesignFillLight]) : [UIColor.quaternaryLabelColor resolvedColorWithTraitCollection:traits];
+    UIColor *ink = lit ? (_inkColor ?: [UIColor colorWithWhite:1 alpha:kRedesignInkLight])
+                       : (_redesigned ? UIColor.whiteColor : [UIColor.secondaryLabelColor resolvedColorWithTraitCollection:traits]);
+    UIColor *fill = lit ? (_fillColor ?: [UIColor colorWithWhite:1 alpha:kRedesignFillLight])
+                        : (_redesigned ? [UIColor colorWithWhite:1 alpha:0.28] : [UIColor.quaternaryLabelColor resolvedColorWithTraitCollection:traits]);
+    if (_redesigned && self.highlighted) ink = [ink colorWithAlphaComponent:CGColorGetAlpha(ink.CGColor) * 0.5];
     [fill setFill];
     if (_redesigned) {
         // Circular corners: the Music app's edge follows a circle's, not UIBezierPath's continuous curve.
@@ -605,7 +649,7 @@ static void checkDetails(void) {
     CGBlendMode inkBlend = self.adds ? kCGBlendModePlusLighter : kCGBlendModeNormal;
     CGContextSetBlendMode(context, inkBlend);
 
-    UIFont *font = self.font;
+    UIFont *font = self.badgeFont;
     NSString *text = self.text ?: @"";
     NSDictionary *attributes = @{NSFontAttributeName: font, NSForegroundColorAttributeName: ink};
     CGSize textSize = [text sizeWithAttributes:attributes];
@@ -623,7 +667,36 @@ static void checkDetails(void) {
 }
 
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    if (_redesigned && self.showsMenuAsPrimaryAction) {
+        return CGRectContainsPoint(UIEdgeInsetsInsetRect(self.bounds, UIEdgeInsetsMake(-1, -4, -23, -4)), point);
+    }
     return CGRectContainsPoint(CGRectInset(self.bounds, -kTouchOutset, -kTouchOutset), point);
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    if (highlighted == self.highlighted) return;
+    [super setHighlighted:highlighted];
+    if (_redesigned) [self setNeedsDisplay];
+}
+
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+    willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration
+    animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [super contextMenuInteraction:interaction willDisplayMenuForConfiguration:configuration animator:animator];
+    _menuUp = YES;
+    SGLog(@"redesign player: the quality menu opens");
+}
+
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+    willEndForConfiguration:(UIContextMenuConfiguration *)configuration
+    animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [super contextMenuInteraction:interaction willEndForConfiguration:configuration animator:animator];
+    void (^closed)(void) = ^{
+        self->_menuUp = NO;
+        [self.superview setNeedsLayout];
+    };
+    if (animator) [animator addCompletion:closed];
+    else closed();
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
@@ -719,6 +792,7 @@ static void placeBadge(UIView *unit, BOOL redesigned, CGFloat timesDrop) {
         return;
     }
     SGAudioQualityBadge *badge = objc_getAssociatedObject(unit, &kBadgeKey);
+    if (badge.menuUp) return;
     SGAudioTier tier = sg_status ? SGAudioTierNone : sg_shown.tier;
     BOOL hasText = sg_status || tier != SGAudioTierNone;
     if (!badge && !hasText) return;
@@ -741,8 +815,9 @@ static void placeBadge(UIView *unit, BOOL redesigned, CGFloat timesDrop) {
         [units addGestureRecognizer:badge.tap];
     }
 
+    if (redesigned && sg_registerChip) sg_registerChip(unit, badge);
+
     BOOL wasShown = badge.alpha > 0;
-    BOOL retitled = sg_status != badge.status || tier != badge.tier;
     // The redesign's iPad player keeps this time row when it turns (PlayerLyrics.x's control column or the single
     // one), so there its times and their room decide; the native look and a phone's landscape screens hide it.
     BOOL rowTurns = redesigned && unit.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad;
@@ -753,8 +828,21 @@ static void placeBadge(UIView *unit, BOOL redesigned, CGFloat timesDrop) {
         // Under the middle of the bar, whose ends the two times line up with.
         CGFloat middle = (CGRectGetMinX(leading) + CGRectGetMaxX(trailing)) / 2;
         CGFloat room = 2 * MIN(middle - CGRectGetMaxX(leading), CGRectGetMinX(trailing) - middle) - 2 * kTimeGap;
+        NSString *overrideText = nil;
+        if (redesigned && !sg_status && sg_nextText) {
+            NSString *next = sg_nextText();
+            if (next.length) {
+                CGFloat normalWidth = [badge widthForText:SGAudioTierBadgeName(tier)];
+                CGFloat nextWidth = [badge widthForText:next];
+                if (nextWidth <= room && (!sg_fitsBeside || sg_fitsBeside(unit, nextWidth, room) || !sg_fitsBeside(unit, normalWidth, room))) {
+                    overrideText = next;
+                }
+            }
+        }
+        BOOL sameOverride = overrideText == badge.overrideText || [overrideText isEqualToString:badge.overrideText];
+        BOOL retitled = sg_status != badge.status || tier != badge.tier || !sameOverride;
         void (^retitle)(void) = ^{
-            [badge showTier:tier status:sg_status];
+            [badge showTier:tier status:sg_status overrideText:overrideText];
             CGSize size = [badge sizeThatFits:CGSizeZero];
             badge.bounds = CGRectMake(0, 0, size.width, size.height);
         };
@@ -773,7 +861,7 @@ static void placeBadge(UIView *unit, BOOL redesigned, CGFloat timesDrop) {
             // the screen's pixels.
             CGFloat scale = unit.window.screen.scale ?: UIScreen.mainScreen.scale;
             CGFloat baseline = CGRectGetMinY(a) + [takeLabel convertPoint:CGPointZero toView:take].y + baselineFromTop(takeLabel) + timesDrop;
-            UIFont *font = badge.font;
+            UIFont *font = badge.badgeFont;
             CGFloat textBaseline = size.height / 2 - font.lineHeight / 2 + font.ascender;
             origin = CGPointMake(onPixels(middle - size.width / 2, scale), onPixels(baseline - textBaseline, scale));
         } else {
@@ -822,6 +910,18 @@ CGFloat SGAudioQualityStandardFill(void) {
 UIView *SGAudioQualityShownBadge(UIView *unit) {
     SGAudioQualityBadge *badge = objc_getAssociatedObject(unit, &kBadgeKey);
     return badge.superview == unit && badgeShown(badge) ? badge : nil;
+}
+
+SGAudioTier SGAudioQualityCurrentTier(void) {
+    return sg_shown.tier;
+}
+
+void SGAudioQualityRefresh(void) {
+    if (!qualityAppIsActive()) {
+        sg_presentationDirty = YES;
+        return;
+    }
+    for (UIView *unit in sg_units.allObjects) [unit setNeedsLayout];
 }
 
 static SGAudioQualityWatcher *sg_watcher;

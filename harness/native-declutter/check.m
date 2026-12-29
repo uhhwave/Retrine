@@ -19,16 +19,16 @@
 @implementation FirstMarker @end
 @interface SecondMarker : UIView @end
 @implementation SecondMarker @end
+@interface UnvisitedBranch : UIView @end
+@implementation UnvisitedBranch
+- (NSArray *)subviews { HARNESS_FAIL(@"visited a branch after a decisive marker"); }
+@end
 
 static NSDictionary<NSString *, NSNumber *> *switches;
 #include "album-rules.inc"
 BOOL SGHidden(NSString *key) { return [switches[key] boolValue]; }
 BOOL SGClassNamed(Class cls, NSString *marker) {
     return [NSStringFromClass(cls) containsString:marker];
-}
-void SGForEachView(UIView *view, void (^visit)(UIView *)) {
-    visit(view);
-    for (UIView *child in view.subviews) SGForEachView(child, visit);
 }
 
 static NSUInteger checks;
@@ -121,19 +121,27 @@ int main(void) {
         nested.layout = ^{ weakNested.subviews = @[[FirstMarker new]]; };
         cell.subviews = @[nested];
         check([hiddenMarker(cell, markers) isEqual:@"first"], @"nested layout publishes children before they are classified");
+        nested.subviews = @[];
+        cell.subviews = @[[SecondMarker new], nested];
+        switches = @{@"first": @YES, @"second": @YES};
         nested.layout = ^{
             switches = @{@"first": @NO, @"second": @YES};
             weakNested.subviews = @[[FirstMarker new], [SecondMarker new]];
         };
-        check([hiddenMarker(cell, markers) isEqual:@"first"], @"switch snapshot survives changes during nested layout");
+        check([hiddenMarker(cell, markers) isEqual:@"first"], @"a higher priority lazy marker wins with the original switch snapshot");
 
         __block BOOL laidOut = NO;
         nested.layout = ^{ laidOut = YES; };
-        cell.subviews = @[[FirstMarker new], nested];
+        nested.subviews = @[];
+        cell.subviews = @[[FirstMarker new], [UnvisitedBranch new], nested];
         switches = @{@"first": @YES};
-        hiddenMarker(cell, markers);
-        check(laidOut, @"nested layout still runs after the highest-priority match");
-        laidOut = NO;
+        check([hiddenMarker(cell, markers) isEqual:@"first"] && !laidOut, @"first rule terminates traversal");
+        switches = @{@"second": @YES};
+        cell.subviews = @[nested, [SecondMarker new], [UnvisitedBranch new]];
+        check([hiddenMarker(cell, markers) isEqual:@"second"] && !laidOut, @"lowest enabled rule settles the scan before nested layout");
+        nested.subviews = @[[SecondMarker new]];
+        cell.subviews = @[nested];
+        check([hiddenMarker(cell, markers) isEqual:@"second"] && !laidOut, @"existing nested content is visible without layout");
         hiddenMarker(nested, markers);
         check(!laidOut, @"the root collection is not laid out by classification");
         NSLog(@"PASS native declutter: %lu checks", (unsigned long)checks);

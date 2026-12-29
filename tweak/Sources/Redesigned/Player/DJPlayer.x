@@ -158,6 +158,8 @@ static void placeSlots(UIView *host) {
         CGFloat from = untransformedX(connectHolder, glyph, CGPointMake(CGRectGetMidX(glyph.bounds), CGRectGetMidY(glyph.bounds)));
         placeHolder(connectHolder, from, slot(1), 1);
     }
+    CGFloat spacing = width * (relocated ? kRelocatedSlots[1] - kRelocatedSlots[0] : kSlots[1] - kSlots[0]);
+    SGRPlayerPlaceDeviceName(host, glyph, spacing);
     if (parts.queue && !CGPointEqualToPoint(parts.queue.center, queueAt)) parts.queue.center = queueAt;
 
     // Connect's view reaches a long way to the right of its glyph, and the share holder sits under the button,

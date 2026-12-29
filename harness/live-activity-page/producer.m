@@ -46,6 +46,7 @@ static NSString *sentTitle;
 @implementation SGLiveActivityBridge
 + (BOOL)isShowing { return showing; }
 + (NSString *)showingID { return showing ? @"card" : nil; }
++ (BOOL)mayBeLeft { return YES; }
 + (BOOL)canStart { return YES; }
 + (NSDate *)startedAtFor:(NSString *)identifier { return started; }
 + (void)end { Check(NSThread.isMainThread); ends++; showing = NO; }
@@ -71,23 +72,34 @@ static NSString *sentTitle;
 }
 @end
 
+static NSArray *upcoming;
+static SPTPlayerTrack *skippedTo;
 @interface Report : NSObject
 @property(nonatomic) Report *track;
 @property(nonatomic) NSString *trackTitle, *URI;
 @property(nonatomic) BOOL isPaused, isPlaying, isLoading;
+@property(nonatomic) double position, positionAsOfTimestamp;
 @end
 @implementation Report
 - (double)playbackSpeed { return 1; }
 - (NSString *)artistName { return @"Artist"; }
+- (id)state { return self; }
+- (id)skipToNextTrackWithOptions:(id)options track:(SPTPlayerTrack *)track {
+    skippedTo = track;
+    return nil;
+}
 @end
 static Report *state;
 static id<SGPlayerStateObserver> observer;
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> value) { observer = value; }
 SPTPlayerState *SGPlayerState(void) { return (id)state; }
 NSString *SGURIString(id uri) { return uri; }
-NSArray *SGPlayerUpcomingTracks(SPTPlayerState *s, NSUInteger limit) { return @[]; }
+NSArray *SGPlayerUpcomingTracks(SPTPlayerState *s, NSUInteger limit) { return upcoming ?: @[]; }
 id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options) { return nil; }
 id SGKaraokePlayer(void) { return nil; }
+id SGPlayer(void) { return upcoming ? state : nil; }
+SGShownTrack *SGShownTrackNow(void) { return nil; }
+void SGShownTrackArtwork(SGShownTrack *track, void (^done)(UIImage *)) { done(nil); }
 NSString *SGKaraokePlayingTrack(void) { return nil; }
 NSInteger SGKaraokePositionMs(void) { return -1; }
 NSInteger SGKaraokeDelayMs(void) { return 0; }
@@ -98,6 +110,7 @@ NSArray *SGKaraokeLinesForTrack(NSString *track) { return nil; }
 SGKaraokeTiming SGKaraokePublishedTiming(NSArray *lines) { return SGKaraokeTimingNone; }
 NSInteger SGKaraokePublishedLead(NSArray *lines, NSInteger position, NSInteger *ms) { *ms = -1; return -1; }
 NSString *SGKaraokeLineText(SGKaraokeLine *line) { return @""; }
+NSInteger SGKaraokeSungEnd(SGKaraokeLine *line) { return line.end; }
 NSString *SGLyricsShownTranslation(SGKaraokeLine *line) { return nil; }
 SGKaraokeLine *SGLyricsShownLine(NSString *track, NSArray *lines, NSInteger index, SGKaraokeLine **under) { return nil; }
 NSString *SGLyricsShownLineTag(void) { return @""; }
@@ -155,6 +168,30 @@ static void advance(NSTimeInterval seconds) {
     Check(due == now + seconds);
     now = due;
     fire();
+}
+static id tapQueue(NSNumber *offset) {
+    skippedTo = nil;
+    NSMutableDictionary *reply = [NSMutableDictionary dictionary];
+    NSMutableDictionary *info = [@{@"reply": reply} mutableCopy];
+    info[@"offset"] = offset;
+    [NSNotificationCenter.defaultCenter postNotificationName:@"SGLiveActivityPlay" object:@"spotify:track:a" userInfo:info];
+    Check([reply[@"said"] isEqual:@""]);
+    return skippedTo;
+}
+static void checkQueueTaps(void) {
+    Report *first = [Report new], *middle = [Report new], *last = [Report new];
+    first.URI = last.URI = @"spotify:track:a";
+    middle.URI = @"spotify:track:b";
+    upcoming = @[first, middle, last];
+    Check(tapQueue(@2) == last);
+    Check(tapQueue(nil) == first);
+    Check(tapQueue(@1) == first);
+    upcoming = @[middle, last];
+    Check(tapQueue(@2) == last);
+    Check(tapQueue(@(-1)) == last);
+    upcoming = @[middle];
+    Check(tapQueue(@0) == nil);
+    upcoming = nil;
 }
 static void rejectedUpdate(UIApplicationState mode, NSTimeInterval window) {
     app.applicationState = mode;
@@ -276,6 +313,7 @@ int main(void) {
         Check(showing && ends == beforeGap);
         advance(10);
         Check(!showing && ends == beforeGap + 1 && isinf(due));
+        checkQueueTaps();
         SGSetLiveActivityEnabled(NO);
         puts("PASS live activity producer: exit, playback, retries and deadlines");
     }

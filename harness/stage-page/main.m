@@ -28,7 +28,11 @@
 #import "Settings/SGPageStyle.h"
 #import "Shared/Player/SGLastTrack.h"
 #import "Shared/Sing/Sing.h"
+#import "Shared/Sing/SGSingCache.h"
+#import "Redesigned/Player/PlayerSingStagePanel.h"
 #import "../harness-wait.h"
+
+extern int sg_stageShownCount;
 
 extern CMAuthorizationStatus sg_motionAllowed;
 extern SGSingState sg_singState;
@@ -45,6 +49,62 @@ extern long long sg_otherBytes;
 static void findViews(UIView *root, Class kind, NSMutableArray *found) {
     if ([root isKindOfClass:kind]) [found addObject:root];
     for (UIView *sub in root.subviews) findViews(sub, kind, found);
+}
+
+static void checkMixBar(SGStageView *stage, NSUInteger parts) {
+    [stage layoutIfNeeded];
+    NSMutableArray<NSValue *> *occupied = [NSMutableArray array];
+    for (NSString *key in @[@"stage", @"caption", @"back"]) {
+        UIView *view = [stage valueForKey:key];
+        if (!view.hidden) [occupied addObject:[NSValue valueWithCGRect:view.frame]];
+    }
+    NSUInteger visible = 0;
+    for (UIView *mark in [stage valueForKey:@"marks"]) {
+        UIButton *mute = [mark valueForKey:@"mute"], *solo = [mark valueForKey:@"solo"];
+        UILabel *title = [mark valueForKey:@"mixTitle"];
+        HARNESS_CHECK(mute.hidden == mark.hidden && solo.hidden == mark.hidden && title.hidden == mark.hidden);
+        if (mark.hidden) continue;
+        ++visible;
+        HARNESS_CHECK([title.text isEqual:mark.accessibilityLabel] && CGRectContainsRect(stage.bounds, title.frame));
+        for (NSValue *rect in occupied) HARNESS_CHECK(!CGRectIntersectsRect(rect.CGRectValue, title.frame));
+        [occupied addObject:[NSValue valueWithCGRect:title.frame]];
+        for (UIButton *button in @[mute, solo]) {
+            HARNESS_CHECK(button.enabled && button.alpha == 1 && button.accessibilityLabel.length);
+            HARNESS_CHECK(button.frame.size.width >= 30 && button.frame.size.height >= 44);
+            HARNESS_CHECK(CGRectContainsRect(stage.bounds, button.frame));
+            for (NSValue *rect in occupied) HARNESS_CHECK(!CGRectIntersectsRect(rect.CGRectValue, button.frame));
+            [occupied addObject:[NSValue valueWithCGRect:button.frame]];
+            HARNESS_CHECK([stage hitTest:button.center withEvent:nil] == button);
+        }
+        SGStagePlace place = (SGStagePlace)[[mark valueForKey:@"place"] integerValue];
+        [mute sendActionsForControlEvents:UIControlEventTouchUpInside];
+        HARNESS_CHECK(mute.selected && SGStageMuted(place) && mark.alpha < 1);
+        [solo sendActionsForControlEvents:UIControlEventTouchUpInside];
+        HARNESS_CHECK(!mute.selected && solo.selected && SGStageSoloed(place) && mark.alpha == 1);
+        for (UIView *other in [stage valueForKey:@"marks"])
+            if (other != mark && !other.hidden) HARNESS_CHECK(other.alpha < 1);
+        [solo sendActionsForControlEvents:UIControlEventTouchUpInside];
+        HARNESS_CHECK(!SGStageSoloed(place));
+    }
+    HARNESS_CHECK(visible == parts);
+}
+
+static void checkMixActions(UIView *mark) {
+    NSString *initial = mark.accessibilityValue;
+    SGStagePlace place = (SGStagePlace)[[mark valueForKey:@"place"] integerValue];
+    UIAccessibilityCustomAction *mute = nil, *solo = nil;
+    for (UIAccessibilityCustomAction *action in mark.accessibilityCustomActions) {
+        if ([action.name isEqual:[NSString stringWithFormat:SGL(@"player.mixer.mute_format", @"Mute %@"), mark.accessibilityLabel]]) mute = action;
+        if ([action.name isEqual:[NSString stringWithFormat:SGL(@"player.mixer.solo_format", @"Solo %@"), mark.accessibilityLabel]]) solo = action;
+    }
+    HARNESS_CHECK(mute && solo);
+    if (!SGStageOn()) {
+        HARNESS_CHECK(!mute.actionHandler(mute) && !solo.actionHandler(solo));
+        return;
+    }
+    HARNESS_CHECK(mute.actionHandler(mute) && SGStageMuted(place) && [mark.accessibilityValue containsString:SGL(@"settings.stage.muted", @"Muted")]);
+    HARNESS_CHECK(solo.actionHandler(solo) && SGStageSoloed(place) && [mark.accessibilityValue containsString:SGL(@"settings.stage.solo", @"Solo")]);
+    HARNESS_CHECK(solo.actionHandler(solo) && [mark.accessibilityValue isEqual:initial]);
 }
 
 // The Sing card's lines read every frame: where one tenth of the song is on screen (its place in the levels drawn,
@@ -109,7 +169,7 @@ static double linear(double c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.05
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
     if (![args containsObject:@"keep"]) {
         for (NSString *key in store.dictionaryRepresentation.allKeys) {
-            if ([key hasPrefix:@"spotifyglass.sing"]) [store removeObjectForKey:key];
+            if ([key hasPrefix:@"spotifyglass.sing"] || [key hasPrefix:@"retrine.sing.stage."]) [store removeObjectForKey:key];
         }
     }
     CGFloat width = 0;
@@ -164,6 +224,7 @@ static double linear(double c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.05
     CGRect screen = UIScreen.mainScreen.bounds;
     self.window = [[UIWindow alloc] initWithFrame:width > 0 ? CGRectMake((screen.size.width - width) / 2, 0, width, screen.size.height) : screen];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.window.traitOverrides.displayScale = 2;
     self.nav = [[UINavigationController alloc] initWithRootViewController:SGSingSettingsPage()];
     self.window.rootViewController = self.nav;
     [self.window makeKeyAndVisible];
@@ -195,27 +256,88 @@ static double linear(double c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.05
                 NSMutableArray *marks = [NSMutableArray array];
                 findViews(sheet.view, NSClassFromString(@"SGStageMark"), marks);
                 HARNESS_CHECK([[marks filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"hidden == NO"]] count] == 4);
+                [sheet.view layoutIfNeeded];
+                SGStageView *stage = [sheet.topViewController valueForKey:@"stage"];
+                checkMixBar(stage, 4);
+                checkMixActions(marks.firstObject);
+                SGToggleStageMute(SGStageVoice);
+                UIButton *back = [stage valueForKey:@"back"];
+                HARNESS_CHECK(back.alpha == 1);
+                [back sendActionsForControlEvents:UIControlEventTouchUpInside];
+                HARNESS_CHECK(!SGStageMuted(SGStageVoice) && back.alpha == 0);
+                SGSetStageOn(NO);
+                [stage refresh];
+                checkMixActions(marks.firstObject);
+                HARNESS_CHECK(![[marks.firstObject valueForKey:@"mute"] isEnabled] && ![[marks.firstObject valueForKey:@"solo"] isEnabled]);
+                SGSetStageOn(YES);
+                [stage refresh];
+                for (NSNumber *width in @[@320, @390, @768]) {
+                    for (NSNumber *style in @[@(UIUserInterfaceStyleLight), @(UIUserInterfaceStyleDark)]) {
+                        SGStageView *sample = [SGStageView new];
+                        sample.overrideUserInterfaceStyle = style.integerValue;
+                        sample.traitOverrides.displayScale = 2;
+                        sample.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryAccessibilityExtraExtraLarge;
+                        sample.frame = (CGRect){CGPointZero, [sample sizeThatFits:CGSizeMake(width.doubleValue, CGFLOAT_MAX)]};
+                        checkMixBar(sample, 4);
+                    }
+                }
                 SGModRow *source = nil, *reverb = nil, *echo = nil;
+                NSMutableArray<SGModRow *> *slots = [NSMutableArray array];
+                NSMutableDictionary<NSString *, SGModRow *> *levels = [NSMutableDictionary dictionary];
                 for (SGModSection *section in ((SGModPage *)sheet.topViewController).sections) {
                     for (SGModRow *row in section.rows) {
                         if ([row.searchIdentifier isEqual:SGKeyStageBands]) source = row;
                         if ([row.searchIdentifier isEqual:SGKeyStageReverb]) reverb = row;
                         if ([row.searchIdentifier isEqual:SGKeyStageRoom]) echo = row;
+                        if ([row.searchIdentifier hasPrefix:@"retrine.sing.stage.preset."]) [slots addObject:row];
+                        if ([row.searchIdentifier hasSuffix:@".gain"]) levels[row.searchIdentifier] = row;
                     }
                 }
                 HARNESS_CHECK(source && source.menu.count == 2 && reverb && echo);
+                SGModRow *voice = levels[@"retrine.sing.stage.voice.gain"], *band = levels[@"retrine.sing.stage.band.gain"];
+                SGModRow *drums = levels[@"retrine.sing.stage.drums.gain"], *bass = levels[@"retrine.sing.stage.bass.gain"];
+                SGModRow *other = levels[@"retrine.sing.stage.other.gain"];
+                HARNESS_CHECK(voice && band && drums && bass && other);
+                for (SGModRow *level in levels.allValues) {
+                    HARNESS_CHECK(level.minimum == 0 && level.maximum == 200 && [level.neutral isEqual:@100]);
+                    HARNESS_CHECK([level.waitsOn isEqual:SGKeyStage] && level.number() == 100);
+                }
+                HARNESS_CHECK(voice.visible() && drums.visible() && bass.visible() && other.visible() && !band.visible());
+                drums.setNumber(150);
+                HARNESS_CHECK(SGStageGainOf(SGStageDrums) == 1.5f && drums.number() == 150);
+                SGSetSingChosenModel(SGSingModelFull);
+                HARNESS_CHECK(voice.visible() && band.visible() && !drums.visible() && !bass.visible() && !other.visible());
+                band.setNumber(75);
+                HARNESS_CHECK(SGStageGainOf(SGStageBand) == .75f && band.number() == 75);
                 source.chosen(1);
                 HARNESS_CHECK(SGHidden(SGKeyStageBands));
+                HARNESS_CHECK(voice.visible() && drums.visible() && bass.visible() && other.visible() && !band.visible());
+                HARNESS_CHECK(drums.number() == 150 && other.number() == 100);
+                SGSetSingChosenModel(SGSingModelCombined);
                 reverb.setNumber(75);
                 echo.setNumber(25);
                 HARNESS_CHECK(reverb.number() == 75 && echo.number() == 25);
                 source.chosen(0);
                 HARNESS_CHECK(!SGHidden(SGKeyStageBands) && SGStageOn());
-                [self.nav dismissViewControllerAnimated:NO completion:^{
-                    HARNESS_CHECK(!self.nav.presentedViewController);
-                    puts("PASS Stage page navigation and Combined placement");
-                    exit(0);
-                }];
+                HARNESS_CHECK(slots.count == 3 && slots[1].action);
+                SGSaveStagePreset(1, @"Desk");
+                HARNESS_CHECK([slots[1].value() containsString:@"Desk"]);
+                slots[1].action();
+                HarnessWhen(@"Stage slot editor", ^BOOL {
+                    return sheet.presentedViewController.view.window && !sheet.presentedViewController.isBeingPresented;
+                }, ^{
+                    UIAlertController *alert = (id)sheet.presentedViewController;
+                    HARNESS_CHECK([alert isKindOfClass:UIAlertController.class] && [alert.textFields.firstObject.text isEqual:@"Desk"]);
+                    NSArray *commands = [alert.actions valueForKey:@"title"];
+                    HARNESS_CHECK([commands containsObject:SGL(@"settings.stage.preset.apply", @"Apply")] &&
+                                  [commands containsObject:SGL(@"settings.stage.preset.save", @"Save current layout")] &&
+                                  [commands containsObject:SGL(@"common.delete", @"Delete")]);
+                    [self.nav dismissViewControllerAnimated:NO completion:^{
+                        HARNESS_CHECK(!self.nav.presentedViewController);
+                        puts("PASS Stage page navigation and Combined placement");
+                        exit(0);
+                    }];
+                });
             });
         });
         return YES;
@@ -325,9 +447,11 @@ static double linear(double c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.05
             [mark accessibilityDecrement];
             [said addObject:mark.accessibilityValue];
             for (UIAccessibilityCustomAction *each in mark.accessibilityCustomActions) {
+                if ([each.name isEqual:[[mark valueForKey:@"mute"] accessibilityLabel]] || [each.name isEqual:[[mark valueForKey:@"solo"] accessibilityLabel]]) continue;
                 each.actionHandler(each);
                 [said addObject:[NSString stringWithFormat:@"%@: %@", each.name, mark.accessibilityValue]];
             }
+            checkMixActions(mark);
             NSLog(@"[harness] %@ (%@): %@", mark.accessibilityLabel, mark.accessibilityTraits & UIAccessibilityTraitAdjustable ? @"adjustable" : @"not adjustable", [said componentsJoinedByString:@" | "]);
         }
     } else if ([verb isEqualToString:@"loud"]) {
@@ -398,6 +522,167 @@ static double linear(double c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.05
         });
     } else if ([verb isEqualToString:@"pop"]) {
         [self.nav popViewControllerAnimated:YES];
+    } else if ([verb isEqualToString:@"m9panel"]) {
+        // Exercise Saved Karaoke subpage + SGRPlayerSingStagePanelView at portrait (390x460) and compact landscape (340x185).
+        NSURL *tmpCache = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+        SGSingCacheUse(tmpCache, 500LL * 1000 * 1000);
+        SGSingCacheOpenWithMetadata(@"spotify:track:m9ui", @"UI Track", @"UI Artist", @"m9model", @"Instruments", 3, nil, YES, YES, ^(SGSingSong *song) {
+            static uint8_t p[16 * kSGSingPrintBytes], m[16 * kSGSingMaskBands * 2 * 3];
+            [song addFrames:16 from:0 to:[song addSegmentAt:0] prints:p masks:m];
+            [song flush];
+            SGSingCacheWait();
+            HARNESS_CHECK(SGSingCacheEntries().count == 1);
+
+            // 1. Saved Karaoke subpage (live self.nav Karaoke page -> Saved Karaoke row).
+            UITableView *singTable = ((UITableViewController *)self.nav.topViewController).tableView;
+            NSIndexPath *target = nil;
+            for (NSInteger section = 0; section < singTable.numberOfSections; section++) {
+                for (NSInteger row = 0; row < [singTable numberOfRowsInSection:section]; row++) {
+                    NSIndexPath *path = [NSIndexPath indexPathForRow:row inSection:section];
+                    UITableViewCell *cell = [singTable.dataSource tableView:singTable cellForRowAtIndexPath:path];
+                    NSMutableArray<UILabel *> *labels = [NSMutableArray array];
+                    findViews(cell.contentView, UILabel.class, labels);
+                    for (UILabel *label in labels) {
+                        if ([label.text isEqualToString:SGL(@"settings.karaoke.saved.title", @"Saved Karaoke")]) target = path;
+                    }
+                }
+            }
+            HARNESS_CHECK(target);
+            [singTable.delegate tableView:singTable didSelectRowAtIndexPath:target];
+            HarnessWhen(@"Saved Karaoke sheet", ^BOOL {
+                return self.nav.presentedViewController.view.window && !self.nav.presentedViewController.isBeingPresented;
+            }, ^{
+                UINavigationController *sheet = (id)self.nav.presentedViewController;
+                HARNESS_CHECK([sheet isKindOfClass:UINavigationController.class]);
+                UIViewController *savedVC = sheet.topViewController;
+                [savedVC.view layoutIfNeeded];
+                UITableView *savedTable = ((UITableViewController *)savedVC).tableView;
+                HARNESS_CHECK(savedTable.numberOfSections == 3 && [savedTable numberOfRowsInSection:0] == 3 && [savedTable numberOfRowsInSection:1] == 1);
+                [self.nav dismissViewControllerAnimated:NO completion:^{
+                    HARNESS_CHECK(!self.nav.presentedViewController);
+
+                    // 2. SGRPlayerSingStagePanelView at portrait (390x460) and compact landscape (340x185).
+                sg_stageShownCount = 0;
+                SGSetSingOn(YES);
+                SGSetStageOn(YES);
+                for (int modelMode = 0; modelMode < 2; modelMode++) {
+                    SGSetSingChosenModel(modelMode == 0 ? SGSingModelStems : SGSingModelFull);
+                    CGSize sizes[2] = {CGSizeMake(390, 460), CGSizeMake(340, 185)};
+                    for (int sz = 0; sz < 2; sz++) {
+                        UIViewController *vc = [[NSClassFromString(@"SGRSingStageController") alloc] init];
+                        vc.view.frame = (CGRect){CGPointZero, sizes[sz]};
+                        [self.window addSubview:vc.view];
+                        [vc viewWillAppear:NO];
+                        [vc.view layoutIfNeeded];
+                        SGRPlayerSingStagePanelView *panel = [vc valueForKey:@"panel"];
+                        UIScrollView *mixerScroll = [panel valueForKey:@"mixerScroll"];
+                        NSArray<UIView *> *strips = [panel valueForKey:@"strips"];
+                        UIView *banner = [panel valueForKey:@"voiceOnlyBanner"];
+                        UIButton *mixerReset = [panel valueForKey:@"mixerReset"];
+                        HARNESS_CHECK(mixerReset && mixerReset.frame.size.width > 0 && mixerReset.frame.size.height > 0);
+                        CGRect resetInPanel = [mixerReset convertRect:mixerReset.bounds toView:panel];
+                        HARNESS_CHECK(CGRectContainsRect(CGRectInset(panel.bounds, -1, -1), resetInPanel));
+                        HARNESS_CHECK(mixerScroll.contentSize.height >= mixerScroll.bounds.size.height - 1);
+                        CGRect scrollContent = CGRectMake(-1, -1, mixerScroll.contentSize.width + 2, mixerScroll.contentSize.height + 2);
+                        UIButton *guitarMute = nil, *pianoSolo = nil, *vocalsMute = nil, *vocalsSolo = nil;
+                        for (UIView *strip in strips) {
+                            if (strip.hidden) continue;
+                            HARNESS_CHECK(CGRectGetMaxY(strip.frame) <= mixerScroll.contentSize.height + 1);
+                            if (!banner.hidden) HARNESS_CHECK(!CGRectIntersectsRect(strip.frame, banner.frame));
+                            UIButton *muteBtn = [strip valueForKey:@"muteButton"];
+                            UIButton *soloBtn = [strip valueForKey:@"soloButton"];
+                            if (!muteBtn.hidden && !soloBtn.hidden) {
+                                HARNESS_CHECK(muteBtn.frame.size.width > 0 && muteBtn.frame.size.height > 0);
+                                HARNESS_CHECK(soloBtn.frame.size.width > 0 && soloBtn.frame.size.height > 0);
+                                HARNESS_CHECK(!CGRectIntersectsRect(muteBtn.frame, soloBtn.frame));
+                                HARNESS_CHECK(CGRectContainsRect(CGRectInset(strip.bounds, -1, -1), muteBtn.frame));
+                                HARNESS_CHECK(CGRectContainsRect(CGRectInset(strip.bounds, -1, -1), soloBtn.frame));
+                                HARNESS_CHECK(CGRectContainsRect(scrollContent, [muteBtn convertRect:muteBtn.bounds toView:mixerScroll]));
+                                HARNESS_CHECK(CGRectContainsRect(scrollContent, [soloBtn convertRect:soloBtn.bounds toView:mixerScroll]));
+                                SGSingStem stem = (SGSingStem)[[strip valueForKey:@"stem"] integerValue];
+                                if (stem == SGSingStemGuitar) guitarMute = muteBtn;
+                                if (stem == SGSingStemPiano) pianoSolo = soloBtn;
+                                if (stem == SGSingStemVocals) { vocalsMute = muteBtn; vocalsSolo = soloBtn; }
+                            }
+                        }
+                        // Exercise actual Mute, Solo, and Reset UIButton controls on SGRPlayerSingStagePanelView.
+                        if (modelMode == 0) {
+                            HARNESS_CHECK(guitarMute && pianoSolo);
+                            [guitarMute sendActionsForControlEvents:UIControlEventTouchUpInside];
+                            HARNESS_CHECK(SGSingStemMuted(SGSingStemGuitar));
+                            [pianoSolo sendActionsForControlEvents:UIControlEventTouchUpInside];
+                            HARNESS_CHECK(SGSingSoloStem() == SGSingStemPiano);
+                            [mixerReset sendActionsForControlEvents:UIControlEventTouchUpInside];
+                            HARNESS_CHECK(!SGSingStemMuted(SGSingStemGuitar) && SGSingSoloStem() == -1);
+                        } else {
+                            HARNESS_CHECK(vocalsMute && vocalsSolo);
+                            [vocalsMute sendActionsForControlEvents:UIControlEventTouchUpInside];
+                            HARNESS_CHECK(SGSingStemMuted(SGSingStemVocals));
+                            [vocalsSolo sendActionsForControlEvents:UIControlEventTouchUpInside];
+                            HARNESS_CHECK(SGSingSoloStem() == SGSingStemVocals);
+                            [mixerReset sendActionsForControlEvents:UIControlEventTouchUpInside];
+                            HARNESS_CHECK(!SGSingStemMuted(SGSingStemVocals) && SGSingSoloStem() == -1);
+                        }
+
+                        // Stage tab + SGStageShown balance across tab switch, cancelled dismissal, and final teardown.
+                        panel.selectedTab = 1;
+                        [vc.view layoutIfNeeded];
+                        HARNESS_CHECK(sg_stageShownCount == 1);
+                        SGStageView *stage = [panel valueForKey:@"stageView"];
+                        checkMixBar(stage, modelMode ? 2 : 4);
+                        UISlider *level = [panel valueForKey:@"levelSlider"];
+                        level.value = 150;
+                        [level sendActionsForControlEvents:UIControlEventValueChanged];
+                        HARNESS_CHECK(SGStageGainOf(SGStageVoice) == 1.5f);
+                        UIButton *save = [panel valueForKey:@"savePreset"];
+                        HARNESS_CHECK(save.enabled && save.menu.children.count == 3);
+                        [save sendAction:(UIAction *)save.menu.children[2]];
+                        HARNESS_CHECK(SGStageHasPreset(2));
+                        SGSetStageGain(SGStageVoice, 1);
+                        [panel layoutIfNeeded];
+                        UIScrollView *scroll = [panel valueForKey:@"stageScroll"];
+                        UIScrollView *chips = [panel valueForKey:@"presetChips"];
+                        UIView *content = [panel valueForKey:@"stageContent"];
+                        HARNESS_CHECK(scroll.contentSize.height > scroll.bounds.size.height && !chips.hidden);
+                        for (UIView *control in @[stage.superview, level, save, chips]) {
+                            HARNESS_CHECK(!CGRectIsEmpty(control.frame) && CGRectContainsRect(content.bounds, control.frame));
+                            for (UIView *other in content.subviews) if (other != control && !other.hidden)
+                                HARNESS_CHECK(!CGRectIntersectsRect(other.frame, control.frame));
+                        }
+                        [scroll scrollRectToVisible:chips.frame animated:NO];
+                        UIButton *chip = [[chips valueForKey:@"buttons"] firstObject];
+                        HARNESS_CHECK(chip && CGRectContainsRect(scroll.bounds, [chip convertRect:chip.bounds toView:scroll]));
+                        [chip sendActionsForControlEvents:UIControlEventTouchUpInside];
+                        HARNESS_CHECK(SGStageActivePreset() == 2 && level.value == 150);
+                        UIMenu *deletions = (UIMenu *)save.menu.children.lastObject;
+                        HARNESS_CHECK([deletions isKindOfClass:UIMenu.class] && [deletions.title isEqual:SGL(@"common.delete", @"Delete")]);
+                        HARNESS_CHECK(deletions.children.count == 1);
+                        UIAction *remove = (UIAction *)deletions.children.firstObject;
+                        HARNESS_CHECK([remove.title isEqual:SGStagePresetName(2)] && (remove.attributes & UIMenuElementAttributesDestructive));
+                        [save sendAction:remove];
+                        HARNESS_CHECK(!SGStageHasPreset(2) && SGStageActivePreset() == -1 && chips.hidden && save.menu.children.count == 3);
+                        SGStageResetAll();
+                        SGApplyStageSeat(SGStageSeatFrontRow);
+                        HARNESS_CHECK(SGStageSeatNow() == SGStageSeatFrontRow && SGStageVenueNow() == SGStageVenueClub);
+                        // Cancelled dismissal: teardown then viewWillAppear must restore sg_stageShownCount to 1.
+                        [panel teardown];
+                        HARNESS_CHECK(sg_stageShownCount == 0);
+                        [vc viewWillAppear:NO];
+                        HARNESS_CHECK(sg_stageShownCount == 1);
+                        // Switching back to Mixer tab balances to 0.
+                        panel.selectedTab = 0;
+                        HARNESS_CHECK(sg_stageShownCount == 0);
+                        [vc.view removeFromSuperview];
+                        HARNESS_CHECK(sg_stageShownCount == 0);
+                    }
+                }
+                [NSFileManager.defaultManager removeItemAtURL:tmpCache error:nil];
+                puts("PASS m9panel: Saved Karaoke subpage + Mixer/Stage panel portrait & compact landscape + SGStageShown balance");
+                fflush(stdout);
+                exit(0);
+                }];
+            });
+        });
     } else if ([verb isEqualToString:@"dump"]) {
         UIView *header = table.tableHeaderView;
         NSLog(@"[harness] header %@ %.0fx%.0f; VoiceOver reads \"%@\", \"%@\"", NSStringFromClass(header.class), header.bounds.size.width,

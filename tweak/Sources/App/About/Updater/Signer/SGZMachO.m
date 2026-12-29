@@ -164,7 +164,7 @@ static struct linkedit_data_command *PrepareSlice(uint8_t *base, uint32_t length
 }
 
 static NSData *SignSlice(SGZSign *signer, uint8_t *base, uint32_t length, NSString *identifier,
-                         NSData *info, NSData *resources, NSDictionary *entitlements, uint32_t *limit) {
+                         NSData *info, NSData *resources, NSDictionary *entitlements, uint32_t *limit, NSProgress *progress) {
     struct segment_command_64 *link = NULL;
     uint64_t textLength = 0;
     struct linkedit_data_command *command = PrepareSlice(base, length, entitlements != nil, &link, &textLength);
@@ -192,6 +192,7 @@ static NSData *SignSlice(SGZSign *signer, uint8_t *base, uint32_t length, NSStri
     link->vmsize = Align(link->filesize, arm64VMPage);
     uint8_t *hash = (uint8_t *)directory.mutableBytes + hashes;
     for (NSUInteger pos = 0; pos < *limit; pos += pageBytes, hash += CC_SHA256_DIGEST_LENGTH) {
+        if (progress.cancelled) return nil;
         CC_LONG bytes = (CC_LONG)MIN(pageBytes, *limit - pos);
         if (pos + bytes > length) {
             uint8_t last[pageBytes] = {0};
@@ -201,8 +202,11 @@ static NSData *SignSlice(SGZSign *signer, uint8_t *base, uint32_t length, NSStri
             CC_SHA256(base + pos, bytes, hash);
         }
     }
-    NSData *cms = [signer cmsForCodeDirectoryHash:SGZHash(directory)];
-    if (!cms) return nil;
+    if (progress.cancelled) return nil;
+    NSData *digest = SGZHash(directory);
+    if (!digest || progress.cancelled) return nil;
+    NSData *cms = [signer cmsForCodeDirectoryHash:digest];
+    if (!cms || progress.cancelled) return nil;
     slots[@(codeDirectorySlot)] = directory;
     slots[@(cmsSlot)] = Blob(cmsMagic, cms);
     NSMutableData *signature = [SuperBlob(signatureMagic, slots) mutableCopy];
@@ -211,19 +215,19 @@ static NSData *SignSlice(SGZSign *signer, uint8_t *base, uint32_t length, NSStri
     return signature;
 }
 
-static BOOL WriteAndCheck(int fd, const void *data, size_t size, off_t offset) {
-    if (pwrite(fd, data, size, offset) != (ssize_t)size) return NO;
+static BOOL WriteAndCheck(int fd, const uint8_t *data, size_t size, off_t offset, NSProgress *progress) {
     uint8_t buffer[64 * 1024];
     for (size_t pos = 0; pos < size; pos += sizeof(buffer)) {
         size_t bytes = MIN(sizeof(buffer), size - pos);
-        if (pread(fd, buffer, bytes, offset + pos) != (ssize_t)bytes ||
-            memcmp((const uint8_t *)data + pos, buffer, bytes)) return NO;
+        if (progress.cancelled || pwrite(fd, data + pos, bytes, offset + pos) != (ssize_t)bytes ||
+            progress.cancelled || pread(fd, buffer, bytes, offset + pos) != (ssize_t)bytes ||
+            memcmp(data + pos, buffer, bytes)) return NO;
     }
     return YES;
 }
 
 static BOOL WriteImages(int output, uint8_t *map, uint32_t size, SGZSign *signer, NSString *identifier,
-                        NSData *info, NSData *resources, NSDictionary *entitlements) {
+                        NSData *info, NSData *resources, NSDictionary *entitlements, NSProgress *progress) {
     struct fat_header *fat = (void *)map;
     BOOL universal = fat->magic == FAT_CIGAM;
     uint32_t count = universal ? CFSwapInt32BigToHost(fat->nfat_arch) : 1;
@@ -232,6 +236,7 @@ static BOOL WriteImages(int output, uint8_t *map, uint32_t size, SGZSign *signer
     uint64_t header = universal ? sizeof(*fat) + count * sizeof(*architectures) : 0;
     uint64_t previous = header, destination = header;
     for (uint32_t i = 0; i < count; i++) {
+        if (progress.cancelled) return NO;
         struct fat_arch *arch = &architectures[i];
         uint32_t offset = universal ? CFSwapInt32BigToHost(arch->offset) : 0;
         uint32_t length = universal ? CFSwapInt32BigToHost(arch->size) : size;
@@ -247,21 +252,22 @@ static BOOL WriteImages(int output, uint8_t *map, uint32_t size, SGZSign *signer
             destination = Align(destination, 1ULL << shift);
         }
         uint32_t limit = 0;
-        NSData *signature = SignSlice(signer, map + offset, length, identifier, info, resources, entitlements, &limit);
+        NSData *signature = SignSlice(signer, map + offset, length, identifier, info, resources, entitlements, &limit, progress);
         if (!signature || destination + limit + signature.length > UINT32_MAX ||
-            !WriteAndCheck(output, map + offset, MIN(length, limit), destination) ||
-            !WriteAndCheck(output, signature.bytes, signature.length, destination + limit)) return NO;
+            !WriteAndCheck(output, map + offset, MIN(length, limit), destination, progress) ||
+            !WriteAndCheck(output, signature.bytes, signature.length, destination + limit, progress)) return NO;
         if (universal) {
             arch->offset = CFSwapInt32HostToBig((uint32_t)destination);
             arch->size = CFSwapInt32HostToBig((uint32_t)(limit + signature.length));
         }
         destination += limit + signature.length;
     }
-    return !universal || WriteAndCheck(output, map, header, 0);
+    return !universal || WriteAndCheck(output, map, header, 0, progress);
 }
 
 BOOL SGZSignMachO(SGZSign *signer, NSURL *file, NSString *identifier,
-                  NSData *info, NSData *resources, NSDictionary *entitlements) {
+                  NSData *info, NSData *resources, NSDictionary *entitlements, NSProgress *progress) {
+    if (progress.cancelled) return NO;
     int input = open(file.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW);
     if (input < 0) return NO;
     struct stat st;
@@ -277,12 +283,12 @@ BOOL SGZSignMachO(SGZSign *signer, NSURL *file, NSString *identifier,
     int output = open(temp.fileSystemRepresentation, O_RDWR | O_CREAT | O_EXCL, 0700);
     BOOL ok = NO;
     @try {
-        ok = output >= 0 && WriteImages(output, map, (uint32_t)st.st_size, signer, identifier, info, resources, entitlements) &&
-             !fchmod(output, 0755);
+        ok = output >= 0 && WriteImages(output, map, (uint32_t)st.st_size, signer, identifier, info, resources, entitlements, progress) &&
+             !progress.cancelled && !fchmod(output, 0755);
     } @finally {
         munmap(map, st.st_size);
         if (output >= 0) {
-            if (close(output) || !ok || rename(temp.fileSystemRepresentation, file.fileSystemRepresentation)) {
+            if (close(output) || !ok || progress.cancelled || rename(temp.fileSystemRepresentation, file.fileSystemRepresentation)) {
                 unlink(temp.fileSystemRepresentation);
                 ok = NO;
             }

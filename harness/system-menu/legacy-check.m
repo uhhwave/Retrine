@@ -1,5 +1,6 @@
 #import "Core/SGCore.h"
 #import "Core/SGGlassThumb.h"
+#import "Core/SGLegacyGlass.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Kit/SGRAlertScreen.h"
@@ -278,6 +279,72 @@ static void testDeferredCommand(UIWindow *window, UIButton *anchor) {
     });
 }
 
+@interface SGRQueueControls : NSObject
+- (void)styleIn:(UIView *)root;
+@end
+
+@interface QueueProbe : UIView
+@property(nonatomic) BOOL inspected;
+@end
+@implementation QueueProbe
+- (NSString *)accessibilityIdentifier {
+    self.inspected = YES;
+    return super.accessibilityIdentifier;
+}
+@end
+
+static void testQueueControls(void) {
+    UIView *root = [UIView new];
+    root.traitOverrides.displayScale = 2;
+    UITableView *table = [UITableView new];
+    UICollectionView *collection = [[UICollectionView alloc] initWithFrame:CGRectZero
+                                                       collectionViewLayout:[UICollectionViewFlowLayout new]];
+    [root addSubview:table];
+    [root addSubview:collection];
+    UITableViewCell *rowCell = [UITableViewCell new];
+    UICollectionViewCell *itemCell = [UICollectionViewCell new];
+    [table addSubview:rowCell];
+    [collection addSubview:itemCell];
+    QueueProbe *rowProbe = [QueueProbe new], *itemProbe = [QueueProbe new], *header = [QueueProbe new];
+    [rowCell.contentView addSubview:rowProbe];
+    [itemCell.contentView addSubview:itemProbe];
+    header.frame = CGRectMake(0, 0, 320, 44);
+    table.tableHeaderView = header;
+    SGRQueueControls *controls = [SGRQueueControls new];
+    rowProbe.inspected = itemProbe.inspected = NO;
+    [controls styleIn:root];
+    header.inspected = NO;
+    [controls styleIn:root];
+    check(!header.inspected, @"unchanged queue header searched for absent controls");
+    CGRect frame = CGRectMake(0, 0, 84, 32);
+    UIView *shuffle = [[UIView alloc] initWithFrame:frame];
+    shuffle.accessibilityIdentifier = @"reshuffle-button";
+    [header addSubview:shuffle];
+    [controls styleIn:root];
+    check(shuffle.subviews.count > 0, @"late reshuffle missing glass");
+    UIView *close = [[UIView alloc] initWithFrame:frame];
+    close.accessibilityIdentifier = @"queue-edit-button";
+    [shuffle removeFromSuperview];
+    [header addSubview:close];
+    [controls styleIn:root];
+    close.accessibilityIdentifier = @"queue-close-edit-button";
+    [controls styleIn:root];
+    check(close.subviews.count > 0, @"reused edit control missed close styling");
+    UIView *toolbar = [UIView new];
+    [root addSubview:toolbar];
+    [controls styleIn:root];
+    for (NSString *action in @[@"move-up", @"remove", @"clear-selection"]) {
+        UIView *holder = [[UIView alloc] initWithFrame:frame];
+        UIControl *button = [[UIControl alloc] initWithFrame:frame];
+        button.accessibilityIdentifier = [@"queue-edit-toolbar-" stringByAppendingString:action];
+        [holder addSubview:button];
+        [toolbar addSubview:holder];
+        [controls styleIn:root];
+        check(holder.subviews.count == 2 && holder.subviews.lastObject == button, @"late toolbar action missing glass");
+    }
+    check(!rowProbe.inspected && !itemProbe.inspected, @"queue discovery searched cell contents");
+}
+
 @interface SGRQueueShade : UIView
 @property(nonatomic, strong) CALayer *dimmer;
 @end
@@ -322,9 +389,20 @@ static void testDetentFilm(UIView *host) {
     [dim removeFromSuperview];
 }
 
+@interface InkFixtureLayer : CALayer
+@property NSUInteger samples;
+@end
+@implementation InkFixtureLayer
+- (void)renderInContext:(CGContextRef)ctx {
+    self.samples++;
+    [super renderInContext:ctx];
+}
+@end
+
 @interface InkFixtureLeaf : UIView
 @end
 @implementation InkFixtureLeaf
++ (Class)layerClass { return InkFixtureLayer.class; }
 @end
 
 // Only framework ownership is doubled; foreground discovery, observation and rendering run unchanged.
@@ -346,15 +424,23 @@ static void testRedrawnInk(UIView *host) {
             [host.window layoutIfNeeded];
             releasedLeaf = leaf;
             releasedLayer = layer = leaf.layer;
-            UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:leaf.bounds.size];
+            UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+            format.scale = 2;
+            UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:leaf.bounds.size format:format];
             UIImage *(^glyph)(UIColor *) = ^UIImage *(UIColor *color) {
                 return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
                     [color setFill];
                     UIRectFill(CGRectMake(4, 4, 16, 4));
                 }];
             };
-            layer.contents = (__bridge id)glyph(UIColor.blackColor).CGImage;
             SGRSurfaceForeground(leaf);
+            SGRSurfaceForeground(leaf);
+            check(((InkFixtureLayer *)layer).samples == 1, @"empty popup leaf was rasterized on unchanged layout");
+            leaf.bounds = CGRectMake(0, 0, 36, 16);
+            SGRSurfaceForeground(leaf);
+            check(((InkFixtureLayer *)layer).samples == 2, @"empty popup leaf did not resample on resize");
+            layer.contents = (__bridge id)glyph(UIColor.blackColor).CGImage;
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true);
             check([[layer.filters.firstObject valueForKey:@"type"] isEqual:@"colorInvert"], @"initial dark ink was not lightened");
             layer.contents = (__bridge id)glyph(UIColor.whiteColor).CGImage;
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true);
@@ -431,10 +517,22 @@ static void testHostedReturn(UIWindow *window, UIButton *anchor) {
 void runLegacyCheck(UIWindow *window) {
     UIView *host = window.rootViewController.view;
     host.traitOverrides.displayScale = 2;
+    if (SGGlassPaneKind() != SGPaneSystem) {
+        static char key;
+        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 40)];
+        SGRGlassAddBox(box, &key, 8);
+        SGLegacyGlassView *pane = (id)box.subviews.firstObject;
+        check(pane.cornerRadius == 8 && !pane.capsule, @"initial fixed radius");
+        SGRGlassAddBox(box, &key, 20);
+        check(pane.cornerRadius == 20 && !pane.capsule, @"fixed radius change at unchanged bounds");
+        SGRGlassCapsuleInside(box, &key, box.bounds.size, NO);
+        check(pane.capsule, @"fixed radius did not switch to capsule");
+    }
     testBridgedSwitch(window.rootViewController);
     watchDisplayLinks();
     testRedrawnInk(host);
     testDetentFilm(host);
+    testQueueControls();
     testControls(host);
     testDJ(host);
     printf("[harness] material %s\n", SGUseLegacyGlass() ? "Legacy" : "Chrome");

@@ -116,6 +116,13 @@ static void checkBindings(void) {
         SGPortRenderer *failed = [[SGPortRenderer alloc] initWithShader:s];
         CHECK(failed.problem && failed.failure == SGPortFailurePermanent);
     });
+    SGPortRenderer *cached = [[SGPortRenderer alloc] initWithShader:s];
+    CHECK(cached.problem && cached.failure == SGPortFailurePermanent);
+    s.source = [s.source stringByAppendingString:@"\n"];
+    withLibraryError(MTLLibraryErrorInternal, ^{
+        SGPortRenderer *failed = [[SGPortRenderer alloc] initWithShader:s];
+        CHECK(failed.problem && failed.failure == SGPortFailureRetryable);
+    });
     SGPortRenderer *r = [[SGPortRenderer alloc] initWithShader:s];
     CHECK(!r.problem && r.failure == SGPortFailureNone && r.feedback && r.wantsAudio && r.wantsSound);
     id<MTLTexture> sdr = [r reuse:nil width:8 height:8 format:MTLPixelFormatBGRA8Unorm];

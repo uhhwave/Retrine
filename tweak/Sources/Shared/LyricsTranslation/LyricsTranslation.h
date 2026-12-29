@@ -3,6 +3,12 @@
 #import <UIKit/UIKit.h>
 #import "TranslationInventory.h"
 
+// The SF Symbol of a translation. Before iOS 17.4 there is no "translate", and UIKit draws nothing for a name it lacks.
+static inline NSString *SGTranslateSymbol(void) {
+    if (@available(iOS 17.4, *)) return @"translate";
+    return @"character.bubble";
+}
+
 @class SGKaraokeLine, SGModRow;
 typedef NS_ENUM(NSInteger, SGLyricsAI) { SGLyricsAIGemini = 0, SGLyricsAIClaude, SGLyricsAIOpenAI };
 
@@ -16,6 +22,8 @@ extern NSNotificationName const SGLyricsSavedSummaryDidChangeNotification;
 // Posted on the main thread after SGLyricsSaveTranslation queues a save, object the track ID and userInfo
 // @{@"language": language}: a reader with no lyrics view (the lock screen) syncs and redraws at once.
 extern NSNotificationName const SGLyricsTranslationSavedNotification;
+// Same payload as a save, posted after one song's deletion has been queued.
+extern NSNotificationName const SGLyricsTranslationRemovedNotification;
 
 // On: the translate menu is offered for every song, not only those found in another language.
 #define SGKeyLyricsTranslateEverySong @"spotifyglass.lyrics.translateEverySong"
@@ -114,7 +122,7 @@ void SGLyricsSaveAIWithCompletion(NSString *kind, NSString *track, NSString *var
 NSUInteger SGLyricsBeginTranslation(NSString *track, NSString *language);
 void SGLyricsEndTranslation(NSString *track, NSString *language, NSUInteger token);
 // Delete only this song/language's generated translation asynchronously; immediately invalidates jobs.
-// Completion runs on main after storage finishes. Neither variant posts a notification.
+// Completion runs on main after storage finishes.
 void SGLyricsDeleteTranslation(NSString *track, NSString *language);
 void SGLyricsDeleteTranslationWithCompletion(NSString *track, NSString *language, void (^done)(NSError *error));
 // The Lyrics page's row: how many songs are kept, and a tap to delete them.
@@ -237,7 +245,8 @@ void SGLyricsLoadSavedAI(NSString *kind, NSString *track, NSString *variant, voi
 // Main-thread memory result, including an answer that could not be written to disk. A miss loads
 // asynchronously and announces available disk results. Notation 0 follows language.
 NSDictionary<NSString *, NSString *> *SGLyricsAIValues(NSString *kind, NSString *track, NSString *variant);
-extern NSNotificationName const SGLyricsAIResultDidChangeNotification; // track ID, or nil after deleting all
+// A track ID for one AI result, nil for a library refresh. Only DeleteAll clears the whole library.
+extern NSNotificationName const SGLyricsAIResultDidChangeNotification;
 
 void SGLyricsSaveAI(NSString *kind, NSString *track, NSString *variant, NSDictionary<NSString *, NSString *> *byLine);
 

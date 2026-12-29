@@ -1,4 +1,6 @@
 #import "report.inc"
+#import "Redesigned/Player/PlayerQuality.h"
+#import "Redesigned/Player/PlayerChip.h"
 
 static NSMutableArray *logs;
 static BOOL local = YES, remote;
@@ -115,6 +117,22 @@ int main(void) {
         REQUIRE(invalidations == invBefore + 1 && unit.layouts == layoutsBefore + 1 && detached.layouts == detachedBefore);
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
         REQUIRE(invalidations == invBefore + 1 && unit.layouts == layoutsBefore + 1 && detached.layouts == detachedBefore);
-        puts("PASS mutable quality report, duplicate, absent vs zero, remote handoff and inactive deferral");
+
+        // #699/#704/#709 streaming quality menu rules & touch constants.
+        REQUIRE([SGRQualitySettingName(0) isEqual:@"Automatic"]);
+        REQUIRE([SGRQualitySettingName(3) isEqual:@"High"]);
+        REQUIRE([SGRQualitySettingName(4) isEqual:@"Very high"]);
+        REQUIRE([SGRQualitySettingName(5) isEqual:@"Lossless"]);
+        REQUIRE(SGRQualitySettingName(-1) == nil && SGRQualitySettingName(6) == nil);
+        // Free account (audio-quality 0): Automatic..High only unless Very High or Lossless is already stored.
+        REQUIRE([SGRQualityChoices(@"0", 2) isEqual:(@[@0, @1, @2, @3])]);
+        REQUIRE([SGRQualityChoices(@"0", 4) isEqual:(@[@0, @1, @2, @3, @4])]);
+        REQUIRE([SGRQualityChoices(@"0", 5) isEqual:(@[@0, @1, @2, @3, @5])]);
+        // Premium account (audio-quality >= 1): includes Very High; Lossless only when stored.
+        REQUIRE([SGRQualityChoices(@"1", 3) isEqual:(@[@0, @1, @2, @3, @4])]);
+        REQUIRE([SGRQualityChoices(@"1", 5) isEqual:(@[@0, @1, @2, @3, @4, @5])]);
+        REQUIRE(SGRChipReach.bottom == 23 && SGRChipOverControls == 10);
+
+        puts("PASS mutable quality report, duplicate, absent vs zero, remote handoff, inactive deferral and quality menu rules");
     }
 }

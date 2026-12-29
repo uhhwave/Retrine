@@ -412,6 +412,10 @@ static NSArray<NSString *> *shown(NSArray<NSString *> *songs) {
 static NSMutableDictionary<NSString *, SGDJSong *> *sSongs;   // what Spotify says of songs, as far as it was looked up in this launch
 static NSMutableSet<NSString *> *sAskedSongs;
 
+NSString *SGDJCachedGenre(NSString *uri) {
+    return uri ? SGDJGenreOf(sSongs[uri].words, nil) : nil;
+}
+
 // All that is asked of a song, for what the DJ learns of it.
 static NSArray<NSNumber *> *allKinds(void) { return @[@(SGSpotifyTrackV4), @(SGDJMetadataTempo), @(SGDJMetadataWords)]; }
 
@@ -428,7 +432,14 @@ static void readSong(NSMutableDictionary<NSString *, SGDJSong *> *songs, NSStrin
 
 static void keepSongs(NSDictionary<NSString *, SGDJSong *> *songs) {
     if (!sSongs) sSongs = [NSMutableDictionary dictionary];
+    NSString *playing = SGURIString(SGPlayerState().track.URI);
+    SGDJSong *previous = playing ? sSongs[playing] : nil;
     for (NSString *song in songs) if (songs[song].traits.count >= sSongs[song].traits.count) sSongs[song] = songs[song];   // an answer can lack the words
+    if (playing && previous != sSongs[playing]) {
+        NSString *before = SGDJGenreOf(previous.words, nil), *after = SGDJCachedGenre(playing);
+        if (before != after && ![before isEqual:after])
+            [NSNotificationCenter.defaultCenter postNotificationName:SGDJCachedGenreDidChange object:playing];
+    }
 }
 
 // SGSpotifyVisitTracks handles typed Track entities. The DJ also requests descriptor, tempo and voice extensions.
@@ -541,7 +552,7 @@ static void lookUp(NSArray<NSString *> *songs, NSString *leftOut, NSSet<NSString
                 if (field.number != kTrackArtist) continue;
                 NSArray<SGPBField *> *artist = SGPBParse(field.payload);
                 if (name.length && [SGLyricsFoldedText(SGPBText(SGPBFirst(artist, kArtistName))) isEqualToString:name]) unwanted = YES;
-                NSString *address = SGDJArtistURI(SGPBFirst(artist, kArtistID).payload);
+                NSString *address = SGMetadataURI(@"artist", SGPBFirst(artist, kArtistID).payload);
                 if ((main || featured) && [blocked containsObject:address ?: @""]) [skipped addObject:uri];
                 if (main) artists[uri] = address;
                 main = NO;
@@ -599,7 +610,7 @@ static void readArtists(SGDJSource *source, void (^done)(void)) {
         NSMutableArray<NSString *> *artists = [NSMutableArray array];
         SGSpotifyVisitTracks(data, [NSSet setWithArray:songs], ^BOOL(NSString *uri, NSArray<SGPBField *> *track) {
             NSArray<SGPBField *> *artist = SGPBParse(SGPBFirst(track, kTrackArtist).payload);
-            NSString *address = SGDJArtistURI(SGPBFirst(artist, kArtistID).payload);
+            NSString *address = SGMetadataURI(@"artist", SGPBFirst(artist, kArtistID).payload);
             names[uri] = SGDJSpokenTitle(SGPBText(SGPBFirst(track, kTrackName)));
             by[uri] = SGPBText(SGPBFirst(artist, kArtistName));
             if (!address) return NO;
@@ -1077,7 +1088,7 @@ static void begin(NSArray<NSString *> *songs, void (^done)(BOOL starts)) {
             SGLog(@"vitrine dj: does not start, %s", SGDJAccount() ? "the queue could not be read" : "Spotify has not said which account is signed in");
             if (takes) leaves();
             else {
-                notice(SGL(@"settings.dj.retrine.no_answer", @"Spotify did not answer"));
+                notice(SGL(@"settings.dj.retrine.no_answer_retry", @"Spotify did not answer. Try again."));
                 sTitle = sDetail = nil;
             }
             done(NO);
@@ -1503,7 +1514,7 @@ static void addToQueue(NSArray<NSString *> *songs, NSString *name, SGAccountScop
     SGDJQueueSongs(songs, ^(NSUInteger added) {
         if (gone(account)) return;
         SGLog(@"vitrine dj: %lu of %lu songs asked for are in the queue", (unsigned long)added, (unsigned long)songs.count);
-        if (!added) { notice(SGL(@"settings.dj.retrine.no_answer", @"Spotify did not answer")); return; }
+        if (!added) { notice(SGL(@"settings.dj.retrine.no_answer_retry", @"Spotify did not answer. Try again.")); return; }
         remember([SGDJOwn()[@"recent"] ?: @[] arrayByAddingObjectsFromArray:[songs subarrayWithRange:NSMakeRange(0, added)]]);   // the DJ does not play them again soon
         NSString *count = added > 1 ? [NSString stringWithFormat:SGL(@"settings.album.queue.songs_format", @"%lu songs"), (unsigned long)added] : nil;
         tell(SGL(@"settings.dj.retrine.added_to_the_queue", @"Added to the queue"), count && name ? [NSString stringWithFormat:@"%@ · %@", name, count] : name ?: count, @"text.line.last.and.arrowtriangle.forward");
@@ -1525,7 +1536,7 @@ static void offer(NSString *song, NSString *name, SGAccountScope *account, NSStr
         if (gone(account)) return;
         SGDJPlayNext(song, uid, ^(BOOL added) {
             if (gone(account)) return;
-            if (!added) { notice(SGL(@"settings.dj.retrine.no_answer", @"Spotify did not answer")); return; }
+            if (!added) { notice(SGL(@"settings.dj.retrine.no_answer_retry", @"Spotify did not answer. Try again.")); return; }
             remember([SGDJOwn()[@"recent"] ?: @[] arrayByAddingObject:song]);
             tell(SGL(@"settings.dj.retrine.added_to_the_queue", @"Added to the queue"), title, @"text.insert");
         });
@@ -1627,7 +1638,7 @@ static void queueUp(SGDJRequest *request, NSString *said) {
             if (gone(account)) return;
             NSString *artist = SGDJArtistNamed(request.without, SGDJFoundIn(answer)).name;
             if (artist) find(artist);
-            else tell(filled(SGL(@"settings.dj.retrine.no_artist", @"No artist called “%@”"), request.without), SGL(@"settings.dj.retrine.artists_only", @"The DJ can leave out artists only."), kFails);
+            else tell(filled(SGL(@"settings.dj.retrine.no_artist", @"No Artist Called “%@”"), request.without), SGL(@"settings.dj.retrine.artists_only", @"The DJ can leave out artists only."), kFails);
         });
     };
     NSString *title = request.orTitle ?: request.title;
@@ -1685,7 +1696,7 @@ void SGVitrineDJStart(NSString *said) {
         SGSpotifySearch(@"artist", request.without, ^(NSData *answer) {
             if (!currentStart(number)) return;
             sWithout = SGDJArtistNamed(request.without, SGDJFoundIn(answer)).name;
-            if (!sWithout) tell(filled(SGL(@"settings.dj.retrine.no_artist", @"No artist called “%@”"), request.without), SGL(@"settings.dj.retrine.artists_only", @"The DJ can leave out artists only."), kFails);
+            if (!sWithout) tell(filled(SGL(@"settings.dj.retrine.no_artist", @"No Artist Called “%@”"), request.without), SGL(@"settings.dj.retrine.artists_only", @"The DJ can leave out artists only."), kFails);
             else if (request.words || request.liked) start(request, said, number);
             else play(number, YES, filled(SGL(@"settings.dj.retrine.without", @"Without %@"), sWithout), nil);   // goes on with what was asked before
         });
@@ -1821,7 +1832,7 @@ static void savePlaylist(void) {
     SGAccountScope *account = sScope;
     if (!set || !transport) return;
     NSString *day = [NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterNoStyle];
-    askText(SGL(@"settings.dj.retrine.save_this_set_as_a_playlist", @"Save this set as a playlist?"), [NSString stringWithFormat:SGL(@"settings.dj.retrine.it_adds_a_playlist_with_lu_songs_to_your_library", @"It adds a playlist with %lu songs to Your Library."), (unsigned long)set.songs.count],
+    askText(SGL(@"settings.dj.retrine.save_this_set_as_a_playlist", @"Save This Set as a Playlist?"), [NSString stringWithFormat:SGL(@"settings.dj.retrine.it_adds_a_playlist_with_lu_songs_to_your_library", @"It adds a playlist with %lu songs to Your Library."), (unsigned long)set.songs.count],
             [NSString stringWithFormat:@"%@, %@", SGDJName, day], YES, ^(NSString *name) {
         if (gone(account)) return;
         id call = [transport callSingle:SGDJPlaylistService method:@"Modify" payload:SGDJPlaylistRequest(name, set.songs) onResponse:^(NSData *answer) {
@@ -1830,7 +1841,7 @@ static void savePlaylist(void) {
                 SGLog(@"vitrine dj: a playlist of %lu songs was %s", (unsigned long)set.songs.count, made ? "made" : "refused");
                 if (gone(account)) return;
                 if (made) tell(SGL(@"settings.dj.retrine.saved_to_your_library", @"Saved to Your Library"), name, kPlays);
-                else notice(SGL(@"settings.dj.retrine.spotify_did_not_make_the_playlist", @"Spotify did not make the playlist"));
+                else notice(SGL(@"settings.dj.retrine.spotify_did_not_make_the_playlist", @"Spotify did not make the playlist. Try again."));
             });
         }];
         // Spotify drops the answer to a call that is let go.
@@ -2121,7 +2132,7 @@ static void saved(SGDJSave *save, uint64_t generation) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 commit(^{
                     keepSongs(sounds);
-                    for (NSString *song in save.songs) learnt(song, artist ?: SGDJArtistURI(SGPBFirst(artists[song], kArtistID).payload), name ?: SGPBText(SGPBFirst(artists[song], kArtistName)), titles[song]);
+                    for (NSString *song in save.songs) learnt(song, artist ?: SGMetadataURI(@"artist", SGPBFirst(artists[song], kArtistID).payload), name ?: SGPBText(SGPBFirst(artists[song], kArtistName)), titles[song]);
                 });
             });
         });
@@ -2675,7 +2686,7 @@ SGModSection *SGVitrineDJSettingsSection(void) {
     SGModRow *name = SGStatActionRow(SGL(@"settings.dj.retrine.your_name", @"Your name"), SGL(@"settings.dj.retrine.the_dj_greets_you_by_it_now_and_then_it_stays_on_this_iphone", @"The DJ greets you by it now and then. It stays on this iPhone."), ^{
         return SGDJNameOf([NSUserDefaults.standardUserDefaults objectForKey:SGKeyVitrineDJName]) ?: SGL(@"common.off", @"Off");
     }, ^{
-        askText(SGL(@"settings.dj.retrine.your_name", @"Your name"), SGL(@"settings.dj.retrine.leave_it_empty_and_the_dj_uses_no_name", @"Leave it empty and the DJ uses no name."), SGDJNameOf([NSUserDefaults.standardUserDefaults objectForKey:SGKeyVitrineDJName]), NO, ^(NSString *typed) {
+        askText(SGL(@"settings.dj.retrine.your_name.alert_title", @"Your Name"), SGL(@"settings.dj.retrine.leave_it_empty_and_the_dj_uses_no_name", @"Leave it empty and the DJ uses no name."), SGDJNameOf([NSUserDefaults.standardUserDefaults objectForKey:SGKeyVitrineDJName]), NO, ^(NSString *typed) {
             NSString *called = SGDJNameOf(typed);
             if (called) [NSUserDefaults.standardUserDefaults setObject:called forKey:SGKeyVitrineDJName];
             else [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyVitrineDJName];

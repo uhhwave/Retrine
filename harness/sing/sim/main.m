@@ -48,7 +48,7 @@ NSString *SGURIString(id uri) {
 
 static id sg_watcher, sg_reported, sg_player;
 void SGSpeedPitchSongValuesChanged(NSString *control) {}
-BOOL SGPlayerPlaybackIsRemote(void) { return NO; }
+__attribute__((weak)) BOOL SGPlayerPlaybackIsRemote(void) { return NO; }
 NSNotificationName const SGPlayerPlaybackLocationDidChangeNotification = @"fixture.location";
 
 // Which clock the mock player keeps (launch argument -clock): Spotify's last report run on by the time, read as it is
@@ -76,14 +76,15 @@ id SGKaraokePlayer(void) {
     return sg_player;
 }
 
-// The song has no lyrics, so Karaoke follows none.
-NSString *SGKaraokePlayingTrack(void) { return nil; }
-NSArray<SGKaraokeLine *> *SGKaraokeLinesForTrack(NSString *trackID) { return nil; }
+// The song has no lyrics, so Karaoke follows none. songs.m gives its own.
+#define SONGS __attribute__((weak))
+SONGS NSString *SGKaraokePlayingTrack(void) { return nil; }
+SONGS NSArray<SGKaraokeLine *> *SGKaraokeLinesForTrack(NSString *trackID) { return nil; }
 void SGKaraokeRequestLyrics(NSString *trackID) {}
-BOOL SGKaraokeRuns(void) { return NO; }
-NSInteger SGKaraokePositionMs(void) { return -1; }
-NSInteger SGLyricsTrackOffsetMs(NSString *trackID) { return 0; }
-SGKaraokeTiming SGKaraokeLinesTiming(NSArray<SGKaraokeLine *> *lines) { return SGKaraokeTimingNone; }
+SONGS BOOL SGKaraokeRuns(void) { return NO; }
+SONGS NSInteger SGKaraokePositionMs(void) { return -1; }
+SONGS NSInteger SGLyricsTrackOffsetMs(NSString *trackID) { return 0; }
+SONGS SGKaraokeTiming SGKaraokeLinesTiming(NSArray<SGKaraokeLine *> *lines) { return SGKaraokeTimingNone; }
 
 void SGKaraokeSeek(NSInteger ms) {
     [sg_player seekTo:ms / 1000.0];

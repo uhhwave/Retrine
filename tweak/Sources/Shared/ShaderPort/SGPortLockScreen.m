@@ -31,7 +31,7 @@ static NSUInteger translatedRevision;
 static BOOL automaticTranslation;
 static UIImage *fallbackCover;
 static SGShaderPortFeed *movieFeed;
-static BOOL waitingForMovie, readingPoster, resigned;
+static BOOL waitingForMovie, readingPoster, resigned, movieReduceMotion;
 static NSUInteger generation;
 static NSUInteger artworkChecks;
 static dispatch_source_t cue;
@@ -390,6 +390,15 @@ static void update(void) {
         return;
     }
     if (pick != selected || ![uri isEqual:trackURI]) resetTrack(pick, uri);
+    if (!pick.lockStyle && !pick.builtInPrism) {
+        BOOL reduced = UIAccessibilityIsReduceMotionEnabled();
+        if (reduced != movieReduceMotion && (movieFeed || published)) {
+            cancelWork();
+            movieFeed = nil;
+            if (published) clearOffer();
+        }
+        movieReduceMotion = reduced;
+    }
     BOOL foreground = !resigned && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     if (!foreground && !pick.lockStyle && !pick.builtInPrism) {
         if (!published) clearOffer();

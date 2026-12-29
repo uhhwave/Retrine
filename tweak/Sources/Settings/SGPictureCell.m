@@ -39,22 +39,16 @@ static CGFloat columnWidth(NSString *name, UIFont *font, CGSize picture) {
     return width;
 }
 
-static NSString *subtitleOf(SGModRow *row) {
-    if (row.value && SGAccessibilityTextSize()) return row.value();
-    return row.subtitle;
-}
-
 static CGFloat previewHeight(SGModRow *row, CGFloat width) {
     return row.preview ? [row.preview sizeThatFits:CGSizeMake(width - 2 * kPreviewSide, 0)].height : 0;
 }
 
 // The title over the subtitle; no height without text.
-static CGFloat headFrames(SGModRow *row, CGFloat width, CGRect *title, CGRect *subtitle) {
-    CGFloat across = width - 2 * kSide, height = SGTextHeight(subtitleOf(row), SGSubtitleFont(), across);
-    NSString *value = row.value && !SGAccessibilityTextSize() ? row.value() : nil;
+static CGFloat headFrames(NSString *name, NSString *note, NSString *value, CGFloat width, CGRect *title, CGRect *subtitle) {
+    CGFloat across = width - 2 * kSide, height = SGTextHeight(note, SGSubtitleFont(), across);
     CGFloat taken = value.length ? MIN(ceil([value sizeWithAttributes:@{NSFontAttributeName: SGTitleFont()}].width), floor(across * 0.65)) : 0;
     CGFloat titleWidth = across - (taken ? taken + kValueGap : 0);
-    *title = CGRectMake(kSide, kTop, titleWidth, SGTextHeight(row.title, SGTitleFont(), titleWidth));
+    *title = CGRectMake(kSide, kTop, titleWidth, SGTextHeight(name, SGTitleFont(), titleWidth));
     *subtitle = CGRectMake(kSide, CGRectGetMaxY(*title) + (height ? kSubtitleGap : 0), across, height);
     return taken;
 }
@@ -76,12 +70,19 @@ static CGFloat noteRoom(SGModRow *row, CGFloat width) {
 
 #pragma mark - a card
 
+@interface SGPictureRequest : NSObject
+@property (nonatomic, copy) NSString *cacheKey;
+@end
+
+@implementation SGPictureRequest
+@end
+
 @interface SGPictureCard : UIControl
 @property (nonatomic, readonly) UIImageView *picture;
 @property (nonatomic, readonly) UIView *ring;
 @property (nonatomic, readonly) UILabel *name;
 @property (nonatomic) CGFloat corner;   // of the picture, as a part of its width
-@property (nonatomic, copy) NSString *drawing;   // the key of the slow picture asked for
+@property (nonatomic, strong) SGPictureRequest *drawing;
 @property (nonatomic, copy) void (^remove)(void);
 @end
 
@@ -174,7 +175,9 @@ static CGFloat noteRoom(SGModRow *row, CGFloat width) {
 + (CGFloat)heightFor:(SGModRow *)row width:(CGFloat)width {
     CGSize picture = pictureSize(row, width);
     CGRect title, subtitle;
-    headFrames(row, width, &title, &subtitle);
+    NSString *value = row.value ? row.value() : nil;
+    BOOL stacked = row.value && SGAccessibilityTextSize();
+    headFrames(row.title, stacked ? value : row.subtitle, stacked ? nil : value, width, &title, &subtitle);
     CGFloat preview = previewHeight(row, width);
     return CGRectGetMaxY(subtitle) + (preview ? kGap + preview : 0) + kGap + picture.height + 2 * kRing + kNameGap + namesHeight(row, picture) + noteRoom(row, width) + kBottom;
 }
@@ -201,24 +204,37 @@ static CGFloat noteRoom(SGModRow *row, CGFloat width) {
     return self;
 }
 
+- (void)discardCards {
+    for (SGPictureCard *card in _cards) {
+        card.drawing = nil;
+        [card removeFromSuperview];
+    }
+    [_cards removeAllObjects];
+}
+
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    [self discardCards];
+    _row = nil;
+    self.picked = nil;
+}
+
 - (void)showRow:(SGModRow *)row waiting:(BOOL)waiting {
+    [self discardCards];
     _row = row;
     _title.font = SGTitleFont();
     _title.text = row.title;
     _subtitle.font = SGSubtitleFont();
-    _subtitle.text = subtitleOf(row);
+    _subtitle.text = row.subtitle;
     _value.font = SGTitleFont();
     _value.textColor = SGGrey();
-    _value.text = row.value && !SGAccessibilityTextSize() ? row.value() : nil;
+    _value.text = nil;
     if (_preview != row.preview && _preview.superview == self.contentView) [_preview removeFromSuperview];
     _preview = row.preview;
     if (_preview) [self.contentView addSubview:_preview];
     _note.font = SGSubtitleFont();
-    // A reused cell drops the last row's cards and their pictures.
-    [_cards makeObjectsPerformSelector:@selector(removeFromSuperview)];
-    [_cards removeAllObjects];
     _strip.userInteractionEnabled = !waiting;
-    _state = row.pictureState ? row.pictureState() : nil;
+    _state = nil;
     [row.segments enumerateObjectsUsingBlock:^(NSString *choice, NSUInteger i, BOOL *stop) {
         SGPictureCard *card = [SGPictureCard new];
         card.tag = (NSInteger)i;
@@ -259,7 +275,7 @@ static CGFloat noteRoom(SGModRow *row, CGFloat width) {
     if (!_row) return;
     CGFloat width = self.contentView.bounds.size.width;
     CGRect title, subtitle;
-    CGFloat taken = headFrames(_row, width, &title, &subtitle);
+    CGFloat taken = headFrames(_title.text, _subtitle.text, _value.text, width, &title, &subtitle);
     BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     _title.frame = rtl ? CGRectOffset(title, width - 2 * kSide - title.size.width, 0) : title;
     _value.frame = CGRectMake(rtl ? kSide : width - kSide - taken, kTop, taken, title.size.height);
@@ -307,16 +323,28 @@ static CGFloat noteRoom(SGModRow *row, CGFloat width) {
 - (void)drawCard:(SGPictureCard *)card size:(CGSize)size {
     SGModRow *row = _row;
     NSInteger index = card.tag;
-    NSString *key = [NSString stringWithFormat:@"%ld/%g/%@", (long)index, size.width, _state ?: @""];
-    UIImage *drawn = row.drawn[key];
-    if (!drawn && !row.slowPicture) row.drawn[key] = drawn = row.picture(index, size);
+    NSString *key = [NSString stringWithFormat:@"%ld/%a/%a/%d/%@", (long)index, size.width, size.height, _state != nil, _state ?: @""];
+    NSMutableDictionary *cache = row.drawn;
+    UIImage *drawn = cache[key];
+    if (!drawn && [card.drawing.cacheKey isEqualToString:key]) return;
+    card.drawing = nil;
+    UIImage *(^picture)(NSInteger, CGSize) = row.picture;
+    if (!drawn && !row.slowPicture) {
+        drawn = picture(index, size);
+        if (drawn) cache[key] = drawn;
+    }
     card.picture.image = drawn;
-    if (drawn || [card.drawing isEqualToString:key]) return;
-    card.drawing = key;
+    if (drawn || !row.slowPicture) return;
+    SGPictureRequest *request = [SGPictureRequest new];
+    request.cacheKey = key;
+    card.drawing = request;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        UIImage *image = row.picture(index, size);
+        UIImage *image = picture(index, size);
         dispatch_async(dispatch_get_main_queue(), ^{
-            row.drawn[key] = image;
+            if (card.drawing != request) return;
+            card.drawing = nil;
+            if (!image) return;
+            cache[key] = image;
             [UIView transitionWithView:card.picture duration:0.2 options:UIViewAnimationOptionTransitionCrossDissolve
                             animations:^{ card.picture.image = image; } completion:nil];
         });
@@ -340,9 +368,10 @@ static CGFloat noteRoom(SGModRow *row, CGFloat width) {
         [self placeNote];
     }
     NSString *state = _row.pictureState ? _row.pictureState() : nil;
-    if (state && ![state isEqualToString:_state]) {
-        _state = state;
+    if (state != _state && ![state isEqualToString:_state]) {
+        _state = [state copy];
         for (SGPictureCard *card in _cards) {
+            card.drawing = nil;
             CGSize size = card.picture.bounds.size;
             if (size.width <= 0) continue;   // drawn by the first layout
             [UIView transitionWithView:card.picture duration:0.2 options:UIViewAnimationOptionTransitionCrossDissolve

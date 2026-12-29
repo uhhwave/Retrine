@@ -51,6 +51,34 @@ static UIImage *coverCopy(CGSize size) {
     }];
 }
 
+static NSString *const editURI = @"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M";
+
+static void checkCoverChanges(void) {
+    SGRPlaylistHero *hero = [[SGRPlaylistHero alloc] initWithFrame:CGRectMake(0, 0, 390, 362)];
+    hero.traitOverrides.displayScale = 3;
+    UIView *plane = [[UIView alloc] initWithFrame:hero.bounds];
+    [plane addSubview:hero];
+    UIImageView *old = [[UIImageView alloc] initWithImage:coverCopy(CGSizeMake(260, 260))];
+    UIImageView *current = [[UIImageView alloc] initWithImage:coverCopy(CGSizeMake(230, 230))];
+    [hero followCover:old];
+    [hero followCover:current];
+    HARNESS_CHECK(hero.picture.image == current.image);
+    old.image = coverCopy(old.bounds.size);
+    HARNESS_CHECK(hero.picture.image == current.image);
+    hero.playlistURI = editURI;
+    [hero followCover:current];
+    current.bounds = CGRectMake(0, 0, 182, 182);
+    current.image = coverCopy(current.bounds.size);
+    [hero followCover:current];
+    HARNESS_CHECK(hero.picture.image == current.image);
+    UIImage *drawn = coverCopy(CGSizeMake(200, 200));
+    hero.drawn = YES;
+    [hero placeDrawn];
+    [hero takeImage:drawn];
+    current.image = coverCopy(current.bounds.size);
+    HARNESS_CHECK(hero.picture.image == drawn);
+}
+
 static void checkCollapsingCover(void) {
     SGRPlaylistHero *hero = [[SGRPlaylistHero alloc] initWithFrame:CGRectMake(0, 0, 390, 362)];
     CGRect rest = CGRectMake(0, 0, 238, 238);
@@ -300,6 +328,7 @@ static void checkStackedFit(void) {
 }
 
 @interface FreeTierPlaylistFixtureFTPViewController : _TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController
+@property(nonatomic, copy) NSString *playlistURI;
 @property(nonatomic, copy) NSString *playlistName;
 @property(nonatomic, strong) NSString *playlistDescription;
 @property(nonatomic) double fullHeaderHeight, topAccessoryViewHeight;
@@ -347,6 +376,85 @@ static void checkStackedFit(void) {
 }
 @end
 
+static void checkPlaylistEdits(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id previous = [defaults objectForKey:SGRKeyPlaylistEdits];
+    NSString *full = [@"" stringByPaddingToLength:2000 withString:@"x" startingAtIndex:0];
+    NSString *over = [full stringByAppendingString:@"x"];
+    NSDictionary *mixed = @{editURI: @{@"name": full}, @"bad": @{@"name": @"bad"},
+        @"spotify:playlist:0000000000000000000000": @42,
+        @"spotify:playlist:0000000000000000000001": @{@"name": @42},
+        @"spotify:playlist:0000000000000000000002": @{@"description": over},
+        @"spotify:playlist:0000000000000000000003": @{@"unknown": @"bad"}};
+    [defaults setObject:mixed forKey:SGRKeyPlaylistEdits];
+    NSDictionary *valid = SGRPlaylistStoredEdits();
+    HARNESS_CHECK(valid.count == 1 && [valid[editURI][@"name"] isEqual:full]);
+    HARNESS_CHECK(SGRPlaylistStoredEdits() == valid);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlaylistEditsDidChange object:editURI];
+    HARNESS_CHECK(SGRPlaylistStoredEdits() != valid);
+    HARNESS_CHECK(!SGRPlaylistSaveEdit(editURI, over, nil) && !SGRPlaylistSaveEdit(editURI, nil, over));
+    HARNESS_CHECK([[defaults objectForKey:SGRKeyPlaylistEdits] isEqual:mixed]);
+    NSMutableDictionary *many = [NSMutableDictionary dictionary];
+    for (int i = 0; i < 500; i++) many[[NSString stringWithFormat:@"spotify:playlist:%022d", i]] = @{@"name": @"old"};
+    [defaults setObject:many forKey:SGRKeyPlaylistEdits];
+    HARNESS_CHECK(!SGRPlaylistSaveEdit(editURI, @"extra", nil));
+    HARNESS_CHECK([[defaults objectForKey:SGRKeyPlaylistEdits] isEqual:many]);
+    NSString *first = @"spotify:playlist:0000000000000000000000";
+    HARNESS_CHECK(SGRPlaylistSaveEdit(first, full, nil));
+    HARNESS_CHECK([SGRPlaylistEditForURI(first)[@"name"] isEqual:full]);
+    many[editURI] = @{@"name": @"extra"};
+    [defaults setObject:many forKey:SGRKeyPlaylistEdits];
+    HARNESS_CHECK(!SGRPlaylistEditsValid(many));
+    HARNESS_CHECK([SGRPlaylistStoredEdits() isEqual:many]);
+    HARNESS_CHECK(!SGRPlaylistSaveEdit(@"spotify:playlist:0000000000000000000500", @"new", nil));
+    HARNESS_CHECK([[defaults objectForKey:SGRKeyPlaylistEdits] isEqual:many]);
+    HARNESS_CHECK(SGRPlaylistSaveEdit(first, @"updated", nil));
+    many[first] = @{@"name": @"updated"};
+    HARNESS_CHECK([[defaults objectForKey:SGRKeyPlaylistEdits] isEqual:many]);
+    SGRPlaylistClearEdit(editURI);
+    [many removeObjectForKey:editURI];
+    HARNESS_CHECK([[defaults objectForKey:SGRKeyPlaylistEdits] isEqual:many]);
+    [defaults removeObjectForKey:SGRKeyPlaylistEdits];
+    HARNESS_CHECK(SGRPlaylistSaveChanges(editURI, @" New ", @" Body ", @"Old", @"Body"));
+    HARNESS_CHECK([SGRPlaylistEditForURI(editURI) isEqual:@{@"name": @"New"}]);
+    HARNESS_CHECK(SGRPlaylistSaveChanges(editURI, @"Old", @"", @" Old ", @"Body"));
+    HARNESS_CHECK([SGRPlaylistEditForURI(editURI) isEqual:@{@"description": @""}]);
+    HARNESS_CHECK(SGRPlaylistSaveChanges(editURI, @"Old", @"Body", @"Old", @"Body"));
+    HARNESS_CHECK(!SGRPlaylistEditForURI(editURI));
+    if (previous) [defaults setObject:previous forKey:SGRKeyPlaylistEdits];
+}
+
+__attribute__((objc_runtime_name("Reprise_ActionsBarKit.ActionsBarChipCollectionView")))
+@interface FixtureSortChips : UICollectionView @end
+@implementation FixtureSortChips @end
+
+static void checkPlaylistSort(void) {
+    UIView *page = [UIView new], *toolbar = [UIView new], *first = [UIButton new], *second = [UIButton new];
+    toolbar.accessibilityIdentifier = SGRPlaylistCurationIdentifier;
+    [page addSubview:toolbar];
+    [page addSubview:first];
+    [page addSubview:second];
+    UICollectionView *chips = [[FixtureSortChips alloc] initWithFrame:CGRectMake(0, 0, 320, 32)
+                                               collectionViewLayout:[UICollectionViewFlowLayout new]];
+    [toolbar addSubview:chips];
+    [chips layoutIfNeeded];
+    HARNESS_CHECK(!SGRPlaylistHeaderHasSort(page) && !chips.layer.needsLayout);
+    SGRPlaylistTakeSort(page, first);
+    HARNESS_CHECK(SGRPlaylistHeaderHasSort(page) && chips.layer.needsLayout);
+    [chips layoutIfNeeded];
+    SGRPlaylistTakeSort(page, second);
+    [first removeFromSuperview];
+    HARNESS_CHECK(SGRPlaylistHeaderHasSort(page) && chips.layer.needsLayout);
+    [chips layoutIfNeeded];
+    [second removeFromSuperview];
+    HARNESS_CHECK(!SGRPlaylistHeaderHasSort(page) && chips.layer.needsLayout);
+    [page addSubview:second];
+    HARNESS_CHECK(!SGRPlaylistHeaderHasSort(page));
+    SGRPlaylistTakeSort(page, second);
+    SGRPlaylistTakeSort(page, nil);
+    HARNESS_CHECK(!SGRPlaylistHeaderHasSort(page));
+}
+
 static void checkPlaylistCard(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSDictionary *arguments = [defaults volatileDomainForName:NSArgumentDomain];
@@ -357,7 +465,7 @@ static void checkPlaylistCard(void) {
         SGPrefsChanged();
     };
     style(0);
-    NSArray<NSString *> *keys = @[SGRKeyPlaylistFullCover, SGRKeyAlbumFullCover, SGRKeyFullCoverMigrated, SGRKeyPlaylistDisc];
+    NSArray<NSString *> *keys = @[SGRKeyPlaylistFullCover, SGRKeyAlbumFullCover, SGRKeyFullCoverMigrated, SGRKeyPlaylistDisc, SGRKeyPlaylistEdits];
     NSMutableDictionary *previous = [NSMutableDictionary dictionary];
     for (NSString *key in keys) previous[key] = [defaults objectForKey:key];
     BOOL creator = sg_creatorLine, description = sg_description;
@@ -454,10 +562,23 @@ static void checkPlaylistCard(void) {
     [gradient removeFromSuperview];
 
     HARNESS_CHECK([info.descriptionTarget.body isEqual:original]);
+    page.playlistURI = editURI;
+    [defaults setObject:@{editURI: @{@"description": @"Local"}} forKey:SGRKeyPlaylistEdits];
+    sg_description = NO;
+    [layout settle];
+    NSString *body = nil;
+    HARNESS_CHECK(SGRPlaylistPageEditInfo(page.view, NULL, NULL, &body, NULL) && [body isEqual:original]);
+    HARNESS_CHECK(info.descriptionTarget.hidden && !info.descriptionTarget.body);
+    sg_description = YES;
+    [layout settle];
+    HARNESS_CHECK([info.descriptionTarget.body isEqual:@"Local"]);
+    HARNESS_CHECK(SGRPlaylistSaveChanges(editURI, @"Name only", original, page.playlistName, original));
     NSMutableString *html = [@"<a>Today</a> &amp; &quot;tomorrow&quot;" mutableCopy];
     page.playlistDescription = html;
     [layout settle];
     HARNESS_CHECK([info.descriptionLabel.text isEqual:@"Today & \"tomorrow\""]);
+    SGRPlaylistClearEdit(editURI);
+    page.playlistURI = nil;
     [html setString:@"<b>Rock</b>&nbsp;&#39;n&#x27; &lt;Roll&gt;"];
     [layout settle];
     HARNESS_CHECK([info.descriptionLabel.text isEqual:@"Rock 'n' <Roll>"]);
@@ -573,7 +694,7 @@ static void checkPlaylistCard(void) {
             CGFloat gap = [title convertPoint:CGPointZero toView:page.view].y - CGRectGetMaxY(square);
             HARNESS_CHECK(round(gap) >= 16 && square.size.width == 254 && square.size.height == 254);
             HARNESS_CHECK(round(CGRectGetMidX(square)) == 195 && round(CGRectGetMinY(square)) == 114 + offset.doubleValue);
-            HARNESS_CHECK(image.alpha == (offset.doubleValue == -127 ? 0 : 1));
+            HARNESS_CHECK(image.alpha == 1);
             HARNESS_CHECK(CGRectGetMaxY(info.frame) <= block.bounds.size.height);
             for (UIView *v in info.subviews) if (!v.hidden)
                 HARNESS_CHECK(CGRectGetMaxY(v.frame) <= block.bounds.size.height);
@@ -587,7 +708,7 @@ static void checkPlaylistCard(void) {
     [layout settle];
     [info layoutIfNeeded];
     HARNESS_CHECK(CGRectEqualToRect(cover.frame, CGRectMake(143, 68, 104, 104)));
-    HARNESS_CHECK(image.alpha == 0 && CGRectGetMaxY(info.frame) <= 140);
+    HARNESS_CHECK(image.alpha == 1 && CGRectGetMaxY(info.frame) <= 140);
     sg_creatorLine = creator;
     sg_description = description;
     [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
@@ -600,6 +721,9 @@ static void checkPlaylistCard(void) {
 }
 
 void checkPlaylistDetails(void) {
+    checkPlaylistEdits();
+    checkPlaylistSort();
+    checkCoverChanges();
     checkFindPills();
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"harness.below26"]) return;
     checkStackedFit();

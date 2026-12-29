@@ -52,7 +52,7 @@ void SGRRadioArtwork(SGRStation *station, BOOL thumbnail, void (^display)(UIImag
     UIImage *logo = url ? [cache objectForKey:url] : nil;
     if (logo) { display(logo); return; }
     CGFloat side = thumbnail ? 192 : coverPixels;
-    NSString *key = [NSString stringWithFormat:@"%@-%g", station.stationID, side];
+    NSString *key = [NSString stringWithFormat:@"%@-%@-%g", station.stationID, station.symbol, side];
     UIImage *fallback = [cache objectForKey:key];
     if (!fallback) {
         fallback = cover(station, side);

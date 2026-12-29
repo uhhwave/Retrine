@@ -1008,7 +1008,20 @@ static NSUInteger libraryURLsOnMain, libraryCreditReads;
 }
 @end
 
-@interface _TtC25Collection_DataLoaderImpl42CollectionDataLoaderArtistMetadataResponse : NSObject
+@implementation NSURL (ArtistFixture)
+- (NSURL *)spt_freeTierCollectionArtistRedirectURI {
+    return [self.absoluteString isEqual:@"spotify:artist:fixture"] ?
+        [NSURL URLWithString:@"spotify:artist:1111111111111111111111"] : nil;
+}
+@end
+
+@interface _TtC25Collection_DataLoaderImpl42CollectionDataLoaderArtistMetadataResponse : NSObject <SGArtistMetadata>
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, copy) NSURL *URL, *collectionURL;
+@property (nonatomic, copy) NSDate *addTime;
+@property (nonatomic, copy) NSDictionary *artistPortraits;
+@property (nonatomic) BOOL isFollowed, isBanned;
+@property (nonatomic) NSUInteger artistTracksCount, availableOfflineStatus;
 @end
 @implementation _TtC25Collection_DataLoaderImpl42CollectionDataLoaderArtistMetadataResponse
 @end
@@ -1043,8 +1056,26 @@ __attribute__((objc_runtime_name("_TtC25Collection_DataLoaderImpl29CollectionEsp
     options:(id)options completion:(id)completion onError:(id)error { HARNESS_FAIL(@"unexpected album request"); }
 - (id)subscribeArtistViewForArtistURL:(NSURL *)artist withMetadataProtocols:(NSArray *)fields
     andTracksProtocols:(NSArray *)tracks options:(id)options completion:(SGMetadataUpdate)completion
-    onError:(SGArtistError)error { HARNESS_FAIL(@"unexpected metadata request"); }
+    onError:(SGArtistError)error {
+    completion([_TtC25Collection_DataLoaderImpl42CollectionDataLoaderArtistMetadataResponse new], [FeedResponse new]);
+    return [SGArtistToken new];
+}
 - (void)cancel { self.update = nil; }
+@end
+
+@interface FetchLoader : ArtistLoader
+@property (nonatomic, copy) SGTracksUpdate fetched;
+@property (nonatomic, copy) SGArtistError failed;
+@end
+@implementation FetchLoader
+- (void)fetchAllTracksWithPolicyProtocols:(NSArray *)fields options:(id<SGArtistFetchOptions>)options
+    replyOnMainThread:(BOOL)main completion:(SGTracksUpdate)update onError:(SGArtistError)error {
+    expect(!main && options != self && options.minimumUpdateInterval == self.minimumUpdateInterval &&
+           [fields containsObject:artistsField] && [fields containsObject:urlField] &&
+           [fields containsObject:nameField] && [fields containsObject:albumNameField], @"unfiltered library requests credits and searchable fields");
+    self.fetched = update;
+    self.failed = error;
+}
 @end
 
 @interface LibraryLoader : ArtistLoader
@@ -1130,7 +1161,12 @@ static ArtistPlayer *artistPlayer;
 id SGPlayer(void) { return artistPlayer; }
 SPTPlayerState *SGPlayerState(void) { return nil; }
 
-static void checkArtistLoader(void) {
+static void checkArtistLoader(ArtistLoader *loader) {
+    nativeRow = nativeHeader = NO;
+    BOOL library = loader.class != ArtistLoader.class;
+    FetchLoader *fetch = [loader isKindOfClass:FetchLoader.class] ? (id)loader : nil;
+    if (library) expect(configureArtistLoader(loader.class, objc_getProtocol("SPTCollectionPlatformDataLoaderRequestToken")),
+                        @"library loader available");
     UIViewController *page = [CollectionArtistViewController new];
     ArtistTable *table = [[ArtistTable alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
     table.traitOverrides.displayScale = 2;
@@ -1142,9 +1178,7 @@ static void checkArtistLoader(void) {
     artistPlayer = [ArtistPlayer new];
     SGLikedSelection *selection = prepareSelection(page, YES);
     [selection layoutArtistControls];
-    ArtistLoader *loader = [ArtistLoader new];
-    expect(![loader respondsToSelector:@selector(subscribeAllTracksWithPolicyProtocols:options:completion:onError:)],
-           @"artist-only fixture lacks library subscription");
+    loader.minimumUpdateInterval = 0.5;
     NSURL *context = [NSURL URLWithString:@"spotify:artist:fixture"];
     Track *z = song(@"spotify:track:1111111111111111111111", @"Zulu", @"Artist", @"Live");
     Track *a = song(@"spotify:track:2222222222222222222222", @"Alpha", @"Guest", @"Live");
@@ -1152,6 +1186,17 @@ static void checkArtistLoader(void) {
     a.isPlayStatePlayable = z.isPlayStatePlayable = YES;
     FeedResponse *snapshot = [FeedResponse new];
     snapshot.items = @[z, b, a];
+    if (library) {
+        Track *credit = z.artists.firstObject;
+        credit.URL = [context spt_freeTierCollectionArtistRedirectURI];
+        b.artists = @[credit];
+        Track *other = a.artists.firstObject;
+        other.URL = [NSURL URLWithString:@"spotify:artist:2222222222222222222222"];
+        a.artists = @[other, credit];
+        Track *unrelated = song(@"spotify:track:4444444444444444444444", @"Other", @"Guest", @"Live");
+        unrelated.artists = @[other];
+        snapshot.items = @[z, unrelated, b, a];
+    }
     snapshot.availableOfflineStatus = 2;
     __block id<SGArtistResponse> shown;
     __block LikedFixture *binder;
@@ -1162,8 +1207,16 @@ static void checkArtistLoader(void) {
             binder = [[LikedFixture alloc] initWithURLs:[result.items valueForKey:@"URL"]];
             table.dataSource = (id)binder;
             [selection layoutArtistControls];
-        } onError:nil];
-    expect(loader.update != nil, @"artist-only subscription uses native delivery");
+        } onError:^(NSError *error) { HARNESS_FAIL(@"unexpected artist error: %@", error); }];
+    __block NSUInteger count;
+    id<SGArtistCancellation> metadataToken;
+    if (library) {
+        metadataToken = [loader subscribeArtistViewForArtistURL:context withMetadataProtocols:@[] andTracksProtocols:@[item]
+            options:loader completion:^(id<SGArtistMetadata> metadata, id<SGArtistResponse> tracks) {
+                count = metadata.artistTracksCount;
+            } onError:nil];
+        waitFor(^BOOL { return loader.update != nil; }, @"artist subscription started");
+    } else expect(loader.update != nil, @"artist-only subscription uses native delivery");
     NSIndexPath *second = [NSIndexPath indexPathForRow:1 inSection:0];
     if (getenv("ARTIST_MISSING_TOKEN")) {
         loader.update(snapshot);
@@ -1178,8 +1231,13 @@ static void checkArtistLoader(void) {
         return;
     }
     expect(selection.controls && !selection.artistBindingPending, @"mounted controls wait for artist rows without polling");
-    loader.update(snapshot);
+    if (fetch) {
+        loader.update([FeedResponse new]);
+        waitFor(^BOOL { return fetch.fetched != nil; }, @"empty native artist result requests full library");
+        fetch.fetched(snapshot);
+    } else loader.update(snapshot);
     waitFor(^BOOL { return shown && !selection.artistBindingPending; }, @"native snapshot binds after the first rows");
+    if (library) expect([shown.items isEqual:@[z, b, a]] && count == 3, @"secondary credit included in rows and metadata count");
     [selection begin];
     [selection.choices selectAll:@[z.URL.absoluteString, b.URL.absoluteString]];
     SGArtistControls *controls = selection.controls;
@@ -1187,7 +1245,7 @@ static void checkArtistLoader(void) {
     controls.field.text = @"live";
     [controls.field sendActionsForControlEvents:UIControlEventEditingChanged];
     expect([shown.items isEqual:@[a, z]] && shown.length == 2 && shown.unfilteredLength == 3 &&
-           shown.availableOfflineStatus == 2, @"native artist rows search album and sort title without rechecking credits");
+           shown.availableOfflineStatus == 2, @"artist rows search album and sort title including guest track");
     expect([selection.selected.array isEqual:@[z.URL.absoluteString]], @"native filtering removes hidden selections");
     expect(!selection.artistBindingPending, @"settled native controls do not schedule another bind");
     [selection end];
@@ -1202,6 +1260,7 @@ static void checkArtistLoader(void) {
            @"header hook submits the same queue from its first URI");
     artistPlayer.context = nil;
     [token cancel];
+    [metadataToken cancel];
     [selection layoutArtistControls];
     expect(!loader.update && !selection.artistBindingPending, @"cancelled artist feed disconnects without layout polling");
     [binder tableView:table didSelectRowAtIndexPath:second];
@@ -1209,6 +1268,28 @@ static void checkArtistLoader(void) {
     expect(nativeRow && nativeHeader && !artistPlayer.context, @"cancelled subscription falls back to native playback");
     detach(page);
     artistPlayer = nil;
+}
+
+static void checkFetchFailure(void) {
+    FetchLoader *loader = [FetchLoader new];
+    NSError *failure = [NSError errorWithDomain:@"library" code:1 userInfo:nil];
+    __block NSError *reported;
+    id<SGArtistCancellation> token = [loader subscribeArtistTracksForArtistURL:[NSURL URLWithString:@"spotify:artist:fixture"]
+        withPolicyProtocols:@[pageFields] options:loader completion:^(id<SGArtistResponse> result) {
+            HARNESS_FAIL(@"obsolete fetch published");
+        } onError:^(NSError *error) { reported = error; }];
+    waitFor(^BOOL { return loader.update != nil; }, @"artist updates connected");
+    loader.update([FeedResponse new]);
+    waitFor(^BOOL { return loader.fetched != nil; }, @"first fetch pending");
+    SGTracksUpdate obsolete = loader.fetched;
+    loader.fetched = nil;
+    loader.update([FeedResponse new]);
+    waitFor(^BOOL { return loader.fetched != nil; }, @"artist change refreshes library");
+    obsolete([FeedResponse new]);
+    loader.failed(failure);
+    waitFor(^BOOL { return reported != nil; }, @"current fetch failure delivered");
+    expect(reported == failure && !loader.update, @"library error disconnects native subscription");
+    [token cancel];
 }
 
 static void checkArtistResubscribe(UIViewController *page, ArtistTable *table, SGArtistControls *controls) {
@@ -1234,7 +1315,7 @@ static void checkArtistResubscribe(UIViewController *page, ArtistTable *table, S
             displayed = response.items;
             [table reloadData];
         };
-        SGArtistToken *token = [SGArtistFeed subscribe:scope loader:loader policy:@[] options:loader];
+        SGArtistToken *token = [SGArtistFeed subscribe:scope loader:loader policy:@[] options:loader watch:nil];
         waitFor(^BOOL { return loader.update != nil; }, @"replacement artist feed subscribed");
         loader.update(snapshot);
         waitFor(^BOOL { return displayed != nil; }, @"replacement artist tracks delivered");
@@ -1271,7 +1352,7 @@ static void checkLibraryChanges(void) {
         expect(NSThread.isMainThread, @"artist observer updates on main");
         published = result.items;
     };
-    SGArtistToken *token = [SGArtistFeed subscribe:scope loader:loader policy:@[] options:loader];
+    SGArtistToken *token = [SGArtistFeed subscribe:scope loader:loader policy:@[] options:loader watch:nil];
     waitFor(^BOOL { return loader.update != nil; }, @"artist subscribed");
     Track *artist = [Track new];
     artist.URL = [NSURL URLWithString:scope.artist];
@@ -1326,7 +1407,7 @@ static void checkLibraryChanges(void) {
     SGArtistScope *profile = [SGArtistScope new];
     profile.artist = scope.artist;
     profile.update = scope.update;
-    SGArtistToken *profileToken = [SGArtistFeed subscribe:profile loader:loader policy:@[] options:loader];
+    SGArtistToken *profileToken = [SGArtistFeed subscribe:profile loader:loader policy:@[] options:loader watch:nil];
     waitFor(^BOOL { return loader.update != nil; }, @"artist profile subscribed");
     @autoreleasepool {
         LibrarySnapshot *snapshot = [LibrarySnapshot new];
@@ -1358,7 +1439,7 @@ static void checkLibraryChanges(void) {
     related.artist = second.URL.absoluteString;
     __block NSArray *other;
     related.update = ^(id<SGArtistResponse> result) { other = result.items; };
-    SGArtistToken *otherToken = [SGArtistFeed subscribe:related loader:loader policy:@[] options:loader];
+    SGArtistToken *otherToken = [SGArtistFeed subscribe:related loader:loader policy:@[] options:loader watch:nil];
     waitFor(^BOOL { return other != nil; }, @"related artist uses the live feed");
     printf("10000 tracks: %lu/%lu liked, %lu credit reads\n", (unsigned long)published.count,
            (unsigned long)other.count, (unsigned long)libraryCreditReads);
@@ -1800,7 +1881,7 @@ static void checkPull(UIWindowScene *scene) {
 @implementation LikedScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     if (getenv("ARTIST_MISSING_TOKEN")) {
-        checkArtistLoader();
+        checkArtistLoader([ArtistLoader new]);
         puts("PASS Artist unavailable");
         exit(0);
     }
@@ -1809,7 +1890,12 @@ static void checkPull(UIWindowScene *scene) {
     id pinned = [defaults objectForKey:SGKeyArtistSearchPinned];
     [defaults removeObjectForKey:SGKeyArtistSearchPinned];
     [defaults removeObjectForKey:SGKeyArtistOrder];
-    checkArtistLoader();
+    checkArtistLoader([ArtistLoader new]);
+    [defaults removeObjectForKey:SGKeyArtistOrder];
+    checkArtistLoader([LibraryLoader new]);
+    [defaults removeObjectForKey:SGKeyArtistOrder];
+    checkArtistLoader([FetchLoader new]);
+    checkFetchFailure();
     checkLibraryChanges();
     [defaults removeObjectForKey:SGKeyArtistOrder];
     checkList();

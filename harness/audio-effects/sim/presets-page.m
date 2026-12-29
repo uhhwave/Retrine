@@ -63,12 +63,15 @@ typedef NS_ENUM(NSInteger, ImportCase) { InvalidExtension, InvalidScript, Invali
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.traitOverrides.displayScale = 2;
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.nav = [[UINavigationController alloc] initWithRootViewController:[UIViewController new]];
     self.window.rootViewController = self.nav;
     [self.window makeKeyAndVisible];
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
     [store removeObjectForKey:SGKeyDSPUserPresets];
+    for (NSString *key in @[SGKeyDSPTrackPresets, SGKeyDSPGenrePresets, SGKeyDSPTrackBaseline, SGKeyDSPAutoSwitch])
+        [store removeObjectForKey:key];
     for (NSString *key in store.dictionaryRepresentation.allKeys) {
         if ([key hasPrefix:@"spotifyglass.dsp"]) [store removeObjectForKey:key];
     }
@@ -155,8 +158,8 @@ static void checkOutputPicker(void) {
                     [self checkImport:scenario + 1];
                 };
                 if (!duplicate) {
-                    NSString *expected = scenario == InvalidExtension ? @"Not a file this effect takes" :
-                                         scenario == InvalidScript ? @"Could not import the file" : @"Preset not imported";
+                    NSString *expected = scenario == InvalidExtension ? @"Not a File This Effect Takes" :
+                                         scenario == InvalidScript ? @"Could Not Import the File" : @"Preset not imported";
                     HARNESS_CHECK([alert.title isEqual:expected] && alert.actions.count == 1);
                     [alert dismissViewControllerAnimated:NO completion:next];
                     return;
@@ -206,7 +209,58 @@ static UISearchBar *checkSearchSpacing(UITableView *table, CGRect above, NSInteg
     return bar;
 }
 
+static UITableViewCell *assignment(UITableView *table, NSInteger section, NSInteger row) {
+    NSIndexPath *path = [NSIndexPath indexPathForRow:row inSection:section];
+    [table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+    [table layoutIfNeeded];
+    UITableViewCell *cell = [table cellForRowAtIndexPath:path];
+    HARNESS_CHECK(cell.window && cell.accessoryView.window);
+    CGRect accessory = SGFrameIn(cell.accessoryView, cell);
+    HARNESS_CHECK(CGRectGetMaxX(accessory) <= CGRectGetWidth(cell.bounds) && CGRectGetMinX(accessory) >= CGRectGetMaxX(cell.contentView.frame));
+    return cell;
+}
+
+static void chooseFactory(UITableViewCell *cell, NSUInteger index) {
+    UIButton *button = (UIButton *)cell.accessoryView;
+    UIMenu *factory = (UIMenu *)button.menu.children[1];
+    [button sendAction:(UIAction *)factory.children[index]];
+}
+
 - (void)run {
+    NSString *uri = @"spotify:track:abcdefghijklmnopqrstuv";
+    SGDSPTrackChanged(uri, @"A long title that wraps on a narrow phone", @"Artist", @{@"genre": @"Jazz"}, nil);
+    UITableViewController *tracks = (id)SGDSPTrackPresetsPage();
+    [self.nav pushViewController:tracks animated:NO];
+    UITableView *table = tracks.tableView;
+    HarnessWhen(@"track and genre menus visible", ^BOOL {
+        return table.window && !self.nav.transitionCoordinator && [table numberOfRowsInSection:1] == 2;
+    }, ^{
+        HARNESS_CHECK([(UISwitch *)assignment(table, 0, 0).accessoryView isOn]);
+        chooseFactory(assignment(table, 1, 1), 0);
+        HARNESS_CHECK([table numberOfRowsInSection:2] == 2 && SGDSPSwitch(SGKeyDSPBass));
+        chooseFactory(assignment(table, 1, 0), 3);
+        UITableViewCell *saved = assignment(table, 3, 0);
+        UIListContentConfiguration *content = (id)saved.contentConfiguration;
+        HARNESS_CHECK([content.text isEqual:@"A long title that wraps on a narrow phone"] &&
+                      [content.secondaryText isEqual:@"Artist · playing now"] && SGDSPSwitch(SGKeyDSPReverb));
+        UIButton *button = (UIButton *)saved.accessoryView;
+        HARNESS_CHECK([button.accessibilityValue isEqual:@"Concert hall"] && button.titleLabel.intrinsicContentSize.width <= button.bounds.size.width);
+        for (NSNumber *section in @[@3, @2]) {
+            NSIndexPath *path = [NSIndexPath indexPathForRow:0 inSection:section.integerValue];
+            UIContextualAction *remove = [table.delegate tableView:table trailingSwipeActionsConfigurationForRowAtIndexPath:path].actions.firstObject;
+            HARNESS_CHECK(remove);
+            remove.handler(remove, table, ^(BOOL done) { HARNESS_CHECK(done); });
+            HARNESS_CHECK(SGDSPSwitch(SGKeyDSPBass) == (section.integerValue == 3));
+        }
+        HARNESS_CHECK([table numberOfRowsInSection:2] == 1);
+        SGDSPTrackChanged(nil, nil, nil, nil, nil);
+        HARNESS_CHECK(![table numberOfRowsInSection:1]);
+        [self.nav popViewControllerAnimated:NO];
+        [self checkHeadphones];
+    });
+}
+
+- (void)checkHeadphones {
     checkOutputPicker();
     NSURL *folder = [SGDataRoot(NSCachesDirectory) URLByAppendingPathComponent:@"AutoEq" isDirectory:YES];
     HARNESS_CHECK([NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil]);

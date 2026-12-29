@@ -13,4 +13,9 @@ typedef NS_ENUM(NSInteger, SGPinList) {
 SGPinList SGPinListOf(NSData *request);
 NSArray<NSString *> *SGPinOrderOf(NSArray<NSString *> *stored, NSArray<NSString *> *current);
 NSArray<NSString *> *SGPinOrderMoved(NSArray<NSString *> *order, NSArray<NSString *> *shown, NSString *uri);
-NSData *SGPinOrderAnswer(NSData *answer, NSArray<NSString *> *stored, NSArray<SGPin *> **pins, BOOL *whole);
+typedef struct {
+    BOOL liked, episodes, local;
+} SGPinHidden;
+
+NSData *SGPinOrderAnswer(NSData *answer, NSArray<NSString *> *stored, SGPinHidden hidden,
+                         NSArray<SGPin *> **pins, NSArray<NSString *> **completeOrder);

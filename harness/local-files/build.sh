@@ -35,9 +35,10 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK
 CFFIXED_USER_HOME="$OUT/home" "$OUT/bridge"
 # The native cover consumer's Logos watcher over the production resolver and a late system artwork.
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Native/LocalFiles/LocalCover.x" > "$OUT/LocalCover.m"
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Native/Player/CoverUpdates.x" > "$OUT/CoverUpdates.m"
 xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK" -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -fobjc-arc -g -Wall -Werror -I"$SRC" -I"$OUT" -I"$SRC/Native/LocalFiles" \
-    "$HERE/watcher.m" "$SRC/Shared/LocalFiles/LocalCover.m" "$SRC/Shared/LocalFiles/LocalFiles.m" \
+    "$HERE/watcher.m" "$OUT/CoverUpdates.m" "$SRC/Native/Player/FrontCover.m" "$SRC/Shared/LocalFiles/LocalCover.m" "$SRC/Shared/LocalFiles/LocalFiles.m" \
     -framework UIKit -framework MediaPlayer -framework CoreGraphics -framework Foundation -framework ImageIO "$SRC/Core/SGDataRoot.m" -o "$OUT/watcher"
 CFFIXED_USER_HOME="$OUT/home" "$OUT/watcher"
 # The actual Logos observer over a fake player and now-playing extras sink.

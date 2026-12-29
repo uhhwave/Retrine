@@ -340,6 +340,29 @@ static void checkNavigation(UIWindow *window) {
     HARNESS_CHECK(SGRThemeDelete(key));
 }
 
+static void checkLookAccent(UIView *home, UIView *library) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id saved = [defaults objectForKey:SGRKeyAccent];
+    [defaults setInteger:0x330000 forKey:SGRKeyAccent];
+    SGRAccentPreferencesChanged();
+    UILabel *playing = [UILabel new];
+    [library addSubview:playing];
+    playing.textColor = UIColor.orangeColor;
+    UIView *tile = [UIView new];
+    tile.accessibilityIdentifier = @"Shortcut.Card.Home";
+    UIProgressView *progress = [UIProgressView new];
+    [tile addSubview:progress];
+    [home addSubview:tile];
+    HARNESS_CHECK(rgb(playing.textColor) == 0x330000);
+    [defaults setInteger:0x000033 forKey:SGRKeyAccent];
+    SGRAccentPreferencesChanged();
+    HARNESS_CHECK(rgb(playing.textColor) == 0x000033 && rgb(progress.progressTintColor) == 0x000033);
+    [tile removeFromSuperview];
+    [playing removeFromSuperview];
+    [defaults setObject:saved forKey:SGRKeyAccent];
+    SGRAccentPreferencesChanged();
+}
+
 static void startNavigation(UIWindow *window) {
     void (^run)(void) = ^{
         checkNavigation(window);
@@ -368,6 +391,7 @@ static void startNavigation(UIWindow *window) {
         }
         return YES;
     }, ^{
+        checkLookAccent(home.view, library);
         [nav.view removeFromSuperview];
         [library removeFromSuperview];
         run();

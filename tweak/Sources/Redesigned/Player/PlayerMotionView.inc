@@ -4,9 +4,10 @@
 @property (nonatomic, readonly) AVPlayerItem *shaderItem;
 #endif
 @property (nonatomic) CGFloat screenHeight;
+// It shows a Cover shape Full width still cover (showFullWidth:animated:), faded into the field.
+@property (nonatomic, readonly) BOOL fullWidth;
 // Plays inside the cover, filling it: no foot, dim or blur. Set before -playFile:poster:.
 @property (nonatomic) BOOL inCover;
-// Runs when the clip is given up: it drew nothing kGiveUp seconds after it was first on screen in front, or
 // its item or the looper failed kRebuildsMost times. The owner takes the clip away, so the poster or Fluid
 // shows instead; `why` says which, for the log.
 @property (nonatomic, copy) void (^gaveUp)(NSString *why);
@@ -17,6 +18,7 @@
 // The cover alone, with no video: drawn and dimmed as a poster is, at least kStillLeastAspect tall. Called again, it
 // draws the new picture in place.
 - (void)showStill:(UIImage *)cover;
+- (void)showFullWidth:(UIImage *)cover animated:(BOOL)animated;
 - (void)appear:(BOOL)animated then:(void (^)(void))done;
 - (void)setBlurred:(BOOL)blurred animated:(BOOL)animated;
 // The clip is leaving the player (another track's replaces it, or the background changed): it plays nothing
@@ -67,6 +69,7 @@
     BOOL _playerWatched;
     BOOL _looperWatched;
     AVPlayerItem *_watchedItem;   // the item the player has, watched for failing
+    UIImage *_fullWidthCover;     // Cover shape Full width still cover, nil for a clip or full-screen still
 }
 
 #if SG_CLOVER
@@ -313,15 +316,60 @@ static CAReplicatorLayer *softCopy(void) {
     }
 }
 
+- (BOOL)fullWidth {
+    return _fullWidthCover != nil;
+}
+
+// The part of a cover that lies under the status bar and the header: the top quarter of what is not cut away.
+static CGImageRef headOf(CGImageRef cover) CF_RETURNS_RETAINED {
+    CGFloat width = CGImageGetWidth(cover), height = CGImageGetHeight(cover);
+    CGFloat shownWidth = MIN(width, height / kStillAspect), shownHeight = MIN(height, width * kStillAspect);
+    return CGImageCreateWithImageInRect(cover, CGRectMake((width - shownWidth) / 2, (height - shownHeight) / 2, shownWidth, shownHeight / 4));
+}
+
+// Another cover crosses over the last in the same layer, so nothing shows through between the two.
+- (void)showFullWidth:(UIImage *)cover animated:(BOOL)animated {
+    if (cover == _fullWidthCover) return;
+    BOOL first = !_fullWidthCover;
+    _fullWidthCover = cover;
+    _luminances = [NSMutableData data];
+    // In two halves, so that a title's strokes are not averaged away with the ground between them.
+    CGImageRef head = headOf(cover.CGImage);
+    CGFloat half = CGImageGetWidth(head) / 2.0, tall = CGImageGetHeight(head);
+    for (int i = 0; i < 2; i++) {
+        CGImageRef side = CGImageCreateWithImageInRect(head, CGRectMake(i * half, 0, half, tall));
+        addLuminances(side, _luminances);
+        CGImageRelease(side);
+    }
+    CGImageRelease(head);
+    [CATransaction begin];
+    [CATransaction setDisableActions:first || !animated];
+    [CATransaction setAnimationDuration:SGRCrossfade];
+    if (first) {
+        // Nothing under it but the field, and no text over its foot: no color drawn on, no blur, no dim there.
+        _foot.hidden = _veil.hidden = _soft.hidden = _adjust.hidden = _adjustLift.hidden = YES;
+        _deepen.hidden = _lift.hidden = _scrim.hidden = _seamBlur.hidden = YES;
+        easeOut(_clipMask, kStillFadeFrom, 1);
+    }
+    _still.contents = (__bridge id)cover.CGImage;
+    [self updateDim];
+    [CATransaction commit];
+    [self setNeedsLayout];
+}
+
 - (void)updateDim {
+    if (_fullWidthCover) {
+        CGFloat dim = SGRPlayerClipDim(brightEnd(_luminances, YES), UIAccessibilityDarkerSystemColorsEnabled(), NO);
+        _dim.opacity = (float)dim;
+        return;
+    }
     // Reduce Transparency puts the lyrics on black, as the material it replaced went opaque there.
     BOOL contrast = UIAccessibilityDarkerSystemColorsEnabled();
     BOOL hideAdjustment = _soft.hidden || _lyricsUp || contrast;
     BOOL changed = _adjust.hidden != hideAdjustment;
     if (changed) _adjust.hidden = _adjustLift.hidden = hideAdjustment;
-    CGFloat bright = brightEnd(_luminances);
+    CGFloat bright = brightEnd(_luminances, NO);
     CGFloat dim = _lyricsUp && SGRReduceTransparency() ? 1 : SGRPlayerClipDim(bright, contrast, _lyricsUp);
-    // Eased toward the Music app's look, except where the text's contrast is a setting's (Increase Contrast) or the
     // lyrics' own.
     if (!_lyricsUp && !contrast) dim *= kDimSoften;
     if (_dim.opacity != (float)dim) { _dim.opacity = (float)dim; changed = YES; }
@@ -355,8 +403,8 @@ static CAReplicatorLayer *softCopy(void) {
 - (void)appear:(BOOL)animated then:(void (^)(void))done {
     if (animated) _picture.alpha = 0;
     void (^apply)(void) = ^{
-        self->_picture.alpha = 1;
-        if (!self->_inCover && kSeamBlur) self->_seamBlur.effect = blurEffect();
+        self->_picture.alpha = self->_fullWidthCover && self->_lyricsUp ? 0 : 1;
+        if (!self->_inCover && !self->_fullWidthCover && kSeamBlur) self->_seamBlur.effect = blurEffect();
     };
     if (animated) {
         SGRAnimate(SGRMotionFade, apply, ^(BOOL finished) {
@@ -387,7 +435,12 @@ static CAReplicatorLayer *softCopy(void) {
     if (blurred == _lyricsUp) return;
     if (self == sg_motion) SGRBackdropInkFollow(animated ? SGRCrossfade : 0);
     _lyricsUp = blurred;
-    // Behind the lyrics the whole clip is blurred and dimmed instead (the dim's lyrics share).
+    if (_fullWidthCover) {
+        void (^apply)(void) = ^{ self->_picture.alpha = blurred ? 0 : 1; };
+        if (animated) SGRAnimate(SGRMotionFade, apply, nil);
+        else apply();
+        return;
+    }
     NSUInteger turn = ++_blurTurn;
     CALayer *layer = _picture.layer;
     if (blurred && !layer.filters && !SGRReduceTransparency()) {

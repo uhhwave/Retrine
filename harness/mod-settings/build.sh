@@ -8,20 +8,52 @@ rm -rf "$OUT"; mkdir -p "$OUT/gen" "$OUT/ModSettingsHarness.app"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/App/ModSettings.x" > "$OUT/gen/ModSettings.m"
 
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+MAIN="$(dirname "$0")/main.m"
 set --
+if [ "${WEB_REMOTE_HARNESS:-0}" = 1 ]; then
+    HERE=$(cd "$(dirname "$0")" && pwd)
+    sed '/^static NSDictionary \*storedDefaults/,$d' "$SRC/App/About/Backup.m" > "$OUT/gen/settings-filter.inc"
+    cat > "$OUT/gen/entitlements.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>application-identifier</key><string>com.retrine.modsettingsharness</string>
+</dict></plist>
+PLIST
+    set -- -DSG_REMOTE_SETTINGS_TEST=1 -I"$OUT/gen" -I"$SRC/App/About" "$HERE/../web-remote-ui/check.m" "$SRC/App/About/SGDiagnosticRedaction.m" \
+        -Wl,-sectcreate,__TEXT,__entitlements,"$OUT/gen/entitlements.plist"
+fi
 if [ "${PIXIE_HARNESS:-0}" = 1 ]; then
     HERE=$(cd "$(dirname "$0")" && pwd)
     python3 -B "$HERE/../pixie-settings/objects" "$OUT"
     set -- -DSG_CLOVER=1 -DSG_PIXIE_HARNESS=1 -Wl,-export_dynamic "$HERE/clover-stubs.m" "$HERE/../pixie-settings/main.m"
 fi
+if [ "${MUSIC_RECOGNITION_HARNESS:-0}" = 1 ]; then
+    HERE=$(cd "$(dirname "$0")" && pwd)
+    set -- -DSG_MUSIC_RECOGNITION_TEST=1 "$HERE/../music-recognition-ui/check.m" \
+        "$SRC/Shared/MusicRecognition/MusicRecognitionSheet.m" "$SRC/Shared/MusicRecognition/RecognitionSession.m" \
+        "$SRC/Shared/MusicRecognition/MusicSettings.m" "$SRC/Shared/MusicRecognition/AudD.m" \
+        "$SRC/Shared/MusicRecognition/MusicResults.m" "$SRC/Shared/SpotifyMetadata/SGSongCovers.m"
+fi
+HERE=$(cd "$(dirname "$0")" && pwd)
+if [ "${LISTENING_PARTY_HARNESS:-0}" = 1 ]; then
+    MAIN="$HERE/../listening-party-ui/main.m"
+    set -- "$HERE/../listening-party-ui/check.m" "$SRC/Shared/ListeningParty/ListeningParty.m" \
+        "$SRC/Shared/ListeningParty/PartyClient.m" "$SRC/Shared/ListeningParty/PartySync.m" \
+        "$SRC/Shared/ListeningParty/PartyProtocol.m"
+else
+    set -- "$@" "$HERE/../listening-party-ui/stub.m"
+fi
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 \
     "$@" \
     -I"$SRC" -I"$SRC/App" -I"$SRC/Redesigned/Playlist" -I"$SRC/Redesigned/Search" -isysroot "$SDK" -Wall -Werror -Wno-deprecated-declarations -DSG_VERSION=\"1.0.0-harness\" \
-    "$(dirname "$0")/main.m" "$(dirname "$0")/background-check.m" "$(dirname "$0")/information-check.m" "$(dirname "$0")/prompt-check.m" "$(dirname "$0")/search-pull-check.m" "$(dirname "$0")/../tabbar/touch.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/stubs.m" \
+    "$MAIN" "$(dirname "$0")/background-check.m" "$(dirname "$0")/information-check.m" "$(dirname "$0")/prompt-check.m" "$(dirname "$0")/search-pull-check.m" "$(dirname "$0")/../tabbar/touch.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/stubs.m" \
     "$OUT"/gen/ModSettings.m "$SRC"/App/RootHeader.m "$SRC"/App/ModePicker.m "$SRC"/App/Onboarding/LayoutChoice.m \
     "$SRC/Redesigned/Pages/SGRDrawer.m" "$SRC/Redesigned/Kit/SGRGlass.m" \
+    "$SRC/Redesigned/Home/SGRPageAmbient.m" "$SRC/Redesigned/Kit/SGRFlow.m" \
     "$(dirname "$0")/playback-probe.m" "$SRC"/App/About/Signing.m "$SRC"/App/About/AboutSettings.m "$SRC"/Shared/AnimatedArtwork/AnimatedArtworkSettings.m \
     "$SRC/Shared/AnimatedArtwork/SGFanartKey.m" "$SRC/Core/SGKeychain.m" \
+    "$SRC/Shared/WebRemote/WebRemoteSettings.m" "$SRC/Shared/WebRemote/SGRemoteHTTP.m" \
     "$SRC"/Shared/AnimatedArtwork/SGLyricsClipPicture.m "$SRC"/Shared/LockScreenLyrics/SGLyricsClip.m \
     "$SRC"/Shared/LockScreenLyrics/SGLyricsClipDrawing.m "$SRC"/Shared/LyricsBackground/LyricsBackground.m \
     "${APP_ICON_SOURCE:-$SRC/Shared/AppIcon/AppIcon.m}" "$SRC"/Shared/ArtistBlock/ArtistBlockSettings.m \
@@ -36,7 +68,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Redesigned/Kit/SGRPagePreview.m "$SRC"/Redesigned/Kit/SGRDiscView.m "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRPalette.m \
     "$SRC"/Redesigned/Kit/SGRAccentContext.m "$SRC"/Redesigned/Theme/SGRThemeStore.m "$SRC"/Core/SGTopController.m \
     "$SRC"/Core/SGVisualMode.m "$SRC"/Redesigned/Kit/SGRModeCover.m "$SRC"/Redesigned/Kit/SGRModeThumb.m \
-    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m \
+    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGBackdropLuma.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m \
     "$SRC/Core/SGAccentWash.m" \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     "${PROMPT_SOURCE:-$SRC/Shared/LyricsTranslation/TranslationPrompt.m}" \

@@ -2,6 +2,7 @@
 // in through AudioEffects.h's setters, so it is clamped and applied the way the page's own changes are.
 #import "Core/SGLocalize.h"
 #import "Core/SGFileName.h"
+#import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
 #import "AudioEffects.h"
 #import "AudioEffectsApply.h"
 #import "AudioEffectsPresets.h"
@@ -252,9 +253,40 @@ NSDictionary<NSString *, NSDictionary *> *SGDSPBackupPresets(id presets, BOOL im
         NSUInteger bytes = [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
         if (!bytes || bytes > kBackupPresetNameLimitBytes) continue;
         NSDictionary *values = presetFileValues(presets[name], YES);
-        if (values.count) kept[name] = values;
+        // A reset preset is empty before validation, not just after filtering.
+        if (values.count || ![presets[name] count]) kept[name] = values;
     }
     return kept;
+}
+
+NSString *SGDSPGenreTag(NSString *text) {
+    if (![text isKindOfClass:NSString.class]) return nil;
+    NSString *tag = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+    if (!tag.length || tag.length > 80 || [tag rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].length ||
+        [tag rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@",;"]].length) return nil;
+    return tag.precomposedStringWithCanonicalMapping;
+}
+
+BOOL SGDSPValidPresetMap(NSDictionary *map, BOOL tracks, NSDictionary *catalog) {
+    if (![map isKindOfClass:NSDictionary.class] || map.count > (tracks ? 4096 : 256)) return NO;
+    for (NSString *key in map) {
+        id pick = map[key];
+        if (tracks) {
+            if (!SGSpotifyValidURI(key, @"track") || ![pick isKindOfClass:NSDictionary.class] || [pick count] != 3) return NO;
+            for (NSString *field in @[@"title", @"artist"]) {
+                NSString *value = pick[field];
+                if (![value isKindOfClass:NSString.class] || value.length > 512) return NO;
+            }
+            if (![pick[@"title"] length]) return NO;
+            pick = pick[@"preset"];
+        } else if (![SGDSPGenreTag(key) isEqual:key]) return NO;
+        if ([pick isKindOfClass:NSString.class]) {
+            if (![pick length] || [pick lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > kBackupPresetNameLimitBytes) return NO;
+            if (catalog && ![catalog[pick] isKindOfClass:NSDictionary.class]) return NO;
+        } else if (![pick isKindOfClass:NSDictionary.class] || [pick count] != 1 ||
+                   !SGDSPFactoryPresetWithID(pick[@"factory"])) return NO;
+    }
+    return [NSJSONSerialization isValidJSONObject:map];
 }
 
 // Share the saved values with a name safe for Files.

@@ -82,8 +82,8 @@ int main(int argc, char **argv) {
             [files createDirectoryAtURL:[one URLByAppendingPathComponent:@"weights"] withIntermediateDirectories:YES attributes:nil error:nil];
             for (NSArray *file in @[@[@"small", @2000], @[@"weights/big", @24000000]]) {
                 NSString *path = [one URLByAppendingPathComponent:file[0]].path;
-                [files createFileAtPath:path contents:nil attributes:nil];
-                CHECK(!truncate(path.fileSystemRepresentation, [file[1] longLongValue]));
+                NSData *body = fixtureBody([@"one/" stringByAppendingString:file[0]], [file[1] longLongValue]);
+                CHECK([body writeToFile:path atomically:YES]);
             }
             NSDictionary *note = @{@"models": @[@"one", @"two"], @"cellular": @YES, @"run": NSUUID.UUID.UUIDString};
             CHECK([note writeToURL:[store().folder URLByAppendingPathComponent:@"downloading.plist"] error:nil]);

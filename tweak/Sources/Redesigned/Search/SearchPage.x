@@ -29,8 +29,9 @@
 // Layout passes without the header before that is logged.
 static const NSUInteger kMissesLogged = 60;
 static NSString *const kCameraIdentifier = @"SearchToolBar.AccessoryItem.ScannablesButton";
-// The camera this far before the avatar, both on a capsule as tall as Home's pill reaching this far past them.
-static const CGFloat kCameraGap = 4, kGroupHeight = 44, kGroupPad = 4;
+// The header's pill, sized as Home's and the Library's (HomeHeader.x): 44pt tall, the avatar's centre half that in
+// from its end, the camera's 48pt before it, which is 32pt from the avatar's edge.
+static const CGFloat kPillHeight = 44, kPillPad = 6, kPillFaceGap = 32;
 // The capsule's material goes and comes back over this long as Spotify fades the row out and in.
 static const NSTimeInterval kGlassFade = 0.15;
 
@@ -165,7 +166,7 @@ static BOOL placeCamera(UIView *camera, UIView *face, BOOL rtl) {
         if (camera && !CGAffineTransformIsIdentity(camera.transform)) camera.transform = CGAffineTransformIdentity;
         return NO;
     }
-    CGFloat x = rtl ? CGRectGetMaxX(face.frame) + kCameraGap : CGRectGetMinX(face.frame) - kCameraGap - camera.bounds.size.width;
+    CGFloat x = (rtl ? CGRectGetMaxX(face.frame) + kPillFaceGap : CGRectGetMinX(face.frame) - kPillFaceGap) - camera.bounds.size.width / 2;
     // The center is where the stack put it, whatever transform an earlier pass left on it.
     CGFloat natural = camera.center.x - camera.bounds.size.width / 2;
     CGAffineTransform move = CGAffineTransformMakeTranslation(x - natural, 0);
@@ -193,6 +194,15 @@ static void layoutHeader(UIStackView *row) {
         row.semanticContentAttribute = direction;
         [row setNeedsLayout];
     }
+    BOOL codesEnabled = SGHidden(SGRKeySearchSpotifyCodes);
+    NSDirectionalEdgeInsets margins = row.layoutMarginsRelativeArrangement ? row.directionalLayoutMargins : NSDirectionalEdgeInsetsZero;
+    CGFloat inset = face && ((camera && codesEnabled) || SGBelowiOS26()) ? kPillPad : 0;
+    if (face && margins.leading != inset) {
+        margins.leading = inset;
+        row.insetsLayoutMarginsFromSafeArea = NO;
+        row.directionalLayoutMargins = margins;
+        row.layoutMarginsRelativeArrangement = YES;
+    }
     [row layoutIfNeeded];
     // The first pass can grow the toolbar from its fitting width to the page width.
     // Read its safe span and its bounds on the same side of that pass.
@@ -219,7 +229,8 @@ static void layoutHeader(UIStackView *row) {
             }
         }
     }
-    UIView *pane = SGRGlassGroupPill(row, codes ? @[camera, face] : @[], &kGroupKey, kGroupHeight, kGroupPad);
+    CGFloat cameraPad = (kPillHeight - camera.bounds.size.width) / 2;
+    UIView *pane = SGRGlassGroupPillEdges(row, codes ? @[camera, face] : @[], &kGroupKey, kPillHeight, rtl ? kPillPad : cameraPad, rtl ? cameraPad : kPillPad);
     followFade(row, pane);
 
     UILabel *title = SGRLargeTitleIn(row, &kTitleKey);
@@ -230,7 +241,7 @@ static void layoutHeader(UIStackView *row) {
     UIFont *font = SGCategoryCappedFont(SGRFocus() ? UIFontTextStyleTitle2 : UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
     if (![title.font isEqual:font]) title.font = font;
 
-    CGRect group = codes ? CGRectInset(camera.frame, -kGroupPad, 0) : face.frame;
+    CGRect group = codes && pane ? pane.superview.frame : face.frame;
     CGFloat trailing = !face ? safe.size.width :
         (rtl ? CGRectGetMaxX(safe) - CGRectGetMaxX(group) : CGRectGetMinX(group) - CGRectGetMinX(safe)) - SGRGrid;
     CGFloat height = ceil(font.lineHeight);

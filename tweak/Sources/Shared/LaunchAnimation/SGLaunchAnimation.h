@@ -47,6 +47,9 @@ void SGLaunchAnimationDismissActive(void);
 
 // Last-played artwork thumbnail cache (Caches/RetrineLaunchArtwork.jpg, max 256x256 px).
 NSURL *SGLaunchArtworkCacheURL(void);
+void SGLaunchArtworkPrepareForStyle(SGLaunchAnimationStyle style);
+UIImage *SGLaunchArtworkMemoryImage(void);
+// Synchronous disk validation for explicit callers, never for presentation.
 UIImage *SGLaunchArtworkLoadCachedImage(void);
 void SGLaunchArtworkPersistImage(UIImage *image, NSString *identity, dispatch_block_t completion);
 void SGLaunchArtworkClearCache(void);

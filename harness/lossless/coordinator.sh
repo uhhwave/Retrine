@@ -19,3 +19,4 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -g -fsanitize=
     "$here/coordinator.m" -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox -o "$out/check"
 "$out/check"
 LOSSLESS_OFF=1 "$out/check"
+sh "$here/capture-race.sh"

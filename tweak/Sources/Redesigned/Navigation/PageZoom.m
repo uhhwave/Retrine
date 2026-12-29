@@ -1,5 +1,6 @@
 #import "PageZoom.h"
 #import "Core/SGCore.h"
+#import "Redesigned/Home/Home.h"
 #import "Redesigned/Kit/SGRField.h"
 
 @interface UIViewController (SGRPageZoomPage)
@@ -81,18 +82,23 @@ static CGFloat artworkCornerRadius(UIView *artwork) {
     return radius;
 }
 
+static BOOL artworkVisible(UIImageView *artwork) {
+    UIWindow *window = artwork.window;
+    if (!window || !artwork.image) return NO;
+    CGRect visible = [artwork convertRect:artwork.bounds toView:window];
+    for (UIView *view = artwork; view; view = view.superview) {
+        if (view.hidden || view.alpha <= 0) return NO;
+        if (view.clipsToBounds) visible = CGRectIntersection(visible, [view convertRect:view.bounds toView:window]);
+    }
+    return !CGRectIsEmpty(CGRectIntersection(visible, window.bounds));
+}
+
 @implementation SGRPageZoomSource
 - (UIView *)visibleArtwork {
     UIImageView *artwork = self.artwork;
-    UIWindow *window = artwork.window;
-    if (!window || !self.image || artwork.image != self.image) return nil;
+    if (artwork.image != self.image) return nil;
     if (self.cell && objc_getAssociatedObject(self.cell, &reuseKey) != self.generation) return nil;
-    CGRect visible = [artwork convertRect:artwork.bounds toView:window];
-    for (UIView *view = artwork; view; view = view.superview) {
-        if (view.hidden) return nil;
-        if (view.clipsToBounds) visible = CGRectIntersection(visible, [view convertRect:view.bounds toView:window]);
-    }
-    return CGRectIsEmpty(CGRectIntersection(visible, window.bounds)) ? nil : artwork;
+    return artworkVisible(artwork) ? artwork : nil;
 }
 @end
 
@@ -400,10 +406,13 @@ static BOOL artworkHolder(UIView *view) {
            [identifier isEqualToString:@"Components.UI.CardLibrary.Artwork"];
 }
 
-// Only Spotify's artwork holders, never a Play glyph, badge or a row's More button.
+// Top Picks renders its own cover outside the transparent native holder.
 static UIImageView *artworkIn(UIView *view, BOOL insideHolder) {
+    if (view.hidden || view.alpha <= 0) return nil;
+    UIImageView *large = SGRHomeLargeCardCover(view);
+    if (large && [large isDescendantOfView:view] && artworkVisible(large)) return large;
     insideHolder |= artworkHolder(view);
-    if (insideHolder && [view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image) return (UIImageView *)view;
+    if (insideHolder && [view isKindOfClass:UIImageView.class] && artworkVisible((UIImageView *)view)) return (UIImageView *)view;
     for (UIView *child in view.subviews) {
         UIImageView *image = artworkIn(child, insideHolder);
         if (image) return image;
@@ -439,7 +448,7 @@ void SGRPageZoomCapture(UIView *sender) {
         source.page = nav.topViewController;
         break;
     }
-    if (source.navigation && source.visibleArtwork) pending = source;
+    if (source.navigation) pending = source;
 }
 
 void SGRPageZoomReuse(UIView *cell) {
@@ -450,10 +459,8 @@ void SGRPageZoomPrepare(UINavigationController *navigation, UIViewController *pa
     SGRPageZoomSource *source = pending;
     pending = nil;
     SGRPageZoomDelegateProxy *proxy = objc_getAssociatedObject(navigation, &proxyKey);
-    if (proxy && navigation.delegate != (id)proxy) {
-        objc_setAssociatedObject(page, &sourceKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        return;
-    }
+    objc_setAssociatedObject(page, &sourceKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (proxy && navigation.delegate != (id)proxy) return;
     if (!SGFlag(SGRKeyPageZoom, NO) || !animated || !source ||
         source.navigation != navigation || source.page != navigation.topViewController ||
         !source.visibleArtwork || ![page respondsToSelector:@selector(URI)]) return;

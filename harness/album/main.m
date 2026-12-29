@@ -1,6 +1,7 @@
 // A mock of Spotify's album page under its own class names and accessibility identifiers, built from
 // trees/clean/album/03.txt, so Redesigned/Album can be laid out and looked at on the Mac.
 #import <UIKit/UIKit.h>
+#import <dlfcn.h>
 #import <objc/runtime.h>
 #import <AVFoundation/AVFoundation.h>
 #import "../download-mock.h"
@@ -13,6 +14,7 @@
 #import "../shared/bars-check.h"
 #import "../shared/bars-player.h"
 #import "Core/SGPrefs.h"
+#import "Core/SGViewTree.h"
 #import "Shared/AlbumQueue/AlbumQueue.h"
 #import "motion-visibility.h"
 #import "hero-veil-check.h"
@@ -398,6 +400,23 @@ static NSUInteger barsVariant;
 @interface MockAlbum_PageImpl20FooterStructuredDataView : UIView @end
 @implementation MockAlbum_PageImpl20FooterStructuredDataView @end
 
+// UIKit also walks descendants during frame changes and reuse.
+static BOOL fixtureImage(void *caller) {
+    Dl_info origin, fixture;
+    HARNESS_CHECK(dladdr(caller, &origin) && dladdr((void *)fixtureImage, &fixture));
+    return origin.dli_fbase == fixture.dli_fbase;
+}
+
+@interface FooterTraversalProbe : UIView
+@property (nonatomic) BOOL traversed;
+@end
+@implementation FooterTraversalProbe
+- (NSArray<UIView *> *)subviews {
+    if (fixtureImage(__builtin_return_address(0))) self.traversed = YES;
+    return super.subviews;
+}
+@end
+
 #import "../shared/scroll-list.h"
 
 @interface ScrollAlbumSource : NSObject <UICollectionViewDataSource> @end
@@ -476,6 +495,55 @@ static UILabel *label(UIView *parent, CGRect frame, NSString *text, CGFloat size
     inner.accessibilityIdentifier = [identifier stringByAppendingString:@"-internal"];
     [encore addSubview:inner];
     return inner;
+}
+
+static void verifyFooterCleanup(UIView *page) {
+    _TtC12Element_List18CollectionViewCell *cell = [[_TtC12Element_List18CollectionViewCell alloc]
+        initWithFrame:CGRectMake(0, 0, 320, 64)];
+    cell.rowHeight = 64;
+    UICollectionViewLayoutAttributes *fit = [UICollectionViewLayoutAttributes layoutAttributesForCellWithIndexPath:
+        [NSIndexPath indexPathForItem:0 inSection:0]];
+    fit.frame = cell.bounds;
+    UIView *other = box(cell.contentView, UIView.class, cell.bounds, nil);
+    FooterTraversalProbe *probe = (id)box(other, FooterTraversalProbe.class, other.bounds, nil);
+    probe.traversed = NO;
+    SGForEachView(other, ^(UIView *v) { (void)v; });
+    HARNESS_CHECK(probe.traversed);
+    void (^checkNonFooter)(void) = ^{
+        probe.traversed = NO;
+        [cell preferredLayoutAttributesFittingAttributes:fit];
+        HARNESS_CHECK(!probe.traversed);
+        [cell prepareForReuse];
+        HARNESS_CHECK(!probe.traversed);
+    };
+    checkNonFooter();
+    [other removeFromSuperview];
+    [page addSubview:cell];
+    UIView *footer = box(cell.contentView, MockAlbum_PageImpl20FooterStructuredDataView.class, cell.bounds, nil);
+    UIView *line = box(footer, UIView.class, footer.bounds, @"Album.ConsumptionExperience");
+    UILabel *count = label(line, line.bounds, @"22 songs", 11, UIColor.whiteColor, @"Encore.Label");
+    UILabel *mixed = label(line, line.bounds, @"22 songs • Album", 11, UIColor.whiteColor, @"Encore.Label");
+    UILabel *changed = label(line, line.bounds, @"22 songs • Label", 11, UIColor.whiteColor, @"Encore.Label");
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    id old = [prefs objectForKey:SGRKeyAlbumHideCount];
+    SGSetEnabled(SGRKeyAlbumHideCount, YES);
+    [cell preferredLayoutAttributesFittingAttributes:fit];
+    [cell preferredLayoutAttributesFittingAttributes:fit];
+    HARNESS_CHECK(count.hidden && [mixed.text isEqual:@"Album"] && [changed.text isEqual:@"Label"]);
+    changed.text = @"New content";
+    [footer removeFromSuperview];
+    [cell removeFromSuperview];
+    [cell.contentView addSubview:other];
+    probe.traversed = NO;
+    [cell preferredLayoutAttributesFittingAttributes:fit];
+    HARNESS_CHECK(!probe.traversed);
+    HARNESS_CHECK(!count.hidden);
+    HARNESS_CHECK([count.text isEqual:@"22 songs"]);
+    HARNESS_CHECK([mixed.text isEqual:@"22 songs • Album"]);
+    HARNESS_CHECK([changed.text isEqual:@"New content"]);
+    checkNonFooter();
+    [prefs setObject:old forKey:SGRKeyAlbumHideCount];
+    SGPrefsChanged();
 }
 
 static UIView *byIdentifier(UIView *root, NSString *identifier) {
@@ -800,6 +868,7 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
 
     UIView *page = box(root.view, _TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView.class,
                        CGRectMake(0, 0, W, H), @"CreativeWorkPlatform.CreativeWorkTemplateView");
+    if ([fixture containsObject:@"verify-show"]) verifyFooterCleanup(page);
     // `rtl`: the page laid out right to left, as in Arabic or Hebrew; `freeze`: its first frame under the veil held.
     if ([NSProcessInfo.processInfo.arguments containsObject:@"rtl"])
         page.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;

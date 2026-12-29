@@ -63,7 +63,7 @@ int main(void) { @autoreleasepool {
         imageWithActions:^(UIGraphicsImageRendererContext *context) {
             [UIColor.redColor setFill]; UIRectFill(CGRectMake(0, 0, 8, 8));
         }];
-    SGLocalFileSaveEdit(uri, @{@"title": @"Edited"}, SGLocalFileCoverData(image), YES);
+    CHECK(saveAndWait(uri, @{@"title": @"Edited"}, SGLocalFileCoverData(image), YES));
     readEntered = dispatch_semaphore_create(0);
     releaseRead = dispatch_semaphore_create(0);
     atomic_store(&stallNextRead, true);
@@ -93,7 +93,7 @@ int main(void) { @autoreleasepool {
     puts("unlock: playing URI refresh reaches lyrics observers and restores edited artwork");
     report(nil);
     CHECK(extras.count == 0);
-    SGLocalFileSaveEdit(uri, @{}, nil, NO);
+    CHECK(saveAndWait(uri, @{}, nil, NO));
     puts("now-playing: off-main cover loading, stale-track rejection, and synchronous retained artwork passed");
     return 0;
 } }

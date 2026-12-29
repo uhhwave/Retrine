@@ -21,7 +21,7 @@ mkdir -p "$(dirname "$binary")"
 xcrun clang -target $(uname -m)-apple-ios17.0-$target "$@" -isysroot "$SDK" -fobjc-arc -I"$SRC" \
   -Wall -Werror -Wno-deprecated-declarations \
   "$ROOT/harness/wireguard/settings.m" "$ROOT/harness/scene.m" \
-  "$SRC/Shared/WireGuard/SGWGSettingsController.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLog.m" "$SRC/Settings/SGPage.m" "$SRC/../../harness/shared/settings-bars.m" \
+  "$SRC/Shared/WireGuard/SGWGSettingsController.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGUIMode.m" "$SRC/Settings/SGPage.m" "$SRC/../../harness/shared/settings-bars.m" \
   -framework UIKit -framework UniformTypeIdentifiers -framework Foundation -o "$binary"
 if [ "$target" = simulator ]; then
   cp -R "$ROOT/tweak/layout/Library/Application Support/Retrine.bundle" "$APP/"

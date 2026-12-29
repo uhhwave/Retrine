@@ -48,7 +48,6 @@ static char kOffset, kPicture;
 - (instancetype)init {
     if (!(self = [super init])) return nil;
     _views = [NSMapTable weakToStrongObjectsMapTable];
-    _scrolls = [NSHashTable weakObjectsHashTable];
     _done = [NSMutableSet set];
     _unanswered = [NSMutableOrderedSet orderedSet];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
@@ -59,7 +58,10 @@ static char kOffset, kPicture;
     [center addObserver:self selector:@selector(moved) name:UITextViewTextDidChangeNotification object:nil];
     [center addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
                    usingBlock:^(NSNotification *note) {
-        dispatch_async(dispatch_get_main_queue(), ^{ if (![self enabled]) [self stop]; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![self enabled]) [self stop];
+            else [self rested];
+        });
     }];
     SGRObservePlayerTransition(self, ^(id rest) { [(SGRRest *)rest moved]; });
     _monitor = nw_path_monitor_create();
@@ -85,7 +87,17 @@ static char kOffset, kPicture;
     else [self stop];
 }
 
+- (void)bindScrolls:(NSHashTable<UIScrollView *> *)wanted {
+    for (UIScrollView *list in _scrolls) if (![wanted containsObject:list])
+        [list removeObserver:self forKeyPath:@"contentOffset" context:&kOffset];
+    for (UIScrollView *list in wanted) if (![_scrolls containsObject:list])
+        [list addObserver:self forKeyPath:@"contentOffset" options:NSKeyValueObservingOptionOld | NSKeyValueObservingOptionNew context:&kOffset];
+    _scrolls = wanted;
+}
+
 - (void)stop {
+    [self bindScrolls:nil];
+    _shown = 0;
     [_ticket cancel];
     _ticket = nil;
     [_cover leaveOver:0];
@@ -95,7 +107,6 @@ static char kOffset, kPicture;
     [self stop];
     [_done removeAllObjects];
     [_unanswered removeAllObjects];
-    _shown = 0;
     _lost = NO;
 }
 
@@ -109,7 +120,7 @@ static char kOffset, kPicture;
     [self rested];
 }
 
-- (SGRRestingCover *)coverIn:(UIView *)view {
+- (SGRRestingCover *)coverIn:(UIView *)view scrolls:(NSHashTable<UIScrollView *> *)scrolls {
     SGRRestingReader *reader = view.window ? [_views objectForKey:view] : nil;
     UIImageView *picture = reader ? reader.picture(view) : nil;
     UIWindow *window = picture.window;
@@ -121,9 +132,7 @@ static char kOffset, kPicture;
         UIScrollView *list = (id)v;
         if (list.tracking || list.decelerating) _moved = CACurrentMediaTime();
         page = CGRectIntersection(page, [list convertRect:UIEdgeInsetsInsetRect(list.bounds, list.adjustedContentInset) toView:window]);
-        if ([_scrolls containsObject:list]) continue;
-        [_scrolls addObject:list];
-        [list addObserver:self forKeyPath:@"contentOffset" options:NSKeyValueObservingOptionOld | NSKeyValueObservingOptionNew context:&kOffset];
+        [scrolls addObject:list];
     }
     if (CGRectIsEmpty(page) || !CGRectContainsRect(CGRectInset(page, -0.5, -0.5), frame)) return nil;
     SGRRestingCover *cover = reader.album(view);
@@ -137,7 +146,7 @@ static char kOffset, kPicture;
 - (void)checkAlbum {
     SGRMovingCover *cover = _cover;
     if (!cover) return;
-    SGRRestingCover *now = [self coverIn:_view];
+    SGRRestingCover *now = [self coverIn:_view scrolls:nil];
     if (now.picture != cover.superview || ![now.link isEqual:_link]) [cover leaveOver:0];
 }
 
@@ -192,11 +201,13 @@ static char kOffset, kPicture;
 - (void)look {
     if (_ticket || SGRMovingCover.playing || !_wifi || _shown >= kCoversPerRest || ![self enabled]) return;
     NSMutableArray<SGRRestingCover *> *covers = [NSMutableArray array];
+    NSHashTable *scrolls = [NSHashTable weakObjectsHashTable];
     for (UIView *view in _views.keyEnumerator.allObjects) {
         if (![SGRMovingCover mayPlayIn:view]) continue;
-        SGRRestingCover *cover = [self coverIn:view];
+        SGRRestingCover *cover = [self coverIn:view scrolls:scrolls];
         if (cover && ![_done containsObject:cover.link]) [covers addObject:cover];
     }
+    [self bindScrolls:scrolls];
     if (CACurrentMediaTime() - _moved < kRestSeconds) { [self rested]; return; }
     NSOrderedSet<NSString *> *unanswered = _unanswered;
     [covers sortUsingComparator:^NSComparisonResult(SGRRestingCover *a, SGRRestingCover *b) {
@@ -226,7 +237,7 @@ static char kOffset, kPicture;
             return;
         }
         if (!self->_wifi || ![self enabled] || SGRMovingCover.playing) return;
-        SGRRestingCover *now = [self coverIn:view];
+        SGRRestingCover *now = [self coverIn:view scrolls:nil];
         if (![now.link isEqual:link] || CACurrentMediaTime() - self->_moved < kRestSeconds) { [self rested]; return; }
         self->_cover = [SGRMovingCover play:file over:now.picture];
         if (!self->_cover) return;

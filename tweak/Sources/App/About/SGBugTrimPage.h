@@ -37,7 +37,7 @@ SGBugTrimHandle SGBugTrimHitTest(CGPoint point,
 
 NSString *SGBugTrimFormatTime(NSTimeInterval seconds);
 NSString *SGBugTrimFormatElapsed(NSTimeInterval seconds);
-NSTimeInterval SGBugTrimVideoDuration(NSURL *url);
+void SGBugTrimLoadDurations(NSArray<NSURL *> *urls, void (^completion)(NSDictionary<NSURL *, NSNumber *> *durations));
 
 void SGBugTrimExportInPlace(NSURL *sourceURL,
                             SGBugTrimRange range,

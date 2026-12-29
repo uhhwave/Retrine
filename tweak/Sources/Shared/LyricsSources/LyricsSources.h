@@ -48,7 +48,7 @@ SGModRow *SGLyricsTypesRow(void);
 @property (nonatomic, strong) id owner;
 @property (nonatomic, copy) BOOL (^valid)(void);
 @property (nonatomic, copy) void (^completion)(SGLyricsResult *, BOOL retired);
-@property (nonatomic) BOOL advance, retired, userInitiated;
+@property (nonatomic) BOOL advance, upNext, retired, userInitiated;
 @end
 void SGKaraokeRequestExplicitly(NSString *trackID);
 // Main queue: background consumers that need timed lines now, not a hidden lyric view.
@@ -63,7 +63,7 @@ typedef NS_ENUM(NSInteger, SGLyricsBatch) { SGLyricsBatchNone, SGLyricsBatchPixi
 @interface SGLyricsRequestContext : NSObject
 @property (atomic, readonly) BOOL failed;
 @property (atomic, readonly) BOOL cancelled;
-@property (atomic) BOOL definiteMiss, credentialRejected;
+@property (atomic) BOOL definiteMiss, credentialRejected, timedOut;
 // A refusal is not a catalog miss, but retrying it cannot improve a fallback sheet.
 @property (nonatomic) BOOL recoveryUnavailable;
 @property (nonatomic) SGLyricsBatch batch;
@@ -93,6 +93,7 @@ SGLyricsHostState SGLyricsHostHealth(NSString *host);
 NSTimeInterval SGLyricsHostRateLimitUntil(NSString *host);
 BOOL SGLyricsHostCooldownActive(NSString *host, BOOL exempt);
 BOOL SGLyricsSkipRateLimitedHost(SGLyricsRequestContext *context, NSURL *url);
+NSTimeInterval SGLyricsPauseHost(NSString *host, NSTimeInterval basePause, NSTimeInterval maxPause);
 void SGLyricsResetHostRateLimits(void);
 BOOL SGLyricsRemotePathBlocked(void);
 
@@ -206,6 +207,7 @@ SGLyricsResult *SGLyricsSnapshot(SGLyricsResult *result);
 // filled in by the player, and by whichever source answered before.
 @interface SGLyricsQuery : NSObject
 @property (nonatomic) BOOL userInitiated;
+@property (nonatomic) BOOL preferWords;
 // Relax the search filter only. Local recording checks still use seconds.
 @property (nonatomic) BOOL omitDuration;
 @property (nonatomic) BOOL video;
@@ -216,6 +218,8 @@ SGLyricsResult *SGLyricsSnapshot(SGLyricsResult *result);
 @property (nonatomic) NSInteger seconds;
 // Set only on the private query copy made by SGLyricsInvoke, never on the walk's shared query.
 @property (nonatomic, strong) SGLyricsRequestContext *requestContext;
+// Takes a timed answer a source has while it asks on for a finer one. Main queue.
+@property (nonatomic, copy) void (^soFar)(SGLyricsResult *result);
 @end
 
 // The lines as Spotify's own page takes them, ♪ over a break and an empty line at the end.
@@ -246,6 +250,7 @@ typedef NS_ENUM(NSInteger, SGBulkReply) {
 SGLyricsRequestContext *SGLyricsAskBatch(SGLyricsBatch batch, NSString *key, SGLyricsQuery *query,
     void (^done)(SGBulkReply, SGLyricsResult *, NSTimeInterval retryAt));
 BOOL SGLyricsPlaybackRequestsActive(void);
+BOOL SGLyricsFetching(NSString *trackID);
 extern NSNotificationName const SGLyricsPlaybackRequestsDidIdleNotification;
 
 // Shared backoff for empty-source retries and provisional-answer recovery.

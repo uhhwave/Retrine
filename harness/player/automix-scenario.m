@@ -1786,7 +1786,7 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
         sg_arrivalTime = 0;
     });
 
-    __block BOOL animationFinished;
+    __block BOOL animationFinished = NO;
     stepOnFrame(^{ sg_arrivalTime = 1000; watchA(blend(), 15,16); });
     stepUntil(@"lease before the animated reload", ^BOOL { return !!stage(); }, ^{
         report(b, 1,16,@[c],NO,kPlaylist);
@@ -1798,8 +1798,9 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
     });
     stepOnFrame(^{
         UICollectionViewCell *incoming = cellAt(0);
-        HARNESS_CHECK([incoming valueForKey:@"currentTrack"] == b && !animationFinished &&
-                      fabs(CGRectGetMidX(incoming.frame) - CGRectGetMidX(pager.bounds)) < 1);
+        HARNESS_CHECK([incoming valueForKey:@"currentTrack"] == b);
+        HARNESS_CHECK(!animationFinished);
+        HARNESS_CHECK(fabs(CGRectGetMidX(incoming.frame) - CGRectGetMidX(pager.bounds)) < 1);
         report(b, 2,16,@[c],NO,kPlaylist);
     });
     stepOnFrame(^{

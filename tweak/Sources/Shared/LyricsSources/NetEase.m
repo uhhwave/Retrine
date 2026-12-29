@@ -9,17 +9,19 @@ static const NSTimeInterval kTimeout = 3;
 static const NSInteger kLengthSlack = 3;
 static const NSUInteger kTriedSongs = 3;
 
+// `parse` reads the reply on the session's queue, nil for one that is no dictionary; `done` gets the root and parsed value on the main queue.
 static void get(SGLyricsRequestContext *context, NSString *path, NSDictionary<NSString *, NSString *> *query,
-                void (^done)(NSDictionary *root, NSURLResponse *response, NSError *error)) {
+                id (^parse)(NSDictionary *root),
+                void (^done)(NSDictionary *root, id parsed, NSURLResponse *response, NSError *error)) {
     if (context.cancelled) return;
     NSURL *url = SGLyricsURL([@"https://music.163.com/api/" stringByAppendingString:path], query);
     if (SGLyricsRemotePathBlocked()) {
         [context noteFailure:YES];
-        dispatch_async(dispatch_get_main_queue(), ^{ if (!context.cancelled) done(nil, nil, nil); });
+        dispatch_async(dispatch_get_main_queue(), ^{ if (!context.cancelled) done(nil, nil, nil, nil); });
         return;
     }
     if (SGLyricsSkipRateLimitedHost(context, url)) {
-        dispatch_async(dispatch_get_main_queue(), ^{ if (!context.cancelled) done(nil, nil, nil); });
+        dispatch_async(dispatch_get_main_queue(), ^{ if (!context.cancelled) done(nil, nil, nil, nil); });
         return;
     }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:kTimeout];
@@ -35,8 +37,10 @@ static void get(SGLyricsRequestContext *context, NSString *path, NSDictionary<NS
         id code = SGLyricsField(root, @"code");
         if (code && ![code isEqual:@200]) root = nil;
         if (error || !root) SGLog(@"netease: %@ failed: status %ld, error %ld", path, (long)[(NSHTTPURLResponse *)response statusCode], (long)error.code);
+        NSDictionary *dict = [root isKindOfClass:NSDictionary.class] ? root : nil;
+        id parsed = parse ? parse(dict) : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!context.cancelled) done([root isKindOfClass:NSDictionary.class] ? root : nil, response, error);
+            if (!context.cancelled) done(dict, parsed, response, error);
         });
     });
     if (!context || [context trackTask:task]) [task resume];
@@ -110,7 +114,24 @@ static void tryLyrics(SGLyricsRequestContext *context, NSString *title, NSString
     }
     SGLyricsRequestContext *attempt = [SGLyricsRequestContext childOf:context];
     [context onCancel:^{ [attempt cancelRequests]; }];
-    get(attempt, @"song/lyric/v1", @{@"id": songs[index][@"id"], @"lv": @"1", @"yv": @"1", @"tv": @"-1"}, ^(NSDictionary *root, NSURLResponse *response, NSError *error) {
+    BOOL hasFallback = fallback != nil;
+    __block BOOL malformedYrc = NO;
+    get(attempt, @"song/lyric/v1", @{@"id": songs[index][@"id"], @"lv": @"1", @"yv": @"1", @"tv": @"-1"}, ^id(NSDictionary *root) {
+        id yrc = [root[@"yrc"] isKindOfClass:NSDictionary.class] ? root[@"yrc"][@"lyric"] : nil;
+        id lrcText = SGLyricsField(root[@"lrc"], @"lyric");
+        NSArray<SGKaraokeLine *> *lines = [yrc isKindOfClass:NSString.class] ? SGNetEaseLines(yrc, [lrcText isKindOfClass:NSString.class] ? lrcText : nil) : nil;
+        malformedYrc = yrc && yrc != NSNull.null && ![yrc isEqual:@""] && !lines;
+        if (lines) {
+            SGLyricsResult *result = [SGLyricsResult new];
+            result.wordTimed = result.synced = YES;
+            result.karaokeLines = lines;
+            result = SGLyricsWithoutCredits(result, title, artist, NULL);
+            if (result) return result;
+        }
+        if (hasFallback) return nil;
+        SGLyricsResult *lrc = SGLyricsLRCResult(lrcText);
+        return lrc.synced ? SGLyricsWithoutCredits(lrc, title, artist, NULL) : nil;
+    }, ^(NSDictionary *root, SGLyricsResult *parsed, NSURLResponse *response, NSError *error) {
         [attempt finishRequests];
         if (attempt.rateLimitUntil) {
             context.rateLimitUntil = attempt.rateLimitUntil;
@@ -118,28 +139,14 @@ static void tryLyrics(SGLyricsRequestContext *context, NSString *title, NSString
             done(fallback);
             return;
         }
-        id yrc = [root[@"yrc"] isKindOfClass:NSDictionary.class] ? root[@"yrc"][@"lyric"] : nil;
-        id lrcText = [root[@"lrc"] isKindOfClass:NSDictionary.class] ? root[@"lrc"][@"lyric"] : nil;
-        NSArray<SGKaraokeLine *> *lines = [yrc isKindOfClass:NSString.class] ? SGNetEaseLines(yrc, [lrcText isKindOfClass:NSString.class] ? lrcText : nil) : nil;
-        SGLyricsResult *worded = nil;
-        if (lines) {
-            worded = [SGLyricsResult new];
-            worded.wordTimed = worded.synced = YES;
-            worded.karaokeLines = lines;
-            worded = SGLyricsWithoutCredits(worded, title, artist, NULL);
-        }
-        if (worded) {
-            SGLog(@"netease: %lu word timed lines", (unsigned long)worded.karaokeLines.count);
-            done(worded);
+        if (parsed.wordTimed) {
+            SGLog(@"netease: %lu word timed lines", (unsigned long)parsed.karaokeLines.count);
+            done(parsed);
         } else {
-            SGLyricsResult *lrc = fallback;
-            if (!lrc) {
-                SGLyricsResult *parsed = SGLyricsLRCResult(lrcText);
-                if (parsed.synced) lrc = SGLyricsWithoutCredits(parsed, title, artist, NULL);
-            }
+            SGLyricsResult *lrc = fallback ?: parsed;
             tryLyrics(context, title, artist, songs, index + 1, lrc.synced ? lrc : nil, ^(SGLyricsResult *result) {
                 if (!result) {
-                    [context noteFailure:attempt.failed || !root || (yrc && yrc != NSNull.null && ![yrc isEqual:@""] && !lines)];
+                    [context noteFailure:attempt.failed || !root || malformedYrc];
                 }
                 done(result);
             });
@@ -183,7 +190,7 @@ SGLyricsAsk SGNetEaseAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *
         done(nil);
         return;
     }
-    get(query.requestContext, @"cloudsearch/pc", @{@"s": [NSString stringWithFormat:@"%@ %@", title, lead], @"type": @"1", @"limit": @"10"}, ^(NSDictionary *root, NSURLResponse *response, NSError *error) {
+    get(query.requestContext, @"cloudsearch/pc", @{@"s": [NSString stringWithFormat:@"%@ %@", title, lead], @"type": @"1", @"limit": @"10"}, nil, ^(NSDictionary *root, id parsed, NSURLResponse *response, NSError *error) {
         [query.requestContext noteFailure:!root];
         id result = [root[@"result"] isKindOfClass:NSDictionary.class] ? root[@"result"] : nil;
         id songs = result[@"songs"];

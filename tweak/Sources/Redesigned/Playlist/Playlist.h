@@ -23,7 +23,8 @@
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI); the native look's do not then.
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
-#import "PlaylistMetadataFilter.h"
+#import "Core/SGLog.h"
+#import "PlaylistEditStore.h"
 
 // Read at launch, each on until switched off (PlaylistSettings.m). PlaylistHeader.x: a tap on the header's
 // picture opens the cover full screen (Kit/SGRCoverViewer.h).
@@ -52,9 +53,6 @@ typedef NS_ENUM(NSInteger, SGRPlaylistDisc) {
 #define SGRKeyPlaylistHideSaves @"spotifyglass.redesign.playlist.hide.saves"
 #define SGRKeyPlaylistHideRowCovers @"spotifyglass.redesign.playlist.hide.rowCovers"
 #define SGRKeyPlaylistHideAddedByPicture @"spotifyglass.redesign.playlist.hide.addedByPicture"
-// Local playlist name & description overrides (dictionary: playlist URI -> @{@"name": ..., @"description": ...}).
-#define SGRKeyPlaylistEdits @"spotifyglass.redesign.playlist.edits"
-#define SGRPlaylistEditsDidChange @"SGRPlaylistEditsDidChange"
 
 // Dedicated Liked Songs settings (applied when SGRPlaylistModelIsLiked(model) is YES).
 #define SGRKeyLikedHeaderStyle @"spotifyglass.redesign.liked.headerStyle"
@@ -71,12 +69,6 @@ static inline SGRLikedRowLine SGRLikedRowLineNow(void) {
     return [raw isKindOfClass:NSNumber.class] ? SGRLikedRowLineFromInteger([raw integerValue]) : SGRLikedRowLineArtist;
 }
 
-static inline NSDictionary<NSString *, NSString *> *SGRPlaylistEditForURI(NSString *uri) {
-    if (!sgr_validPlaylistURI(uri)) return nil;
-    id raw = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeyPlaylistEdits];
-    return SGRPlaylistEditsValid(raw) ? ((NSDictionary *)raw)[uri] : nil;
-}
-
 UIViewController *SGRPlaylistSettingsPage(void);
 UIViewController *SGRLikedSettingsPage(void);
 
@@ -88,14 +80,23 @@ BOOL SGRPlaylistPageEditInfo(UIView *page, NSString **uri, NSString **spotifyNam
 extern NSString *const SGRPlaylistListIdentifier;
 extern const CGFloat SGRPlaylistTrackHeight;
 static inline Class SGRPlaylistListClass(void) {
-    return NSClassFromString(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl25FTPPlaylistCollectionView");
+    return SGFindClass(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl25FTPPlaylistCollectionView");
 }
 static inline Class SGRPlaylistLegacyListClass(void) {
-    return NSClassFromString(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl32FTPTouchCancellingCollectionView");
+    return SGFindClass(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl32FTPTouchCancellingCollectionView");
 }
 extern NSString *const SGRCollectionArtistListIdentifier;
 // PlaylistMenu.x. The row of curation pills over the first track (own-playlist/01.txt:33).
 extern NSString *const SGRPlaylistCurationIdentifier;
+BOOL SGRPlaylistClosesCuration(void);
+BOOL SGRPlaylistHeaderHasSort(UIView *page);
+static inline Class SGRPlaylistSortRowClass(void) {
+    return NSClassFromString(@"_TtC21Reprise_ActionsBarKit28ActionsBarChipCollectionView")
+        ?: NSClassFromString(@"Reprise_ActionsBarKit.ActionsBarChipCollectionView");
+}
+UIView *SGRPlaylistSelectHost(UIView *tile);
+BOOL SGRPlaylistSelecting(UIView *chip);
+UIView *SGRPlaylistChipGlass(UIView *chip);
 // The page keeps the curation row the cell `cell` is laying out, so the ⋯ sheet has Spotify's own Sort and
 // Mix buttons to fire once the list has scrolled past them. Does nothing for any other cell.
 void SGRPlaylistTakeCuration(UIView *cell);
@@ -149,6 +150,7 @@ void SGRPlaylistBindFind(UIScrollView *list, UIView *field);
 void SGRPlaylistRaiseFixed(UIView *layout, CGFloat height, CGFloat bar, CGFloat room);
 BOOL SGRPlaylistModelIsLiked(id model);
 BOOL SGRPlaylistModelIsLocalFiles(id model);
+BOOL SGRPlaylistIsYourEpisodes(id controller);
 BOOL SGRPlaylistLikedFit(id controller, UIView *layout, CGFloat bar);
 UIImage *SGRPlaylistDrawnCover(id model, UIView *layout);
 UIImage *SGRLikedSongsCover(NSInteger style);

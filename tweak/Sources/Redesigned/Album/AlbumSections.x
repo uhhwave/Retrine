@@ -32,7 +32,7 @@
 // Over the album's own line, and between it and the copyright: the spacers they sat between are gone.
 static const CGFloat kLead = 16;
 
-static char kSettledKey, kHiddenCopyrightKey;
+static char kSettledKey, kFooterMutationsKey;
 static NSHashTable<UICollectionView *> *sg_footerLists;
 
 static inline const void *footerOrigKey(void) { return sel_registerName("sgr_albumFooterOrigText"); }
@@ -45,24 +45,33 @@ static NSUInteger footerFilterMask(void) {
            (SGHidden(SGRKeyAlbumHideLabel) ? 8u : 0u);
 }
 
-static void restoreFooterLabels(UIView *root) {
-    SGForEachView(root, ^(UIView *v) {
-        if ([objc_getAssociatedObject(v, &kHiddenCopyrightKey) boolValue]) {
-            v.hidden = NO;
-            objc_setAssociatedObject(v, &kHiddenCopyrightKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        if (![v isKindOfClass:UILabel.class]) return;
+static void recordFooterMutation(UICollectionViewCell *cell, UIView *view) {
+    NSMapTable *mutations = objc_getAssociatedObject(cell, &kFooterMutationsKey);
+    if (!mutations) {
+        mutations = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
+                                         valueOptions:NSPointerFunctionsStrongMemory];
+        objc_setAssociatedObject(cell, &kFooterMutationsKey, mutations, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (![mutations objectForKey:view]) [mutations setObject:@(view.hidden) forKey:view];
+}
+
+static void restoreFooterLabels(UICollectionViewCell *cell) {
+    NSMapTable<UIView *, NSNumber *> *mutations = objc_getAssociatedObject(cell, &kFooterMutationsKey);
+    if (!mutations) return;
+    objc_setAssociatedObject(cell, &kFooterMutationsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (UIView *v in mutations.keyEnumerator) {
+        v.hidden = [mutations objectForKey:v].boolValue;
+        if (![v isKindOfClass:UILabel.class]) continue;
         UILabel *label = (UILabel *)v;
         NSString *orig = objc_getAssociatedObject(label, footerOrigKey());
-        if (!orig) return;
+        if (!orig) continue;
         NSString *applied = objc_getAssociatedObject(label, footerAppliedKey());
-        if (applied && (!label.text || [label.text isEqualToString:applied])) {
+        if (applied && ([label.text isEqualToString:applied] || (!label.text && !applied.length))) {
             label.text = orig;
         }
-        label.hidden = NO;
         objc_setAssociatedObject(label, footerOrigKey(), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(label, footerAppliedKey(), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    });
+    }
 }
 
 static void refreshFooterLists(void) {
@@ -73,7 +82,7 @@ static void refreshFooterLists(void) {
             if (!SGRAlbumFooterContent(content)) continue;
             NSIndexPath *path = [list indexPathForCell:cell];
             if (!path) continue;
-            restoreFooterLabels(cell.contentView);
+            restoreFooterLabels(cell);
             if (objc_getAssociatedObject(cell, &kSettledKey)) SGRRestoreCell(cell, &kSettledKey);
             [paths addObject:path];
         }
@@ -107,15 +116,15 @@ static BOOL isKept(UIView *content, UICollectionViewCell *cell, CGFloat width) {
         BOOL hideLabel = SGHidden(SGRKeyAlbumHideLabel);
         if (hideLabel) {
             CGFloat notesHeight = cell ? SGRAlbumNotesFooterHeight(cell, width) : 0;
-            if (notesHeight <= 0) return NO;
+            if (notesHeight <= 0) {
+                restoreFooterLabels(cell);
+                return NO;
+            }
+            recordFooterMutation(cell, copyright);
             copyright.hidden = YES;
-            objc_setAssociatedObject(copyright, &kHiddenCopyrightKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             return YES;
         }
-        if ([objc_getAssociatedObject(copyright, &kHiddenCopyrightKey) boolValue]) {
-            copyright.hidden = NO;
-            objc_setAssociatedObject(copyright, &kHiddenCopyrightKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
+        restoreFooterLabels(cell);
         SGForEachView(copyright, ^(UIView *v) {
             if (![v isKindOfClass:UILabel.class]) return;
             UILabel *label = (UILabel *)v;
@@ -126,6 +135,8 @@ static BOOL isKept(UIView *content, UICollectionViewCell *cell, CGFloat width) {
     BOOL hideDate = SGHidden(SGRKeyAlbumHideDate);
     BOOL hideCount = SGHidden(SGRKeyAlbumHideCount);
     BOOL hideLength = SGHidden(SGRKeyAlbumHideLength);
+    BOOL filter = hideDate || hideCount || hideLength;
+    if (!filter) restoreFooterLabels(cell);
     __block BOOL anyVisible = NO;
     __block BOOL sawLabel = NO;
     SGForEachView(consumption, ^(UIView *v) {
@@ -135,17 +146,12 @@ static BOOL isKept(UIView *content, UICollectionViewCell *cell, CGFloat width) {
         if (!original.length) return;
         sawLabel = YES;
         if (![label.textColor isEqual:SGRPageSecondary()]) label.textColor = SGRPageSecondary();
-        if (!hideDate && !hideCount && !hideLength) {
-            if (objc_getAssociatedObject(label, footerOrigKey())) {
-                if (![label.text isEqualToString:original]) label.text = original;
-                label.hidden = NO;
-                objc_setAssociatedObject(label, footerOrigKey(), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                objc_setAssociatedObject(label, footerAppliedKey(), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            }
+        if (!filter) {
             anyVisible = YES;
             return;
         }
         NSString *filtered = SGRAlbumFilterFooterText(original, hideDate, hideCount, hideLength);
+        recordFooterMutation(cell, label);
         objc_setAssociatedObject(label, footerOrigKey(), original, OBJC_ASSOCIATION_COPY_NONATOMIC);
         NSString *shownText = filtered ?: @"";
         objc_setAssociatedObject(label, footerAppliedKey(), shownText, OBJC_ASSOCIATION_COPY_NONATOMIC);
@@ -345,7 +351,7 @@ static NSMutableSet<NSString *> *sg_loggedMessages;
     // Cells are reused across kinds, and one settled before can hold a track row now.
     if (!SGRAlbumFooterContent(content) || !SGRAlbumPageOf(cell)) {
         SGRAlbumNotesForgetFooter(cell);
-        restoreFooterLabels(cell.contentView);
+        restoreFooterLabels(cell);
         if (objc_getAssociatedObject(cell, &kSettledKey)) SGRRestoreCell(cell, &kSettledKey);
         return %orig;
     }
@@ -413,9 +419,9 @@ static NSMutableSet<NSString *> *sg_loggedMessages;
 }
 
 - (void)prepareForReuse {
+    restoreFooterLabels((UICollectionViewCell *)self);
     %orig;
     SGRAlbumNotesForgetFooter((UICollectionViewCell *)self);
-    restoreFooterLabels(((UICollectionViewCell *)self).contentView);
     if (objc_getAssociatedObject(self, &kSettledKey)) SGRRestoreCell((UICollectionViewCell *)self, &kSettledKey);
 }
 %end

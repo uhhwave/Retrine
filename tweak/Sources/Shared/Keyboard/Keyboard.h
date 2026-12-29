@@ -52,6 +52,7 @@ NSString *SGKeyboardCommandTitle(SGKeyboardCommandID command);
 // The system volume after one press, both ends 0–1: the 16-step grid's point above `volume` (`up`) or below
 // it, 6.25 percentage points a step, clamped to 0–100%.
 double SGKeyboardVolumeAfterStep(double volume, BOOL up);
+BOOL SGSetSystemVolume(float level);
 
 // ⌘F's: opens Search and puts the keyboard up in its field (Keyboard.x).
 void SGKeyboardOpenSearch(void);

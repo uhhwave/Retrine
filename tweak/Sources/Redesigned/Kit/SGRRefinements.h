@@ -73,6 +73,7 @@ typedef NS_ENUM(NSInteger, SGRSavedMark) {
     SGRSavedMarkPlainCheck,    // a plain checkmark in the accent
     SGRSavedMarkDot,           // a filled dot in the accent
     SGRSavedMarkHeart = 3,     // a filled heart in the accent
+    SGRSavedMarkStar = 4,      // a star, outlined until saved and filled in the accent once saved
 };
 // The mark from what is stored under SGRKeySavedMark (`stored`, -1 when nothing is) and Plain checkmark's switch of
 // before (SGRKeyPlainCheck, read and never written): a stored mark wins, and nothing stored or a value that is none of

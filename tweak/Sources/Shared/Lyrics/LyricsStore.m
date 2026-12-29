@@ -75,6 +75,53 @@ static NSArray *encodeWords(NSArray *beats) {
     return words;
 }
 
+static NSString *storedTranslation(SGKaraokeLine *line) {
+    return line.translationMade ? nil : optionalText(line.translation);
+}
+
+static SGKaraokeLine *storedPronunciation(SGKaraokeLine *line) {
+    return line.pronunciationMade ? nil : line.pronunciation;
+}
+
+static BOOL sameValue(id a, id b) {
+    return a == b || [a isEqual:b];
+}
+
+static BOOL sameWords(NSArray<SGKaraokeWord *> *a, NSArray<SGKaraokeWord *> *b) {
+    if (a == b) return YES;
+    if (!a || !b || a.count != b.count) return NO;
+    for (NSUInteger i = 0; i < a.count; i++) {
+        SGKaraokeWord *x = a[i], *y = b[i];
+        if (x != y && (x.start != y.start || x.end != y.end || x.joined != y.joined || !sameValue(x.text, y.text))) return NO;
+    }
+    return YES;
+}
+
+// A timing upgrade can copy every line just to carry display-only annotations.
+static BOOL sameStoredLine(SGKaraokeLine *a, SGKaraokeLine *b, NSUInteger depth) {
+    if (a == b) return YES;
+    if (!a || !b || a.fileOwned || b.fileOwned || depth > kStoreDepth) return NO;
+    if (a.start != b.start || a.end != b.end || a.align != b.align || a.timing != b.timing ||
+        a.pronunciationMade != b.pronunciationMade || !sameValue(a.voice, b.voice) ||
+        (a.voice.length && (a.voiceIndex != b.voiceIndex || a.groupNumber != b.groupNumber)) ||
+        !sameValue(a.note, b.note) || !sameValue(a.givenText, b.givenText)) return NO;
+    NSString *translation = storedTranslation(a);
+    if (!sameValue(translation, storedTranslation(b)) ||
+        (translation && !sameValue(optionalText(a.translationLanguage), optionalText(b.translationLanguage)))) return NO;
+    return sameWords(a.sourceWords ?: a.words, b.sourceWords ?: b.words) &&
+        sameWords(a.filledWords, b.filledWords) &&
+        sameStoredLine(a.backing, b.backing, depth + 1) &&
+        sameStoredLine(storedPronunciation(a), storedPronunciation(b), depth + 1);
+}
+
+BOOL SGLyricsStoreSameLines(NSArray<SGKaraokeLine *> *a, NSArray<SGKaraokeLine *> *b) {
+    if (a == b) return YES;
+    if (a.count != b.count) return NO;
+    for (NSUInteger i = 0; i < a.count; i++)
+        if (!sameStoredLine(a[i], b[i], 0)) return NO;
+    return YES;
+}
+
 static NSDictionary *encodeLine(SGKaraokeLine *line, NSUInteger depth) {
     if (![line isKindOfClass:SGKaraokeLine.class] || line.fileOwned || depth > kStoreDepth) return nil;
     NSArray *words = encodeWords(line.sourceWords ?: line.words);
@@ -89,7 +136,7 @@ static NSDictionary *encodeLine(SGKaraokeLine *line, NSUInteger depth) {
     }
     if (line.note) record[@"note"] = line.note;
     if (line.givenText) record[@"givenText"] = line.givenText;
-    NSString *translation = line.translationMade ? nil : optionalText(line.translation);
+    NSString *translation = storedTranslation(line);
     if (translation) record[@"translation"] = translation;
     NSString *language = translation ? optionalText(line.translationLanguage) : nil;
     if (language) record[@"translationLanguage"] = language;
@@ -98,8 +145,9 @@ static NSDictionary *encodeLine(SGKaraokeLine *line, NSUInteger depth) {
         if (!backing) return nil;
         record[@"backing"] = backing;
     }
-    if (line.pronunciation && !line.pronunciationMade) {
-        NSDictionary *pronunciation = encodeLine(line.pronunciation, depth + 1);
+    SGKaraokeLine *reading = storedPronunciation(line);
+    if (reading) {
+        NSDictionary *pronunciation = encodeLine(reading, depth + 1);
         if (!pronunciation) return nil;
         record[@"pronunciation"] = pronunciation;
     }
@@ -561,6 +609,7 @@ static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *cre
     if (origin.recordID) record[@"recordID"] = origin.recordID;
     if (!pixie && origin && !origin.destination) origin.destination = SGLyricsStoreNewDestination();
     SGLyricsDiskRecord *destination = pixie ? nil : origin.destination;
+    BOOL fallback = origin.provisional && origin.askAgain;
     SGLyricsLease *parent = pixie || origin.walkLease == lease ? nil : origin.walkLease;
     NSArray *links = encodeLinks(creditLinks);
     if (links) record[@"creditLinks"] = links;
@@ -583,6 +632,7 @@ static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *cre
             if (!inventory()) return NO;
             NSMutableDictionary *old = sg_files[url.lastPathComponent];
             replacing = old != nil;
+            if (fallback && replacing && !destination.bound) return NO;
             if (replacing && !pixie && !origin.sourceChoice && !origin.recordID) {
                 isAutomaticEntry(old);
                 if (old[@"sourceChoice"]) return NO;
@@ -873,10 +923,11 @@ void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *,
                 metadata.instrumental = [miss[@"instrumental"] boolValue];
             }
         }
-        NSDate *now = NSDate.date;
-        if (lines && [NSFileManager.defaultManager setAttributes:@{NSFileModificationDate: now} ofItemAtPath:url.path error:nil]) {
+        // Backdating mtime on APFS can change the birth time used by sameRecord.
+        const struct timespec touch[] = {{0, UTIME_OMIT}, {0, UTIME_NOW}};
+        if (lines && utimensat(AT_FDCWD, url.fileSystemRepresentation, touch, 0) == 0) {
             NSDictionary *entry = sg_files[url.lastPathComponent];
-            if (entry) sg_files[url.lastPathComponent] = [@{@"url":url, @"size":entry[@"size"], @"date":now} mutableCopy];
+            if (entry) sg_files[url.lastPathComponent] = [@{@"url":url, @"size":entry[@"size"], @"date":NSDate.date} mutableCopy];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             // Check at delivery, not on the I/O queue: the selection may change during a read.

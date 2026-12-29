@@ -1,6 +1,7 @@
 #import "SGLaunchAnimation.h"
 #import "Core/SGCore.h"
 #import "Shared/Player/SGPlayingArtwork.h"
+#import <os/lock.h>
 
 static const CGFloat kSGLaunchArtworkMaxPixels = 256.0;
 static const CGFloat kSGLaunchArtworkJPEGQuality = 0.85;
@@ -17,7 +18,23 @@ static dispatch_queue_t sg_artworkQueue(void) {
 }
 
 static NSString *sg_lastPersistedIdentity;
+static os_unfair_lock sg_imageLock = OS_UNFAIR_LOCK_INIT;
 static UIImage *sg_memoryCachedImage;
+
+UIImage *SGLaunchArtworkMemoryImage(void) {
+    os_unfair_lock_lock(&sg_imageLock);
+    UIImage *image = sg_memoryCachedImage;
+    os_unfair_lock_unlock(&sg_imageLock);
+    return image;
+}
+
+static void publishImage(UIImage *image, NSString *identity) {
+    sg_lastPersistedIdentity = identity;
+    os_unfair_lock_lock(&sg_imageLock);
+    __attribute__((objc_precise_lifetime, unused)) UIImage *previous = sg_memoryCachedImage;
+    sg_memoryCachedImage = image;
+    os_unfair_lock_unlock(&sg_imageLock);
+}
 
 NSURL *SGLaunchArtworkCacheURL(void) {
     NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
@@ -47,26 +64,25 @@ static UIImage *downscaleArtwork(UIImage *image) {
     }];
 }
 
-UIImage *SGLaunchArtworkLoadCachedImage(void) {
+static UIImage *loadOnArtworkQueue(void) {
     NSURL *url = SGLaunchArtworkCacheURL();
+    if (!url.path.length || ![NSFileManager.defaultManager fileExistsAtPath:url.path]) {
+        publishImage(nil, nil);
+        return nil;
+    }
+    UIImage *cached = SGLaunchArtworkMemoryImage();
+    if (cached) return cached;
+    NSData *data = [NSData dataWithContentsOfURL:url];
+    if (!data.length) return nil;
+    UIImage *decoded = downscaleArtwork([UIImage imageWithData:data]);
+    publishImage(decoded, nil);
+    return decoded;
+}
+
+UIImage *SGLaunchArtworkLoadCachedImage(void) {
     __block UIImage *cached = nil;
     dispatch_sync(sg_artworkQueue(), ^{
-        if (!url.path.length || ![NSFileManager.defaultManager fileExistsAtPath:url.path]) {
-            sg_memoryCachedImage = nil;
-            sg_lastPersistedIdentity = nil;
-            return;
-        }
-        if (sg_memoryCachedImage) {
-            cached = sg_memoryCachedImage;
-            return;
-        }
-        NSData *data = [NSData dataWithContentsOfURL:url];
-        if (!data.length) return;
-        UIImage *decoded = [UIImage imageWithData:data];
-        if (decoded && decoded.size.width >= 1.0 && decoded.size.height >= 1.0) {
-            sg_memoryCachedImage = decoded;
-            cached = decoded;
-        }
+        cached = loadOnArtworkQueue();
     });
     return cached;
 }
@@ -77,8 +93,8 @@ void SGLaunchArtworkPersistImage(UIImage *image, NSString *identity, dispatch_bl
         return;
     }
     NSString *key = [identity copy];
-    NSURL *url = SGLaunchArtworkCacheURL();
     dispatch_async(sg_artworkQueue(), ^{
+        NSURL *url = SGLaunchArtworkCacheURL();
         BOOL fileExists = url.path.length && [NSFileManager.defaultManager fileExistsAtPath:url.path];
         if (key.length && fileExists && [sg_lastPersistedIdentity isEqualToString:key]) {
             if (completion) dispatch_async(dispatch_get_main_queue(), completion);
@@ -94,8 +110,7 @@ void SGLaunchArtworkPersistImage(UIImage *image, NSString *identity, dispatch_bl
                                                         attributes:nil
                                                              error:nil];
                 if ([jpeg writeToURL:url options:NSDataWritingAtomic error:nil]) {
-                    sg_memoryCachedImage = thumbnail;
-                    sg_lastPersistedIdentity = key;
+                    publishImage(thumbnail, key);
                 }
             }
         }
@@ -104,15 +119,24 @@ void SGLaunchArtworkPersistImage(UIImage *image, NSString *identity, dispatch_bl
 }
 
 void SGLaunchArtworkClearCache(void) {
-    NSURL *url = SGLaunchArtworkCacheURL();
     dispatch_sync(sg_artworkQueue(), ^{
-        sg_memoryCachedImage = nil;
-        sg_lastPersistedIdentity = nil;
+        NSURL *url = SGLaunchArtworkCacheURL();
+        publishImage(nil, nil);
         if (url) [NSFileManager.defaultManager removeItemAtURL:url error:nil];
     });
 }
 
+static BOOL usesArtwork(SGLaunchAnimationStyle style) {
+    return style == SGLaunchAnimationStyleLastPlayed || style == SGLaunchAnimationStyleVinyl ||
+           style == SGLaunchAnimationStyleShuffle;
+}
+
 static void captureCurrentPlayingArtwork(void) {
+    if (!usesArtwork(SGLaunchAnimationCurrentStyle())) return;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ captureCurrentPlayingArtwork(); });
+        return;
+    }
     NSString *trackURI = nil;
     NSString *identity = nil;
     UIImage *image = SGDisplayedArtwork(&trackURI, &identity);
@@ -122,12 +146,22 @@ static void captureCurrentPlayingArtwork(void) {
     SGLaunchArtworkPersistImage(image, dedupeKey, nil);
 }
 
+static void preloadArtwork(void) {
+    dispatch_async(sg_artworkQueue(), ^{ loadOnArtworkQueue(); });
+}
+
+void SGLaunchArtworkPrepareForStyle(SGLaunchAnimationStyle style) {
+    if (!usesArtwork(style)) return;
+    preloadArtwork();
+    captureCurrentPlayingArtwork();
+}
+
 __attribute__((constructor)) static void sg_installLaunchArtworkObserver(void) {
+    if (usesArtwork(SGLaunchAnimationCurrentStyle())) preloadArtwork();
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     for (NSNotificationName name in @[SGCurrentArtworkDidChange, SGPlayingArtworkDidChange]) {
         [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-            if (NSThread.isMainThread) captureCurrentPlayingArtwork();
-            else dispatch_async(dispatch_get_main_queue(), ^{ captureCurrentPlayingArtwork(); });
+            captureCurrentPlayingArtwork();
         }];
     }
 }

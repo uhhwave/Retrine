@@ -1060,6 +1060,14 @@ static void applyHeader(UIView *header, BOOL full) {
     UIView *listeners = showListeners ? SGRFindByIdentifier(header, @"Components.Header.UI.Metadata", &kMetaKey) : nil;
     NSString *name = SGRFirstLabelText(title) ?: SGRFirstLabelText(bar);
     NSString *listenersText = SGRFirstLabelText(listeners);
+    UIView *button = SGRFindByIdentifier(header, @"Components.UI.ContextMenuButton*", &kMoreKey);
+    NSString *pageArtist = SGRArtistURI(page, button.accessibilityIdentifier);
+    if (pageArtist != reference.artist && ![pageArtist isEqual:reference.artist]) {
+        reference.artist = pageArtist;
+        reference.disclosed = NO;
+        full = YES;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRArtistPageArtistDidChange object:page];
+    }
     BOOL wantHeaderLiked = !SGHidden(SGRKeyArtistHideLikedPill) && SGRArtistLikedStyleNow() == SGRArtistLikedStyleHeader;
     NSString *likedHeaderLabel = wantHeaderLiked ? SGRArtistLikedLabelForPage(page) : nil;
     if (likedHeaderLabel.length) {
@@ -1097,16 +1105,8 @@ static void applyHeader(UIView *header, BOOL full) {
         info.titleGeometryChanged = ^{ [weakHeader setNeedsLayout]; };
         objc_setAssociatedObject(header, &kLogoBindingKey, binding, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    UIView *button = SGRFindByIdentifier(header, @"Components.UI.ContextMenuButton*", &kMoreKey);
-    NSString *pageArtist = SGRArtistURI(page, button.accessibilityIdentifier);
     [binding bindURI:header.window ? pageArtist : nil name:name];
     SGRArtistLogoEffectApply(info);
-    if (pageArtist != reference.artist && ![pageArtist isEqual:reference.artist]) {
-        reference.artist = pageArtist;
-        reference.disclosed = NO;
-        full = YES;
-        [NSNotificationCenter.defaultCenter postNotificationName:SGRArtistPageArtistDidChange object:page];
-    }
     // Play's glyph and word are drawn in the field's color, which lands whenever the photo's has been read.
     UIColor *fieldColor = SGRArtistFieldColor(container);
     full |= ![fieldColor isEqual:info.handedPlayColor];
@@ -1327,8 +1327,10 @@ static id ivarNamed(UIView *view, const char *name) {
     if (!SGRSideways(container) || !objc_getAssociatedObject(container, &kInfoKey)) return;
     NSLayoutConstraint *room = ivarNamed(container, "containerHeightConstraint"), *header = ivarNamed(container, "headerViewHeightConstraint");
     UIView *tracker = ivarNamed(container, "tracker");
-    room.constant = SGRSidewaysHeaderHeight();
-    header.constant = SGRSidewaysHeaderHeight() - CGRectGetMinY(tracker.frame);
+    // Only where it differs: a constraint set in a layout pass asks for another one.
+    CGFloat height = SGRSidewaysHeaderHeight(), left = height - CGRectGetMinY(tracker.frame);
+    if (fabs(room.constant - height) > 0.5) room.constant = height;
+    if (fabs(header.constant - left) > 0.5) header.constant = left;
 }
 %end
 %end

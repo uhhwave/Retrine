@@ -220,8 +220,13 @@ BOOL SGRPlayerLyricLineWanted(void) {
 static void settlePreview(UIView *host, UIView *tilt, BOOL takes) {
     for (UIView *preview in SGRPlayerPreviewsToGiveBack(sg_hiddenPreviews, takes)) showPreview(preview);
     if (takes) {
-        UIView *covers = SGRPlayerCoverList();
-        SGForEachView(covers && [tilt isDescendantOfView:covers] ? covers : tilt.superview, ^(UIView *view) {
+        // A native preview can shrink an iPad panel's tilt below PlayerArtwork's tracking threshold.
+        UIView *root = host;
+        if ([tilt isDescendantOfView:host]) {
+            UIView *covers = SGRPlayerCoverList();
+            root = covers && [tilt isDescendantOfView:covers] ? covers : tilt.superview;
+        }
+        SGForEachView(root, ^(UIView *view) {
             if (isPreview(view)) hidePreview(view);
         });
     }
@@ -264,12 +269,16 @@ static void reclaimPreviewRoom(UIView *host, UIView *tilt, BOOL hides) {
     SGRPlayerReserveCover(CGRectIsNull(normal) ? nil : tilt, CGRectIsNull(normal) ? 0 : normal.size.width, NO);
 }
 
-static void keepRoomUnderCover(UIView *host) {
+static void keepRoomUnderCover(UIView *host, BOOL progress) {
     static BOOL keeping;
     UIView *tilt = SGRPlayerShowingCover().superview;
-    if (!host || keeping || (tilt && ![tilt isDescendantOfView:host])) return;
+    if (!host || keeping) return;
+    if (tilt && ![tilt isDescendantOfView:host]) {
+        if (!progress) return;
+        tilt = nil;
+    }
     keeping = YES;
-    BOOL hides = tilt && SGRPlayerHidesPreview(NO, host.bounds.size.height > host.bounds.size.width, NO);
+    BOOL hides = (tilt || progress) && SGRPlayerHidesPreview(NO, host.bounds.size.height > host.bounds.size.width, NO);
     settlePreview(host, tilt, hides);
     reclaimPreviewRoom(host, tilt, hides);
     keeping = NO;
@@ -304,7 +313,7 @@ static void coverLaidOut(UIView *view) {
         return;
     }
     if (lyricLineAnyEnabled()) placeLine();
-    else keepRoomUnderCover(host);
+    else keepRoomUnderCover(host, NO);
 }
 
 static BOOL placeProgressLine(UIView *host) {
@@ -351,7 +360,7 @@ static void placeLine(void) {
         [line removeFromSuperview];
         if (wasOverClip) SGRPlayerMotionLineMoved();
         refreshEmptyStrip(host);
-        keepRoomUnderCover(host);
+        keepRoomUnderCover(host, progress);
     } else placeCoverLine(host, line);
     sg_placingLine = NO;
     if (sg_floatingRefreshFollowUp && !sg_reconcilingFloating) {
@@ -453,7 +462,7 @@ static void placeCoverLine(UIView *host, SGRLyricLineView *line) {
 void SGRPlayerLyricClipChanged(void) {
     if (lyricLineAnyEnabled()) placeLine();
     else if (sg_host) {
-        if (lineActiveFor(sg_host)) keepRoomUnderCover(sg_host);
+        if (lineActiveFor(sg_host)) keepRoomUnderCover(sg_host, NO);
         else deferHostPlace(sg_host);
     }
 }
@@ -666,6 +675,8 @@ static BOOL floatingUnitWindowLive(UIViewController *unit) {
 
 @interface SGRLineUnitWindowBox : NSObject
 @property (nonatomic, weak) UIViewController *unit;
+@property (nonatomic) BOOL floating;
+@property (nonatomic) SGRLyricsUnitMoved lyricsMoved;
 @end
 @implementation SGRLineUnitWindowBox @end
 
@@ -694,21 +705,31 @@ static void floatingUnitDidDisappear(UIViewController *unit) {
     refreshFloatingHost();
 }
 
-static void clearFloatingUnitWindow(UIView *view, UIViewController *unit) {
+void SGRPlayerClearLyricsUnit(UIView *view, UIViewController *unit) {
     if (!view) return;
     SGRLineUnitWindowBox *box = objc_getAssociatedObject(view, &kLineUnitWinKey);
-    if (box && (!unit || box.unit == unit)) box.unit = nil;
+    if (box.unit == unit) objc_setAssociatedObject(view, &kLineUnitWinKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void watchFloatingUnitWindow(UIViewController *unit) {
+static void unitWindowChanged(UIView *view) {
+    SGRLineUnitWindowBox *box = objc_getAssociatedObject(view, &kLineUnitWinKey);
+    UIViewController *unit = box.unit;
+    if (unit.viewIfLoaded != view) return;
+    if (box.floating) floatingUnitDidMoveToWindow(unit);
+    if (box.lyricsMoved) box.lyricsMoved(unit, box.floating);
+}
+
+void SGRPlayerWatchLyricsUnit(UIViewController *unit, BOOL floating, SGRLyricsUnitMoved moved) {
     UIView *view = unit.viewIfLoaded;
     if (!view) return;
     SGRLineUnitWindowBox *box = objc_getAssociatedObject(view, &kLineUnitWinKey);
-    if (!box) {
+    if (box.unit != unit) {
         box = [SGRLineUnitWindowBox new];
+        box.unit = unit;
+        box.floating = floating;
         objc_setAssociatedObject(view, &kLineUnitWinKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    box.unit = unit;
+    if (moved) box.lyricsMoved = moved;
 
     SEL sel = @selector(didMoveToWindow);
     Class reported = view.class;
@@ -732,8 +753,7 @@ static void watchFloatingUnitWindow(UIViewController *unit) {
                 struct objc_super sup = { selfView, class_getSuperclass(reported) };
                 ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, sel);
             }
-            SGRLineUnitWindowBox *b = objc_getAssociatedObject(selfView, &kLineUnitWinKey);
-            if (b.unit && b.unit.viewIfLoaded == selfView) floatingUnitDidMoveToWindow(b.unit);
+            unitWindowChanged(selfView);
         });
         if (own) method_setImplementation(own, imp);
         else if (!class_addMethod(reported, sel, imp, method_getTypeEncoding(inherited))) return;
@@ -757,8 +777,7 @@ static void watchFloatingUnitWindow(UIViewController *unit) {
         IMP imp = imp_implementationWithBlock(^(UIView *selfView) {
             struct objc_super sup = { selfView, current };
             ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, sel);
-            SGRLineUnitWindowBox *b = objc_getAssociatedObject(selfView, &kLineUnitWinKey);
-            if (b.unit && b.unit.viewIfLoaded == selfView) floatingUnitDidMoveToWindow(b.unit);
+            unitWindowChanged(selfView);
         });
         if (m) class_addMethod(sub, sel, imp, method_getTypeEncoding(m));
         class_addMethod(sub, @selector(class), imp_implementationWithBlock(^Class(id selfView) { return reported; }), "#@:");
@@ -770,17 +789,17 @@ static void watchFloatingUnitWindow(UIViewController *unit) {
 %hook _TtC20NowPlaying_ModesImpl20FloatingElementsUnit
 - (void)setView:(UIView *)view {
     UIView *oldView = ((UIViewController *)self).viewIfLoaded;
-    if (oldView && oldView != view) clearFloatingUnitWindow(oldView, (UIViewController *)self);
+    if (oldView && oldView != view) SGRPlayerClearLyricsUnit(oldView, (UIViewController *)self);
     %orig;
-    watchFloatingUnitWindow((UIViewController *)self);
+    SGRPlayerWatchLyricsUnit((UIViewController *)self, YES, NULL);
 }
 - (void)viewDidLoad {
     %orig;
-    watchFloatingUnitWindow((UIViewController *)self);
+    SGRPlayerWatchLyricsUnit((UIViewController *)self, YES, NULL);
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    watchFloatingUnitWindow((UIViewController *)self);
+    SGRPlayerWatchLyricsUnit((UIViewController *)self, YES, NULL);
     floatingUnitDidMoveToWindow((UIViewController *)self);
 }
 - (void)viewDidDisappear:(BOOL)animated {
@@ -789,7 +808,7 @@ static void watchFloatingUnitWindow(UIViewController *unit) {
 }
 - (void)viewDidLayoutSubviews {
     %orig;
-    watchFloatingUnitWindow((UIViewController *)self);
+    SGRPlayerWatchLyricsUnit((UIViewController *)self, YES, NULL);
     if (!floatingUnitWindowLive((UIViewController *)self)) return;
     sg_floating = (UIViewController *)self;
     refreshFloatingHost();

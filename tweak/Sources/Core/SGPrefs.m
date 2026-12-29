@@ -7,7 +7,10 @@
 // change, so a write still applies to the next read.
 static os_unfair_lock memoLock = OS_UNFAIR_LOCK_INIT;
 static NSMutableDictionary<NSString *, id> *memo;
-static NSUInteger memoGeneration;
+static _Atomic NSUInteger memoGeneration = 1;   // written under the lock; 0 is an SGPrefsAnswer never asked
+// Set on the thread inside SGPrefsWriteUnmemoized, whose write changes nothing the memo holds.
+static _Thread_local BOOL writingUnmemoized;
+static NSArray<void (^)(void)> *observers;   // guarded by the lock
 static atomic_bool restartPending;
 
 NSSet<NSString *> *SGPrivatePreferenceKeys(void) {
@@ -57,20 +60,54 @@ void SGKeepFor(NSString *key, NSString *identifier, NSDictionary *entry, NSUInte
 }
 
 void SGPrefsChanged(void) {
+    if (writingUnmemoized) return;
     os_unfair_lock_lock(&memoLock);
     [memo removeAllObjects];
     memoGeneration++;
     os_unfair_lock_unlock(&memoLock);
 }
 
-static void ensureMemo(void) {
+static void watchDefaults(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         memo = [NSMutableDictionary dictionary];
         // Posted on the writing thread, which a main-queue observer would leave waiting on main.
         [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
-                                                    usingBlock:^(NSNotification *note) { SGPrefsChanged(); }];
+                                                    usingBlock:^(NSNotification *note) {
+            SGPrefsChanged();
+            os_unfair_lock_lock(&memoLock);
+            NSArray<void (^)(void)> *told = observers;
+            os_unfair_lock_unlock(&memoLock);
+            for (void (^changed)(void) in told) changed();
+        }];
     });
+}
+
+void SGObservePrefs(void (^changed)(void)) {
+    watchDefaults();
+    os_unfair_lock_lock(&memoLock);
+    observers = [observers ?: @[] arrayByAddingObject:[changed copy]];
+    os_unfair_lock_unlock(&memoLock);
+}
+
+void SGPrefsWriteUnmemoized(void (^write)(void)) {
+    BOOL was = writingUnmemoized;
+    writingUnmemoized = YES;
+    @try {
+        write();
+    } @finally {
+        writingUnmemoized = was;
+    }
+}
+
+BOOL SGPrefsAnswered(SGPrefsAnswer *kept, BOOL (*ask)(void)) {
+    // Read before asking, so a write from another thread meanwhile has the next call ask again.
+    NSUInteger generation = memoGeneration;
+    if (kept->generation != generation) {
+        kept->yes = ask();
+        kept->generation = generation;
+    }
+    return kept->yes;
 }
 
 static id readScalar(NSString *key) {
@@ -89,7 +126,7 @@ static void publishScalar(NSString *key, id value, NSUInteger generation) {
 }
 
 static id stored(NSString *key) {
-    ensureMemo();
+    watchDefaults();
     os_unfair_lock_lock(&memoLock);
     id value = memo[key];
     NSUInteger generation = memoGeneration;
@@ -101,7 +138,7 @@ static id stored(NSString *key) {
 }
 
 BOOL SGFlag(NSString *key, BOOL fallback) {
-    ensureMemo();
+    watchDefaults();
     os_unfair_lock_lock(&memoLock);
     id value = memo[key];
     id stock = (value == NSNull.null && fallback) ? memo[SGKeyStock] : nil;

@@ -1,5 +1,8 @@
 #import "LocalMusicIndex.h"
 
+@class AVAsset;
+NSDictionary *SGLocalMusicMetadata(AVAsset *asset);
+
 // Relative paths for browsing and matching Spotify playback, never import ownership.
 NSArray<NSString *> *SGLocalMusicFileNames(NSURL *folder);
 

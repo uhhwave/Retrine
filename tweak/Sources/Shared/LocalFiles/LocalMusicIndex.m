@@ -13,15 +13,19 @@ static NSString *text(id value) {
     if (!(self = [super init])) return nil;
     _name = [name copy];
     _metadataURI = [uri copy];
-    NSMutableDictionary *values = [(tags.count ? tags : SGLocalFileTags(uri) ?: @{}) mutableCopy];
+    NSDictionary *fallback = SGLocalFileTags(uri);
+    NSMutableDictionary *values = [(tags.count ? tags : fallback ?: @{}) mutableCopy];
     for (NSString *field in @[@"title", @"artist", @"album", @"albumArtist"]) {
         if (text(edit[field]).length) values[field] = edit[field];
     }
     _title = text(values[@"title"]);
     if (!_title.length) _title = name.lastPathComponent.stringByDeletingPathExtension;
-    _performer = text(values[@"artist"]);
+    _performer = text(edit[@"artist"]);
+    if (!_performer.length) _performer = text(tags[@"performer"]);
+    if (!_performer.length) _performer = text(values[@"artist"]);
+    if (!_performer.length) _performer = text(fallback[@"artist"]);
     _artist = text(values[@"albumArtist"]);
-    if (!_artist.length) _artist = _performer;
+    if (!_artist.length) _artist = text(values[@"artist"]);
     if (!_performer.length) _performer = _artist;
     _album = text(values[@"album"]);
     _folder = [name stringByDeletingLastPathComponent];

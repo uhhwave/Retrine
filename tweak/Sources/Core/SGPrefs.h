@@ -40,9 +40,24 @@ void SGSetEnabled(NSString *key, BOOL on);
 NSInteger SGInt(NSString *key, NSInteger fallback);
 void SGSetInt(NSString *key, NSInteger value);
 
-// The accessors keep what they read until the defaults change. An observer of NSUserDefaultsDidChangeNotification
-// that reads them calls this first, as observers are not called in a set order.
+// The accessors keep what they read until the defaults change. This drops it.
 void SGPrefsChanged(void);
+// Runs `changed` after every defaults write, on the thread that wrote. What the accessors kept is dropped before (not
+// for SGPrefsWriteUnmemoized), once for all who ask here; an NSUserDefaultsDidChangeNotification observer of one's own
+// would have to drop it again, as those are not called in a set order.
+void SGObservePrefs(void (^changed)(void));
+// Runs `write`, whose defaults writes go to keys the accessors never read (a counter, the last track), without
+// dropping what they keep: the change notification such a write posts, on this thread before it returns, is
+// passed over, as is any SGPrefsChanged() made inside. Nothing in `write` may change a key the accessors read.
+void SGPrefsWriteUnmemoized(void (^write)(void));
+
+// A yes or no that `ask` works out from several of the switches above ("is any of this page's on"), kept in `kept` until
+// the defaults change: for a hook that runs on every cell or layout of the app. `kept` starts zeroed. Main thread only.
+typedef struct {
+    NSUInteger generation;
+    BOOL yes;
+} SGPrefsAnswer;
+BOOL SGPrefsAnswered(SGPrefsAnswer *kept, BOOL (*ask)(void));
 
 // Overrides of Spotify's remote-config flags, stored under SGFlagOverridePrefix + flag key;
 // nil keeps Spotify's value. Shared/Flags reads them, the All flags page and flag rows write them.

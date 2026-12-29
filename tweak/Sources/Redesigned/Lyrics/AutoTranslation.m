@@ -1,4 +1,5 @@
 #import <NaturalLanguage/NaturalLanguage.h>
+#import <CommonCrypto/CommonDigest.h>
 #import "Core/SGCore.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Lyrics/LyricsLanguage.h"
@@ -7,11 +8,20 @@
 #import "AutoTranslation.h"
 
 // Every reader and manual menu shares the SavedTranslations token for a song and language.
-static NSMutableDictionary<NSString *, NSNumber *> *sgr_jobs;
+@interface SGRTranslationJob : NSObject
+@property (nonatomic) NSUInteger token;
+@property (nonatomic, copy) dispatch_block_t reconsider;
+@end
+@implementation SGRTranslationJob
+@end
+static NSMutableDictionary<NSString *, SGRTranslationJob *> *sgr_jobs;
 static NSString *jobKey(NSString *track, NSString *language) { return [NSString stringWithFormat:@"%@|%@", track, language]; }
+static SGRTranslationJob *runningJob(NSString *track, NSString *language) {
+    SGRTranslationJob *job = track.length && language.length ? sgr_jobs[jobKey(track, language)] : nil;
+    return job && SGLyricsTranslationIsCurrent(track, language, job.token) ? job : nil;
+}
 BOOL SGRTranslationJobRunning(NSString *track, NSString *language) {
-    NSNumber *token = track.length && language.length ? sgr_jobs[jobKey(track, language)] : nil;
-    return token && SGLyricsTranslationIsCurrent(track, language, token.unsignedIntegerValue);
+    return runningJob(track, language) != nil;
 }
 void SGRForgetTranslationJob(NSString *track, NSString *language) {
     [sgr_jobs removeObjectForKey:jobKey(track, language)];
@@ -101,6 +111,11 @@ BOOL SGRLyricsInAnotherLanguage(NSArray<SGKaraokeLine *> *lines, NSString *langu
 BOOL SGRLyricsShouldTranslate(BOOL foreign) {
     return foreign || SGHidden(SGKeyLyricsTranslateEverySong);
 }
+static NSArray<NSString *> *sourceTexts(NSArray<SGKaraokeLine *> *lines) {
+    NSMutableArray *texts = [NSMutableArray arrayWithCapacity:lines.count];
+    for (SGKaraokeLine *line in lines) [texts addObject:SGKaraokeLineText(line) ?: @""];
+    return [texts copy];
+}
 void SGRAnalyzeLyricsLanguage(NSArray<SGKaraokeLine *> *lines, NSString *language,
                              void (^done)(BOOL foreign, NSString *detected)) {
     static NSCache *answers;
@@ -111,9 +126,7 @@ void SGRAnalyzeLyricsLanguage(NSArray<SGKaraokeLine *> *lines, NSString *languag
         worker = dispatch_queue_create("com.retrine.lyrics.language", DISPATCH_QUEUE_SERIAL);
     });
     NSArray *snapshot = SGLyricsLanguageSnapshot(lines);
-    NSMutableArray *texts = [NSMutableArray arrayWithCapacity:snapshot.count];
-    for (SGKaraokeLine *line in snapshot) [texts addObject:SGKaraokeLineText(line) ?: @""];
-    NSArray *key = @[[texts copy], [language copy] ?: @""];
+    NSArray *key = @[sourceTexts(snapshot), [language copy] ?: @""];
     NSArray *cached = [answers objectForKey:key];
     if (cached) { done([cached[0] boolValue], [cached[1] length] ? cached[1] : nil); return; }
     dispatch_async(worker, ^{
@@ -152,13 +165,18 @@ NSUInteger SGRBeginTranslationJob(NSString *track, NSString *language) {
     NSUInteger token = SGLyricsBeginTranslation(track, language);
     if (!token) return 0;
     if (!sgr_jobs) sgr_jobs = [NSMutableDictionary dictionary];
-    sgr_jobs[jobKey(track, language)] = @(token);
+    SGRTranslationJob *job = [SGRTranslationJob new];
+    job.token = token;
+    sgr_jobs[jobKey(track, language)] = job;
     return token;
 }
 void SGREndTranslationJob(NSString *track, NSString *language, NSUInteger token) {
-    SGLyricsEndTranslation(track, language, token);
     NSString *key = jobKey(track, language);
-    if ([sgr_jobs[key] isEqualToNumber:@(token)]) [sgr_jobs removeObjectForKey:key];
+    SGRTranslationJob *job = sgr_jobs[key];
+    BOOL resume = job.token == token && job.reconsider && SGLyricsTranslationIsCurrent(track, language, token);
+    SGLyricsEndTranslation(track, language, token);
+    if (job.token == token) [sgr_jobs removeObjectForKey:key];
+    if (resume) job.reconsider();
     SGRTranslationChanged(track, language, nil);
 }
 
@@ -194,24 +212,38 @@ void SGRTranslateLyrics(NSArray<SGKaraokeLine *> *lines, NSString *track, NSStri
 void SGRAutoTranslateWithoutView(NSString *track, NSArray<SGKaraokeLine *> *lines, BOOL (^mayContinue)(void), void (^loaded)(void)) {
     NSString *language = SGLyricsGeminiLanguage();
     if (!track.length || !lines.count || !language.length) return;
+    NSUInteger requested = SGRAutoTranslationRevision();
+    // Headless readers hand over a sheet only once. Keep the latest one on the owning job,
+    // then reload after its final save so shared lines aren't translated twice.
+    BOOL (^deferIfBusy)(void) = ^BOOL {
+        SGRTranslationJob *job = runningJob(track, language);
+        if (!job) return NO;
+        job.reconsider = ^{
+            if (requested == SGRAutoTranslationRevision() && [language isEqual:SGLyricsGeminiLanguage()] &&
+                SGRAutoTranslationEnabled() && mayContinue())
+                SGRAutoTranslateWithoutView(track, lines, mayContinue, ^{});
+        };
+        return YES;
+    };
+    BOOL deferred = deferIfBusy();
     SGLyricsLoadTranslation(track, language, lines, ^BOOL {
         return mayContinue() && [language isEqual:SGLyricsGeminiLanguage()];
     }, ^{
     loaded();
-    if (!SGRAutoTranslationEnabled()) return;
+    if (deferred || requested != SGRAutoTranslationRevision() || !SGRAutoTranslationEnabled()) return;
     SGRAnalyzeLyricsLanguage(lines, language, ^(BOOL foreign, NSString *detected) {
-    if (!mayContinue() || ![language isEqual:SGLyricsGeminiLanguage()] ||
+    if (requested != SGRAutoTranslationRevision() || !mayContinue() || ![language isEqual:SGLyricsGeminiLanguage()] ||
         !SGRAutoTranslationEnabled() || !SGRLyricsShouldTranslate(foreign) ||
         !SGRLyricsTranslationAllowed(track, detected)) return;
     BOOL untranslated = NO;
     for (SGKaraokeLine *line in lines) {
         if (!line.translation.length && SGRLyricsHasWords(line)) { untranslated = YES; break; }
     }
-    if (!untranslated || SGRTranslationJobRunning(track, language)) return;
+    if (!untranslated || deferIfBusy()) return;
     BOOL available = NO;
     for (NSNumber *provider in SGRAutoTranslationOrder()) available = available || SGRAutoTranslationAvailable(provider.integerValue, language);
     if (!available) { SGRAutoTranslationUnavailable(track, language); return; }
-    NSUInteger revision = SGRAutoTranslationClaim(track, language);
+    NSUInteger revision = SGRAutoTranslationClaim(track, language, lines);
     if (!revision) return;
     SGRTranslateLyrics(lines, track, language, revision,
         ^(NSArray *sent, NSString *song, NSString *to, SGRAutoTranslated progress, SGRAutoTranslated done) {
@@ -281,7 +313,8 @@ BOOL SGRAutoTranslationAvailable(SGRAutoTranslator provider, NSString *language)
 // translation or starting a manual replacement makes an older automatic answer harmless.
 static NSUInteger revision = 1;
 static NSArray *configuration;
-static NSMutableOrderedSet<NSArray *> *attempted, *suppressed, *freshRetries;
+static NSMutableOrderedSet<NSArray *> *attempted, *freshRetries;
+static NSMutableOrderedSet<NSString *> *suppressed;
 static NSMutableDictionary<NSArray *, NSNumber *> *active;
 @interface SGRAutoTranslationProgress ()
 @property (nonatomic) SGRAutoTranslationPhase phase;
@@ -351,12 +384,13 @@ static NSArray *currentConfiguration(void) {
         [defaults stringForKey:SGKeyLyricsClaudeModel] ?: @""];
 
 }
-static void remember(NSMutableOrderedSet *set, NSArray *pair) {
-    if ([set containsObject:pair]) return;
+static void remember(NSMutableOrderedSet *set, id key) {
+    if ([set containsObject:key]) return;
     if (set.count >= 2000) [set removeObjectAtIndex:0];
-    [set addObject:pair];
+    [set addObject:key];
 }
 static void invalidate(BOOL explicitSelection) {
+    for (SGRTranslationJob *job in sgr_jobs.allValues) job.reconsider = nil;
     for (NSArray *pair in active) SGLyricsEndTranslation(pair[0], pair[1], active[pair].unsignedIntegerValue);
     [active removeAllObjects];
     [attempted removeAllObjects]; [freshRetries removeAllObjects];
@@ -385,11 +419,26 @@ static void prepare(void) {
             }];
         }
         [NSNotificationCenter.defaultCenter addObserverForName:SGLyricsAIResultDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-            if (note.object) return; // A nil object means the combined saved-results store was cleared.
+            if (note.object) return;
+            SGLyricsLibraryChange change = [note.userInfo[SGLyricsLibraryChangeKey] integerValue];
+            if (change != SGLyricsLibraryDeleteAll && change != SGLyricsLibraryRemove) return;
             void (^clear)(void) = ^{
-                for (NSArray *pair in active) remember(suppressed, pair);
+                if (change == SGLyricsLibraryRemove) {
+                    NSSet *keys = note.userInfo[SGLyricsRemovedTranslationKeys];
+                    for (NSString *key in keys) remember(suppressed, key);
+                    NSMutableSet *pairs = [NSMutableSet setWithArray:active.allKeys];
+                    [pairs addObjectsFromArray:statuses.allKeys];
+                    [pairs addObjectsFromArray:freshRetries.array];
+                    for (NSArray *pair in pairs) {
+                        if ([keys containsObject:SGLyricsTranslationRecordKey(pair[0], pair[1])])
+                            SGRAutoTranslationSuppress(pair[0], pair[1]);
+                    }
+                    return;
+                }
+                for (NSArray *pair in active) remember(suppressed, SGLyricsTranslationRecordKey(pair[0], pair[1]));
                 NSString *track = SGKaraokePlayingTrack(), *language = SGLyricsGeminiLanguage();
-                if (track.length && language.length) remember(suppressed, @[track, language]);
+                NSString *playing = SGLyricsTranslationRecordKey(track, language);
+                if (playing) remember(suppressed, playing);
                 invalidate(NO);
             };
             if (NSThread.isMainThread) clear(); else dispatch_async(dispatch_get_main_queue(), clear);
@@ -402,19 +451,28 @@ NSUInteger SGRAutoTranslationRevision(void) {
     return revision;
 }
 void SGRAutoTranslationSettingsChanged(void) { prepare(); invalidate(YES); }
-NSUInteger SGRAutoTranslationClaim(NSString *track, NSString *language) {
+NSUInteger SGRAutoTranslationClaim(NSString *track, NSString *language, NSArray<SGKaraokeLine *> *lines) {
     NSUInteger current = SGRAutoTranslationRevision();
-    if (!track.length || !language.length) return 0;
+    NSString *key = SGLyricsTranslationRecordKey(track, language);
+    if (!key || !lines.count || [suppressed containsObject:key]) return 0;
     NSArray *pair = @[track, language];
-    if ([attempted containsObject:pair] || [suppressed containsObject:pair]) return 0;
-    remember(attempted, pair);
+    if (active[pair]) return 0;
+    // Keep the ordered line boundaries, but not the lyrics of every song in the session ledger.
+    NSData *data = [NSJSONSerialization dataWithJSONObject:sourceTexts(lines) options:0 error:nil];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    NSArray *attempt = @[pair, [NSData dataWithBytes:digest length:sizeof(digest)]];
+    if ([attempted containsObject:attempt]) return 0;
+    remember(attempted, attempt);
     return current;
 }
 void SGRAutoTranslationSuppress(NSString *track, NSString *language) {
     prepare();
-    if (!track.length || !language.length) return;
+    NSString *key = SGLyricsTranslationRecordKey(track, language);
+    if (!key) return;
     NSArray *pair = @[track, language];
-    remember(suppressed, pair);
+    remember(suppressed, key);
+    sgr_jobs[jobKey(track, language)].reconsider = nil;
     [freshRetries removeObject:pair];
     clearStatus(pair);
     SGLyricsEndTranslation(track, language, active[pair].unsignedIntegerValue);
@@ -438,21 +496,25 @@ BOOL SGRAutoTranslationRetry(NSString *track, NSString *language) {
     NSArray *pair = @[track, language];
     SGRAutoTranslationProgress *status = statuses[pair];
     if (!status || status.phase == SGRAutoTranslationPhaseRunning || status.phase == SGRAutoTranslationPhaseComplete || active[pair]) return NO;
-    [attempted removeObject:pair]; [suppressed removeObject:pair]; remember(freshRetries, pair); clearStatus(pair);
+    NSIndexSet *prior = [attempted indexesOfObjectsPassingTest:^BOOL(NSArray *attempt, NSUInteger index, BOOL *stop) {
+        return [attempt.firstObject isEqual:pair];
+    }];
+    [attempted removeObjectsAtIndexes:prior];
+    [suppressed removeObject:SGLyricsTranslationRecordKey(track, language)];
+    remember(freshRetries, pair); clearStatus(pair);
     return YES;
 }
 void SGRAutoTranslationUnavailable(NSString *track, NSString *language) {
     if (!track.length || !language.length) return;
     prepare();
     NSArray *pair = @[track, language];
-    if ([suppressed containsObject:pair] || active[pair]) return;
+    if ([suppressed containsObject:SGLyricsTranslationRecordKey(track, language)] || active[pair]) return;
     publishStatus(pair, SGRAutoTranslationPhaseUnavailable, SGRAutoTranslatorOff, SGRAutoTranslationFailureNone, 0, 0, 0);
 }
 void SGRTranslateUsing(SGRAutoTranslator provider, NSArray<SGKaraokeLine *> *lines, NSString *track,
                       NSString *language, BOOL fresh, SGRAutoTranslated progress, SGRAutoTranslated done) {
     if (!SGRAutoTranslationAvailable(provider, language)) { done(nil, nil); return; }
-    NSMutableArray *texts = [NSMutableArray arrayWithCapacity:lines.count];
-    for (SGKaraokeLine *line in lines) [texts addObject:SGKaraokeLineText(line) ?: @""];
+    NSArray *texts = sourceTexts(lines);
     // A nil cache identity is already supported by every remote translator. Explicit Retry must not
     // replay a cached partial answer; ordinary automatic attempts keep using their normal memo.
     NSString *cacheTrack = fresh ? nil : track;

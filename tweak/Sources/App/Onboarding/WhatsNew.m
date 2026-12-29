@@ -22,7 +22,7 @@ static NSString *symbolFor(NSString *kind) {
     NSDictionary<NSString *, NSString *> *symbols = @{
         @"Features": @"sparkles",
         @"Fixes": @"wrench.and.screwdriver",
-        @"Performance": @"gauge.with.dots.needle.67percent",
+        @"Performance": @"speedometer",
         @"Reverts": @"arrow.uturn.backward",
     };
     return symbols[kind] ?: @"circle.fill";
@@ -212,6 +212,21 @@ static UIButton *communityButton(NSString *title, NSString *symbol, NSString *ur
 
 static __weak SGWhatsNewController *sg_sheet;
 
+BOOL SGWhatsNewPending(void) {
+    return ![[NSUserDefaults.standardUserDefaults stringForKey:SGKeyWhatsNewSeen] isEqualToString:@(SG_VERSION)];
+}
+
+static void markVersionSeen(void) {
+    if (SGWhatsNewPending()) [NSUserDefaults.standardUserDefaults setObject:@(SG_VERSION) forKey:SGKeyWhatsNewSeen];
+}
+
+void SGShowLaunchOnboarding(void) {
+    if (!SGFlag(SGKeyOnboardingSeen, NO)) {
+        markVersionSeen();
+        SGShowFirstOnboarding();
+    } else if (SGWhatsNewPending()) SGShowWhatsNew();
+}
+
 BOOL SGWhatsNewShowing(void) {
     return sg_sheet != nil;
 }
@@ -226,5 +241,5 @@ void SGShowWhatsNew(void) {
     }
     SGWhatsNewController *sheet = [SGWhatsNewController new];
     sg_sheet = sheet;
-    [top presentViewController:sheet animated:YES completion:nil];
+    [top presentViewController:sheet animated:YES completion:^{ markVersionSeen(); }];
 }

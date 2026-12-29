@@ -75,16 +75,12 @@ BOOL SGLiveActivityAllowedByInstall(void) {
 
 // At the top while the install lacks the declaration or extension.
 static SGModRow *missingRow(void) {
-    SGModRow *row = SGWarningRow(SGL(@"settings.liveactivity.missing.title", @"Missing from this install"), SGL(@"settings.liveactivity.missing.subtitle", @"Tap for why"), ^{
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.liveactivity.missing.alert.title", @"Live Activity is missing")
-            message:!hasActivityExtension()
+    SGModRow *row = SGExplainRow(SGWarningRow(SGL(@"settings.liveactivity.missing.title", @"Missing from this install"), SGL(@"settings.liveactivity.missing.subtitle", @"Tap for why"), nil),
+        SGL(@"settings.liveactivity.missing.alert.title", @"Live Activity is missing"), ^NSString *{
+            return !hasActivityExtension()
                 ? SGL(@"settings.liveactivity.missing.extension.message", @"The lock screen Live Activity is unavailable in this install. App extensions may have been removed during signing or left out of the IPA; LiveContainer also cannot register them. To use Live Activity, keep app extensions when signing and install an IPA that includes them directly, outside LiveContainer. The rest of Retrine still works.")
-                : SGL(@"settings.liveactivity.missing.alert.message", @"iOS shows a Live Activity only for an app that says it has one, and only Retrine's IPA build writes that into Spotify. This Spotify was put together another way, such as with Retrine's .deb injected by hand, so iOS turns the card down. Build the IPA with Retrine to get it.")
-            preferredStyle:UIAlertControllerStyleAlert];
-        SGPresentDark(alert);
-        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:nil]];
-        [SGTopController() presentViewController:alert animated:YES completion:nil];
-    });
+                : SGL(@"settings.liveactivity.missing.alert.message", @"iOS shows a Live Activity only for an app that says it has one, and only Retrine's IPA build writes that into Spotify. This Spotify was put together another way, such as with Retrine's .deb injected by hand, so iOS turns the card down. Build the IPA with Retrine to get it.");
+        });
     row.visible = ^BOOL { return !SGLiveActivityAllowedByInstall(); };
     return row;
 }

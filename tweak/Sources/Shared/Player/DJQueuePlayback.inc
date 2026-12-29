@@ -349,11 +349,7 @@ static id advanceTo(SPTPlayerTrack *target, BOOL voiceFirst) {
 }
 static id landAtSegmentEnd(SPTPlayerTrack *target) {
     if (!target || !canMuteDJLocally() || prefixHasPriority()) return nil;
-    SPTPlayerTrack *anchor = nil;
-    for (SPTPlayerTrack *t in SGPlayerState().future) {
-        if ([SGURIString(t.URI) isEqual:@"spotify:delimiter"]) break;
-        if (!isCoreQueued(t) && isDJTrack(t)) anchor = t;
-    }
+    SPTPlayerTrack *anchor = segmentAnchor(SGPlayerState());
     return beginIntent(target,YES,YES,sameTrack(anchor,target) ? nil : anchor);
 }
 static void queueAhead(void) {

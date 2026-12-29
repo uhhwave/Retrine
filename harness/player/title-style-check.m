@@ -610,6 +610,22 @@ static void runRow(UIWindow *window) {
           [loopTitle.textColor isEqual:UIColor.orangeColor] &&
           [[loopTitle.attributedText attribute:NSKernAttributeName atIndex:0 effectiveRange:NULL] isEqual:@1],
           @"track changes replace both lines and retain attributes and color");
+    // A line that has had its two turns rests until the player opens again (#694).
+    loopTitle.held = NO;
+    [loopTitle setNeedsLayout];
+    [loopTitle layoutIfNeeded];
+    BOOL firstTurn = [loopTitle.subviews.firstObject.layer animationForKey:@"sg.marquee"] != nil;
+    [loopTitle.subviews.firstObject.layer removeAnimationForKey:@"sg.marquee"];
+    [loopTitle setValue:@2 forKey:@"_turns"];
+    [loopTitle setNeedsLayout];
+    [loopTitle layoutIfNeeded];
+    BOOL restedAfterTwo = [loopTitle.subviews.firstObject.layer animationForKey:@"sg.marquee"] == nil;
+    [NSNotificationCenter.defaultCenter postNotificationName:@"spotifyglass.playerTransition" object:nil];
+    [loopTitle setNeedsLayout];
+    [loopTitle layoutIfNeeded];
+    BOOL resumedOnOpen = [loopTitle.subviews.firstObject.layer animationForKey:@"sg.marquee"] != nil;
+    check(firstTurn && restedAfterTwo && resumedOnOpen,
+          @"a long title turns, rests after its second turn, and turns again when the player opens");
     useLoop = NO;
     [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerMarqueeDidChange object:nil];
     check(!loopTitle.superview && !loopArtist.superview && !r.title.label.layer.mask && !r.artist.label.layer.mask,
@@ -1160,12 +1176,16 @@ static void run(UIWindow *window) {
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [UIViewController new];
     [self.window makeKeyAndVisible];
-    // From a timer, not the main queue: the checks turn the run loop for the row's work queued on the main queue.
-    [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) { run(self.window); }];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(startChecks:) name:UIApplicationDidBecomeActiveNotification object:nil];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         HARNESS_FAIL(@"title style checks did not finish");
     });
     return YES;
+}
+- (void)startChecks:(NSNotification *)note {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:note.name object:nil];
+    // From a timer, not the main queue: the checks turn the run loop for the row's work queued on the main queue.
+    [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) { run(self.window); }];
 }
 @end
 int main(int argc, char **argv) {

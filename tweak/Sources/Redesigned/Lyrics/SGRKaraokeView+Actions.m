@@ -454,14 +454,17 @@ static SGKaraokeLine *correctedRun(SGKaraokeLine *line, NSString *text) {
 
 // The stored corrections of the song's lines, by line; nil without any, and for a preview.
 - (NSDictionary<NSNumber *, NSString *> *)corrections {
-    if (_sample || !_lines) return nil;
-    if (_correctionsOf != _lines || !(_correctionsTrack == _track || [_correctionsTrack isEqualToString:_track])) {
-        _correctionsOf = _lines;
+    return [self correctionsForLines:_lines];
+}
+- (NSDictionary<NSNumber *, NSString *> *)correctionsForLines:(NSArray<SGKaraokeLine *> *)lines {
+    if (_sample || !lines) return nil;
+    if (_correctionsOf != lines || !(_correctionsTrack == _track || [_correctionsTrack isEqualToString:_track])) {
+        _correctionsOf = lines;
         _correctionsTrack = _track;
         _correctionKeys = nil;
         NSDictionary<NSString *, NSString *> *stored = storedCorrections(_track);
         NSMutableDictionary<NSNumber *, NSString *> *byLine = stored.count ? [NSMutableDictionary dictionary] : nil;
-        NSMutableArray<NSString *> *keys = stored.count ? [correctionKeys(_lines) mutableCopy] : nil;
+        NSMutableArray<NSString *> *keys = stored.count ? [correctionKeys(lines) mutableCopy] : nil;
         // Keep editing and undoing a pre-fold correction under its original defaults key.
         for (NSString *old in stored) {
             NSString *folded = SGKaraokeOrdinaryKanji(old);
@@ -493,6 +496,7 @@ static SGKaraokeLine *correctedRun(SGKaraokeLine *line, NSString *text) {
     SGKaraokeLine *run = [_correctedRuns objectForKey:line][text];
     if (!run) {
         run = correctedRun(line, text);
+        if (!run) return line;
         [_correctedRuns setObject:@{text: run} forKey:line];
     }
     SGKaraokeLine *copy = [line copy];
@@ -511,10 +515,16 @@ static SGKaraokeLine *correctedRun(SGKaraokeLine *line, NSString *text) {
 // _lines as the page lays them out and shows them, each corrected line in its correction's words. Everything that
 // leaves the page (translators, Genius, the lyrics kept) is given _lines.
 - (NSArray<SGKaraokeLine *> *)shownLines {
-    NSDictionary<NSNumber *, NSString *> *corrections = [self corrections];
-    if (!corrections.count) return _lines;
-    NSMutableArray<SGKaraokeLine *> *shown = [_lines mutableCopy];
-    for (NSNumber *index in corrections) shown[index.unsignedIntegerValue] = [self shownLine:index.unsignedIntegerValue];
+    return [self shownLinesFor:_lines];
+}
+- (NSArray<SGKaraokeLine *> *)shownLinesFor:(NSArray<SGKaraokeLine *> *)lines {
+    NSDictionary<NSNumber *, NSString *> *corrections = [self correctionsForLines:lines];
+    if (!corrections.count) return lines;
+    NSMutableArray<SGKaraokeLine *> *shown = [lines mutableCopy];
+    for (NSNumber *index in corrections) {
+        NSUInteger i = index.unsignedIntegerValue;
+        shown[i] = [self line:lines[i] correctedTo:corrections[index]];
+    }
     return shown;
 }
 

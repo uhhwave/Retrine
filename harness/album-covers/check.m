@@ -88,6 +88,7 @@ CGImageSourceRef fixtureSource(CFURLRef url, CFDictionaryRef options) {
 @end
 @interface SPTImageLoaderPersistentOperation : NSObject @end
 @implementation SPTImageLoaderPersistentOperation @end
+__attribute__((objc_runtime_name("_TtC31Spotlight_ItemProviderSwiftImpl28SPTSpotlightItemsImageLoader")))
 @interface SPTSpotlightItemsImageLoader : NSObject @end
 @implementation SPTSpotlightItemsImageLoader @end
 @interface SPTBMWLoggedInSession : NSObject @end

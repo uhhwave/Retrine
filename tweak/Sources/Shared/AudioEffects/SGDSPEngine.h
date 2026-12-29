@@ -68,6 +68,9 @@ void SGDSPEngineProcess(SGDSPEngine *engine, float *left, float *right, uint32_t
 // For a host whose per-output stage owns mandatory output control. Use one
 // processing mode for an engine's stream; this variant does not apply gain/limiting.
 void SGDSPEngineProcessEffects(SGDSPEngine *engine, float *left, float *right, uint32_t frames);
+// Live output: pass current input during priming, then crossfade the block delay.
+// When disabling, keep output control until this returns true (fully dry).
+bool SGDSPEngineProcessLive(SGDSPEngine *engine, float *left, float *right, uint32_t frames, bool disabling);
 // Under the same render admission: last slice before ambient and mandatory output control.
 bool SGDSPEngineMusic(const SGDSPEngine *engine, float *mono, uint32_t frames);
 // The next SGDSPEngineProcess starts over from a block of silence, for a stream that stopped and starts

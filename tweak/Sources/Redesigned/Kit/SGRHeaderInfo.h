@@ -52,6 +52,7 @@ typedef struct { CGFloat titleTop, playTop; } SGRHeaderPlacement;
 @interface SGRHeaderInfo : UIView
 @property (nonatomic) BOOL leading;
 @property (nonatomic) BOOL fillsRow;
+@property (nonatomic) BOOL unshuffled;
 - (void)fadeUnderBarOf:(UIView *)page;
 - (void)sgr_refreshTheme;
 // YES when anything shown changed. nil or empty hides that line.

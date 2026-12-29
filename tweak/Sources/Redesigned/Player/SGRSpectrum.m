@@ -23,6 +23,7 @@ static uint32_t sg_from[SGRSpectrumBands], sg_to[SGRSpectrumBands];   // bins, t
 // Published.
 static _Atomic(float) sg_levels[SGRSpectrumBands];
 static _Atomic(uint64_t) sg_generation;
+static _Atomic(float) sg_wave[SGRSpectrumWave];
 static _Atomic(float) sg_waveform[SGRSpectrumWaveformSamples];
 static _Atomic(uint64_t) sg_waveformSequence;
 enum { kShaderPower = 1, kShaderWave = 2 };
@@ -131,6 +132,10 @@ static void analyse(void) {
             atomic_store_explicit(&sg_shaderWave[i], isfinite(sample) ? fmaxf(-1, fminf(1, sample)) : 0, memory_order_relaxed);
         }
     }
+    for (uint32_t i = 0; i < SGRSpectrumWave; i++) {
+        uint32_t at = (sg_at + kSize - 2 * SGRSpectrumWave + 2 * i) & (kSize - 1);
+        atomic_store_explicit(&sg_wave[i], sg_ring[at], memory_order_relaxed);
+    }
     atomic_fetch_add_explicit(&sg_generation, 1, memory_order_release);
 }
 
@@ -172,4 +177,8 @@ uint64_t SGRSpectrumReadWaveform(float samples[SGRSpectrumWaveformSamples]) {
     }
     memset(samples, 0, SGRSpectrumWaveformSamples * sizeof(float));
     return 0;
+}
+
+void SGRSpectrumReadWave(float wave[SGRSpectrumWave]) {
+    for (int i = 0; i < SGRSpectrumWave; i++) wave[i] = atomic_load_explicit(&sg_wave[i], memory_order_relaxed);
 }

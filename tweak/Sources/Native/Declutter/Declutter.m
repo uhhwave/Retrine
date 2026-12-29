@@ -3,6 +3,9 @@
 #import "Core/SGViewTree.h"
 #import <objc/runtime.h>
 
+SGNativeSectionFilter SGNativeAlbumFilter, SGNativeArtistFilter;
+SGNativeMarkerFilter SGNativeHomeFilter, SGNativePlayerFilter;
+
 BOOL SGNativeSectionHidden(NSString *title, const SGNativeSectionRule *rules, size_t count, unsigned mask) {
     for (size_t i = 0; i < count; i++) {
         NSString *wanted = rules[i].title;
@@ -169,14 +172,43 @@ unsigned SGNativeMarkerMask(const SGNativeMarkerRule *rules, size_t count) {
     return hidden;
 }
 
+typedef struct {
+    const SGNativeMarkerRule *rules;
+    unsigned hidden;
+    size_t best, highest;
+} SGMarkerSearch;
+
+static BOOL scanMaterialized(UIView *view, SGMarkerSearch *search, NSMutableArray **lazy) {
+    for (size_t i = search->highest; i < search->best; i++) {
+        if ((search->hidden & (1u << i)) && SGClassNamed(view.class, search->rules[i].marker)) {
+            search->best = i;
+            if (i == search->highest) return YES;
+        }
+    }
+    for (UIView *child in view.subviews) {
+        BOOL collection = lazy && [child isKindOfClass:UICollectionView.class];
+        if (collection) {
+            if (!*lazy) *lazy = [NSMutableArray array];
+            [*lazy addObject:child];
+        }
+        if (scanMaterialized(child, search, collection ? NULL : lazy)) return YES;
+    }
+    return NO;
+}
+
+static BOOL findMarker(UIView *root, SGMarkerSearch *search) {
+    NSMutableArray *lazy = nil;
+    if (scanMaterialized(root, search, &lazy)) return YES;
+    for (UIView *list in lazy) {
+        [list layoutIfNeeded];
+        if (findMarker(list, search)) return YES;
+    }
+    return NO;
+}
+
 NSString *SGNativeHiddenMarkerIn(UIView *cell, const SGNativeMarkerRule *rules, size_t count, unsigned hidden) {
     if (!hidden) return nil;
-    __block size_t first = count;
-    SGForEachView(cell, ^(UIView *v) {
-        if (v != cell && [v isKindOfClass:UICollectionView.class]) [v layoutIfNeeded];
-        for (size_t i = 0; i < first; i++) {
-            if ((hidden & 1u << i) && SGClassNamed(v.class, rules[i].marker)) first = i;
-        }
-    });
-    return first < count ? rules[first].key : nil;
+    SGMarkerSearch search = {rules, hidden, count, __builtin_ctz(hidden)};
+    findMarker(cell, &search);
+    return search.best < count ? rules[search.best].key : nil;
 }

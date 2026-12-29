@@ -3,6 +3,8 @@
 #import "Core/SGCore.h"
 #import "Core/SGUIMode.h"
 #import "Settings/SGModPage.h"
+#import "Settings/SGPageTheme.h"
+#import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRPass.h"
 #import "Redesigned/Home/Home.h"
@@ -150,9 +152,12 @@ static SGRTextPlace placeOf(UILabel *label) {
 // The accent, which names the playing row, dark enough to read on a light page.
 static UIColor *darkAccent(void) {
     static UIColor *dark;
-    if (dark) return dark;
+    static NSInteger source;
+    NSInteger rgb = SGRAccentRGB();
+    if (dark && source == rgb) return dark;
+    source = rgb;
     CGFloat r = 0, g = 0, b = 0;
-    [SGColorRGB(SGRAccentRGB()) getRed:&r green:&g blue:&b alpha:NULL];
+    [SGColorRGB(rgb) getRed:&r green:&g blue:&b alpha:NULL];
     while (0.2126 * pow(r, 2.2) + 0.7152 * pow(g, 2.2) + 0.0722 * pow(b, 2.2) > 0.035) r *= 0.95, g *= 0.95, b *= 0.95;
     return dark = [UIColor colorWithRed:r green:g blue:b alpha:1];
 }
@@ -289,35 +294,65 @@ void SGRLookDressHeader(UIView *header) {
 
 // A chip keeps the width its name had in Spotify's type, and a wider type has to shrink to fit it. Every name in the row
 // shrinks by what the tightest needs, so they stay one size, and takes some of the chip's side padding first.
-static char kChipNameKey;
+@interface SGRChipMeasure : NSObject
+@property (nonatomic, weak) UILabel *label;
+@property (nonatomic, copy) NSAttributedString *text;
+@property (nonatomic) CGFloat width;
+@end
+@implementation SGRChipMeasure
+@end
 
-static void sizeChipNames(UIView *inChip) {
-    UIView *list = inChip;
-    while (list && ![list isKindOfClass:UICollectionView.class]) list = list.superview;
-    NSMutableArray<UILabel *> *names = [NSMutableArray array];
+static char kChipNameKey, kChipLayoutKey;
+
+static void sizeChipNames(UICollectionView *list) {
+    NSMutableArray<SGRChipMeasure *> *names = [NSMutableArray array];
     CGFloat fits = 1;
-    for (UIView *cell in ((UICollectionView *)list).visibleCells) {
+    for (UIView *cell in list.visibleCells) {
         __block UILabel *name = nil;
         __block BOOL cross = NO;
         SGForEachView(cell, ^(UIView *view) {
             if ([view isKindOfClass:UILabel.class]) name = (UILabel *)view;
             else if (!view.hidden && SGClassIs(view.class, @"SPTEncoreIconView")) cross = YES;
         });
-        CGFloat wide = name.attributedText.size.width, room = name.superview.bounds.size.width;
-        if (wide < 1 || room < 1) continue;
-        [names addObject:name];
-        fits = MIN(fits, (room + (cross ? 4 : 16)) / wide);
-    }
-    for (UILabel *name in names) {
         UIView *holder = name.superview;
-        objc_setAssociatedObject(holder, &kChipNameKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        name.adjustsFontSizeToFitWidth = YES;
-        name.minimumScaleFactor = 0.5;
-        name.textAlignment = NSTextAlignmentCenter;
-        CGFloat wide = name.attributedText.size.width * fits + (fits < 1 ? 0 : 1);
+        if (!holder) continue;
+        SGRChipMeasure *measure = objc_getAssociatedObject(holder, &kChipNameKey);
+        if (!measure) {
+            measure = [SGRChipMeasure new];
+            objc_setAssociatedObject(holder, &kChipNameKey, measure, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (measure.label != name) measure.label = name;
+        if (!name.adjustsFontSizeToFitWidth) name.adjustsFontSizeToFitWidth = YES;
+        if (name.minimumScaleFactor != 0.5) name.minimumScaleFactor = 0.5;
+        if (name.textAlignment != NSTextAlignmentCenter) name.textAlignment = NSTextAlignmentCenter;
+        NSAttributedString *text = name.attributedText;
+        if (measure.text != text && ![measure.text isEqualToAttributedString:text]) {
+            measure.text = text;
+            measure.width = text.size.width;
+        }
+        CGFloat room = holder.bounds.size.width;
+        if (measure.width < 1 || room < 1) continue;
+        [names addObject:measure];
+        fits = MIN(fits, (room + (cross ? 4 : 16)) / measure.width);
+    }
+    for (SGRChipMeasure *measure in names) {
+        UILabel *name = measure.label;
+        UIView *holder = name.superview;
+        CGFloat wide = measure.width * fits + (fits < 1 ? 0 : 1);
         CGRect frame = CGRectMake((holder.bounds.size.width - wide) / 2, 0, wide, holder.bounds.size.height);
         if (!CGRectEqualToRect(name.frame, frame)) name.frame = frame;
     }
+}
+
+// Glass and label layout callbacks share one pass after the row has settled.
+static void scheduleChipNames(UIView *view) {
+    while (view && ![view isKindOfClass:UICollectionView.class]) view = view.superview;
+    if (!view || objc_getAssociatedObject(view, &kChipLayoutKey)) return;
+    objc_setAssociatedObject(view, &kChipLayoutKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        objc_setAssociatedObject(view, &kChipLayoutKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (pageAround(view)) sizeChipNames((UICollectionView *)view);
+    });
 }
 
 #pragma mark - covers
@@ -453,11 +488,12 @@ static void dressHome(UIView *page) {
 // A tile's green marks, and its progress as it stands on the light plate.
 static void darkenMarks(UIView *tile) {
     static char kPlayingKey, kNewKey, kProgressKey;
-    SGRLookInkFlat(SGRFindByIdentifier(tile, @"Shortcut.Card.Home.Content.playback", &kPlayingKey), darkAccent());
-    SGRLookInkFlat(SGRFindByIdentifier(tile, @"Shortcut.Card.Home.Content.unplayed", &kNewKey), darkAccent());
+    UIColor *accent = darkAccent();
+    SGRLookInkFlat(SGRFindByIdentifier(tile, @"Shortcut.Card.Home.Content.playback", &kPlayingKey), accent);
+    SGRLookInkFlat(SGRFindByIdentifier(tile, @"Shortcut.Card.Home.Content.unplayed", &kNewKey), accent);
     UIProgressView *progress = (UIProgressView *)SGFindRemembered(tile, &kProgressKey, ^BOOL(UIView *view) { return [view isKindOfClass:UIProgressView.class]; });
     if (!progress) return;
-    if (![progress.progressTintColor isEqual:darkAccent()]) progress.progressTintColor = darkAccent();
+    if (![progress.progressTintColor isEqual:accent]) progress.progressTintColor = accent;
     UIColor *track = [SGRLookNow().ink colorWithAlphaComponent:0.22];
     if (![progress.trackTintColor isEqual:track]) progress.trackTintColor = track;
 }
@@ -542,6 +578,13 @@ static void plateAddRow(UIView *cell, UIView *thumb) {
     plate.frame = box.bounds;
 }
 
+static void darkenLibraryMarks(UIView *cell) {
+    static char kPinKey, kPlayingKey;
+    UIColor *accent = darkAccent();
+    SGRLookInkFlat(SGRFindByIdentifier(cell, @"Components.UI.PinIcon", &kPinKey), accent);
+    SGRLookInkFlat(SGRFindByIdentifier(cell, @"Components.UI.PlayIndicator", &kPlayingKey), accent);
+}
+
 static void dressLibraryCell(UIView *cell) {
     // The row takes its size in a pass after its cell's, and what is not a row's width yet is not told apart.
     for (UIView *sub in cell.subviews) [sub layoutIfNeeded];
@@ -549,11 +592,7 @@ static void dressLibraryCell(UIView *cell) {
     UIView *thumb = SGRFindByIdentifier(cell, @"Artwork.Row.Library", &kThumbKey) ?: SGRFindByIdentifier(cell, @"Components.UI.CardLibrary.Artwork", &kGridKey);
     if (!thumb) return;
     if (SGRLookNow().addGround) plateAddRow(cell, thumb);
-    if (SGRLookNow().light) {
-        static char kPinKey, kPlayingKey;
-        SGRLookInkFlat(SGRFindByIdentifier(cell, @"Components.UI.PinIcon", &kPinKey), darkAccent());
-        SGRLookInkFlat(SGRFindByIdentifier(cell, @"Components.UI.PlayIndicator", &kPlayingKey), darkAccent());
-    }
+    if (SGRLookNow().light) darkenLibraryMarks(cell);
     finishCover(thumb, -1);
 }
 
@@ -604,7 +643,7 @@ static void dressLibraryCell(UIView *cell) {
     %orig;
     if (!pageAround((UIView *)self)) return;
     if (SGRLookNow().light || SGRLookNow().square) plateChip((UIView *)self);
-    if (SGRLookNow().type) sizeChipNames((UIView *)self);
+    if (SGRLookNow().type) scheduleChipNames((UIView *)self);
 }
 %end
 
@@ -612,7 +651,7 @@ static void dressLibraryCell(UIView *cell) {
 %hook SPTEncoreLabel
 - (void)layoutSubviews {
     %orig;
-    if (objc_getAssociatedObject(self, &kChipNameKey)) sizeChipNames((UIView *)self);
+    if (objc_getAssociatedObject(self, &kChipNameKey)) scheduleChipNames((UIView *)self);
 }
 %end
 
@@ -686,7 +725,21 @@ static void dressLibraryCell(UIView *cell) {
 %ctor {
     if (!SGRedesignedUI() || !SGRLookNow()) return;
     sg_pages = [NSHashTable weakObjectsHashTable];
+    if (SGRLookNow().light) {
+        for (NSNotificationName name in @[SGRAccentDidChangeNotification, SGPageThemeDidChange])
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                for (UIView *page in sg_pages.allObjects) {
+                    if (!page.window) continue;
+                    SGForEachView(page, ^(UIView *view) {
+                        if ([view isKindOfClass:UILabel.class]) {
+                            if (placeOf((UILabel *)view) == SGRTextInk) inkLabel((UILabel *)view);
+                        } else if ([view.accessibilityIdentifier isEqualToString:@"Shortcut.Card.Home"]) darkenMarks(view);
+                        else if (SGClassEndsWith(view.class, @"YourLibrarySwipeableCollectionViewCellContainer")) darkenLibraryMarks(view);
+                    });
+                }
+            }];
+    }
     if (SGRLookNow().square) SGRHomeTileRadius = SGRHomeCardRadius = 0;
     %init(Look);
-    if (objc_getClass("_TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController")) %init(LookHomeIA);
+    if (SGFindClass(@"_TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController")) %init(LookHomeIA);
 }

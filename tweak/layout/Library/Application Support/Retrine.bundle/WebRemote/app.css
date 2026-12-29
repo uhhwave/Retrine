@@ -1,0 +1,77 @@
+:root {
+  color-scheme: dark;
+  font: 16px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --mint: #a6f9d1;
+  --muted: #a3a7b9;
+  color: #fafaff;
+  background: #101017 radial-gradient(ellipse at 20% 16%, #28263f, transparent 65%) fixed;
+  accent-color: var(--mint);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: auto; max-width: 1180px; padding: 0 clamp(16px,4vw,56px) }
+header, strong, nav, .controls, .volume, .time, .item { display: flex; align-items: center; gap: 14px }
+header { min-height: 82px; margin-bottom: 3vh; border-bottom: 1px solid #ffffff14 }
+header strong { font-size: 21px; letter-spacing: -.7px; gap: 8px; margin-right: auto }
+.mark { color: var(--mint); font-size: 31px }
+#status, .time { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums }
+#status::before { content: "●"; font-size: 10px; margin-right: 7px; color: #f2ba7d }
+#status.live::before { color: var(--mint) }
+button, input { font: inherit; color: inherit; cursor: pointer; border: 0 }
+button { font-weight: 600; padding: 11px 18px; border-radius: 32px; background: #ffffff0c }
+button:enabled:hover { background: #ffffff21 }
+button:enabled:active { transform: scale(.97) }
+button:disabled { cursor: default; opacity: .4 }
+.accent, .accent:enabled:hover { background: var(--mint); color: #112c22 }
+h1 { font-size: clamp(24px,2.4vw,34px); letter-spacing: -.04em; line-height: 1.15; margin: 22px 0 6px }
+p { color: var(--muted); margin: 0 0 16px }
+[role=alert] { color: #ffb4a7; margin-top: 12px; font-size: 14px }
+form { width: min(100%,390px); margin: 12vh auto; padding: 28px; background: #ffffff08; border: 1px solid #ffffff16; border-radius: 26px }
+form h1 { margin-top: 0 }
+form input, form button { display: block; width: 100%; padding: 13px 16px }
+form input { cursor: text; margin: 6px 0 20px; background: #101017; border-radius: 12px }
+main { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,3fr); gap: clamp(30px,7vw,115px); overflow-wrap: anywhere }
+#player { padding-top: 12px }
+.cover { width: min(100%,42vh); aspect-ratio: 1; border-radius: 22px; margin: auto; overflow: hidden;
+  background: repeating-radial-gradient(#2c2d40 0 4px,#262639 5px 7px); box-shadow: 0 18px 42px #0003 }
+img { width: 100%; height: 100%; object-fit: cover }
+input[type=range] { display: block; width: 100%; margin: 0; height: 26px }
+.time { justify-content: space-between }
+.controls, .volume { justify-content: center; margin-top: 10px }
+.controls button { display: grid; place-items: center; height: 52px; width: 52px; padding: 0 }
+#toggle { width: 68px; height: 68px }
+.controls i { width: 0; height: 0; border-block: 10px solid transparent; border-left: 16px solid currentColor; position: relative }
+#previous i { transform: rotate(180deg) }
+#next i::after, #previous i::after { content: ""; position: absolute; top: -10px; width: 3px; height: 20px; background: currentColor }
+#toggle i { border-width: 13px 0 13px 21px; margin-left: 5px }
+#toggle.playing i { height: 24px; width: 18px; border: solid currentColor; border-width: 0 6px; margin: 0 }
+.volume button { font-size: 22px; padding: 5px 14px; background: transparent }
+.volume input { max-width: 220px; accent-color: #c4bfdc }
+.panel { display: flex; flex-direction: column; height: 78vh }
+nav { gap: 6px; margin-bottom: 14px }
+nav button { color: var(--muted); background: transparent }
+[aria-pressed=true] { color: white; background: #ffffff19 }
+#lyrics, #queue { overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: 12px 6px 32vh }
+.line, .item { display: block; text-align: start; width: 100%; background: transparent; padding: 12px; border-radius: 14px }
+.line { color: #999aad; font-size: clamp(23px,2.6vw,38px); line-height: 1.26; font-weight: 720; letter-spacing: -.025em }
+.line:disabled { opacity: 1 }
+.line.trailing { text-align: end }
+.line.active { color: white }
+.line.active .sung { color: var(--mint) }
+.line small { display: block; font-size: .6em; font-weight: 500; margin-top: 6px; opacity: .85 }
+.item { display: flex }
+.item img { width: 52px; height: 52px; border-radius: 9px }
+.item small { display: block; color: var(--muted); font-weight: 400 }
+@media (max-width: 720px) {
+  header { min-height: 64px; margin-bottom: 10px; gap: 8px }
+  header strong { font-size: 17px }
+  #logout { font-size: 13px; padding: 10px }
+  main { display: block }
+  .cover { float: left; width: 76px; margin-right: 16px; border-radius: 12px }
+  h1 { margin-top: 0 }
+  #progress { clear: both }
+  .controls, .volume { margin-top: 0 }
+  .panel { height: 62vh }
+  nav { margin-bottom: 0 }
+}
+@media (prefers-reduced-motion: reduce) { button:enabled:active { transform: none } }

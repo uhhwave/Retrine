@@ -22,3 +22,4 @@ BOOL SGRThemeDelete(NSString *identifier);
 BOOL SGRThemeSetColor(NSString *identifier, NSString *page, NSString *role, NSNumber *rgb);
 BOOL SGRThemeReset(NSString *identifier, NSString *page);
 extern NSNotificationName const SGRThemeStored;
+#define SGRThemeMetadataOnlyKey @"spotifyglass.redesign.theme.metadataOnly"

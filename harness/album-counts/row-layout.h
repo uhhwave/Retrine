@@ -242,7 +242,8 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
     expect(count.textAlignment == (rtl ? NSTextAlignmentLeft : NSTextAlignmentRight) && fitsCount() &&
            title.bounds.size.width > count.bounds.size.width && artist.bounds.size.width > count.bounds.size.width,
            @"two trailing lines fit every digit without taking most of the metadata column");
-    if (numbered) expect(number && !picture && badge.alpha == 1 && !CGRectIntersectsRect(badge.frame, count.frame), @"long title leaves the native badge clear of count");
+    if (numbered) expect(number && picture.image && badge.alpha == 0 && !CGRectIntersectsRect(picture.frame, count.frame),
+                         @"long title moves the badge clear of count");
     for (UILabel *label in @[title, artist]) {
         UIView *owner = label.superview;
         expect(label.bounds.size.width < owner.bounds.size.width, @"initial layout narrows text");
@@ -254,8 +255,11 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
                 label.text, NSStringFromCGRect(text), NSStringFromCGRect(count.frame), rtl]);
         expect(text.size.width > 0 && text.size.width < label.intrinsicContentSize.width && label.lineBreakMode == NSLineBreakByTruncatingTail,
                @"text truncates at tail");
-        if (numbered && label == title) expect(!CGRectIntersectsRect(text, number.frame) && !CGRectIntersectsRect(text, badge.frame),
-                                              @"truncated title clears both decorations");
+        if (numbered && label == title) {
+            CGFloat gap = rtl ? CGRectGetMinX(text) - CGRectGetMaxX(picture.frame) : CGRectGetMinX(picture.frame) - CGRectGetMaxX(text);
+            expect(!CGRectIntersectsRect(text, number.frame) && gap == 4 && CGRectGetMidY(text) == CGRectGetMidY(picture.frame),
+                   @"truncated title clears the ordinal and ends beside the badge");
+        }
     }
     [cell prepareForReuse];
     expect(count.numberOfLines == 1 && count.textAlignment == NSTextAlignmentNatural, @"reuse releases count wrapping and alignment");
@@ -269,8 +273,8 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
     CGRect arrow = [download convertRect:download.bounds toView:row];
     CGRect song = [title convertRect:title.bounds toView:row];
     expect(showsSpotifyCount(row) && fitsCount() && count.numberOfLines == 2 &&
-           (rtl ? CGRectGetMinX(count.frame) >= CGRectGetMaxX(arrow) + 4 && CGRectGetMinX(arrow) >= CGRectGetMaxX(stack.frame)
-                : CGRectGetMaxX(count.frame) <= CGRectGetMinX(arrow) - 4 && CGRectGetMaxX(arrow) <= CGRectGetMinX(stack.frame)),
+           fabs(CGRectGetMidX(arrow) - CGRectGetMidX([saved convertRect:saved.bounds toView:row])) == 24 &&
+           (rtl ? CGRectGetMinX(count.frame) >= CGRectGetMaxX(arrow) + 8 : CGRectGetMaxX(count.frame) <= CGRectGetMinX(arrow) - 8),
            @"wrapped count fits before the download, saved check and menu");
     expect(!CGRectIntersectsRect(song, arrow) && !CGRectIntersectsRect(song, count.frame) &&
            title.bounds.size.width < title.intrinsicContentSize.width && title.lineBreakMode == NSLineBreakByTruncatingTail,
@@ -281,8 +285,20 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
     expect(count.numberOfLines == 2 && fitsCount(), @"reused saved row fits the full count");
     saved.hidden = YES;
     settleRow();
-    expect(showsSpotifyCount(row) && fitsCount() && title.bounds.size.width >= 180 && artist.bounds.size.width >= 180,
-           @"unsaved long credits keep a readable column beside the count");
+    CGFloat (^headingWidth)(void) = ^CGFloat{
+        CGRect text = [title convertRect:title.bounds toView:row];
+        if (!numbered) return text.size.width;
+        UIImageView *mark = nil;
+        for (UIView *v in row.subviews) if ([v isKindOfClass:UIImageView.class]) mark = (id)v;
+        CGFloat gap = rtl ? CGRectGetMinX(text) - CGRectGetMaxX(mark.frame) : CGRectGetMinX(mark.frame) - CGRectGetMaxX(text);
+        BOOL beside = title.numberOfLines == 1 ? gap == 4 : gap <= 4 && gap > -CGRectGetWidth(text);
+        expect(mark.image && badge.alpha == 0 && beside && CGRectGetWidth(mark.frame) == 12 &&
+               !CGRectIntersectsRect(mark.frame, count.frame), @"reused heading keeps its explicit mark beside the title");
+        return CGRectGetWidth(text) + 4 + CGRectGetWidth(mark.frame);
+    };
+    expect(showsSpotifyCount(row) && fitsCount() && headingWidth() >= 180 && artist.bounds.size.width >= 180,
+           [NSString stringWithFormat:@"unsaved long credits keep a readable column beside the count (%@ %@ %@)",
+            NSStringFromCGRect(title.frame), NSStringFromCGRect(artist.frame), NSStringFromCGRect(count.frame)]);
     [list addSubview:cell];
     for (int liked = 0; liked <= 1; liked++) {
         saved.hidden = !liked;
@@ -298,7 +314,7 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
         printf("FYBR saved=%d numbered=%d rtl=%d widths=%.1f/%.1f lines=%.0f/%.0f height=%.1f\n",
                liked, numbered, rtl, name.size.width, credits.size.width, titleLines, artistLines, height);
         expect(title.numberOfLines == 0 && artist.numberOfLines == 0 && titleLines <= 4 && artistLines <= 4 &&
-               name.size.width >= 220 && credits.size.width >= 220, @"FYBR fits full credits without narrow wrapping");
+               headingWidth() >= 220 && credits.size.width >= 220, @"FYBR fits full credits without narrow wrapping");
         expect(showsSpotifyCount(row) && fitsCount() && CGRectContainsRect(cell.bounds, plays) &&
                CGRectGetMaxY(name) <= CGRectGetMinY(credits) && CGRectGetMaxY(credits) <= CGRectGetMinY(plays) &&
                [cell preferredLayoutAttributesFittingAttributes:natural].size.height == height,

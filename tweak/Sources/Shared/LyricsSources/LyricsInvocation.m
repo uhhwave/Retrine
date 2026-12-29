@@ -153,6 +153,8 @@ static SGLyricsRequestContext *invoke(SGLyricsRequestContext *context, SGLyricsP
     invocation.video = query.video;
     invocation.clean = query.clean;
     invocation.mark = query.mark;
+    invocation.preferWords = query.preferWords;
+    invocation.soFar = query.soFar;
     invocation.requestContext = context;
     // One deadline covers the entire adapter, including token/ISRC/search/lyrics subrequests.
     // A late provider callback cannot re-enter the walk after it has fallen through.
@@ -205,6 +207,7 @@ SGLyricsRequestContext *SGLyricsInvokeWalk(SGLyricsProvider *provider, SGLyricsQ
     SGLyricsRequestContext *context = SGLyricsRequestContext.new;
     context.userInitiated = query.userInitiated;
     return invoke(context, provider, query, current, ^(SGLyricsResult *result, BOOL failed) {
+        if (failed && (context.cancelled || context.timedOut)) query.unanswered = YES;
         if (provider.key && context.recoveryUnavailable) [query.unavailable addObject:provider.key];
         if (context.recordingISRC && !context.cancelled) query.recordingISRC = context.recordingISRC;
         done(result, failed, providerConfirmedReply(provider, context, result, failed));

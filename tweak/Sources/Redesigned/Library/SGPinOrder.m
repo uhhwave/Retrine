@@ -1,4 +1,5 @@
 #import "SGPinOrder.h"
+#import "SGRLibraryHelpers.h"
 #import "Shared/AdBlock/Protobuf.h"
 
 @implementation SGPin
@@ -42,9 +43,10 @@ NSArray<NSString *> *SGPinOrderMoved(NSArray<NSString *> *order, NSArray<NSStrin
     return moved;
 }
 
-NSData *SGPinOrderAnswer(NSData *answer, NSArray<NSString *> *stored, NSArray<SGPin *> **pins, BOOL *whole) {
+NSData *SGPinOrderAnswer(NSData *answer, NSArray<NSString *> *stored, SGPinHidden hidden,
+                         NSArray<SGPin *> **pins, NSArray<NSString *> **completeOrder) {
     *pins = @[];
-    *whole = NO;
+    *completeOrder = nil;
     NSMutableArray<SGPBField *> *fields = SGPBParse(answer);
     if (!fields) return nil;
     // YourLibraryResponse: 1 header, 2 entity, 3 pinned_entity when requested separately.
@@ -68,10 +70,11 @@ NSData *SGPinOrderAnswer(NSData *answer, NSArray<NSString *> *stored, NSArray<SG
     }
     // Partial and still-loading responses cannot establish which pins have been removed.
     NSArray *header = SGPBParse(SGPBFirst(fields, 1).payload);
-    *whole = !SGPBFirst(header, 12).varint && SGPBFirst(header, 18).varint == current.count;
     NSArray<NSString *> *order = SGPinOrderOf(stored, current);
+    if (!SGPBFirst(header, 12).varint && SGPBFirst(header, 18).varint == current.count) *completeOrder = order;
     NSMutableArray<SGPin *> *shown = [NSMutableArray array];
-    for (NSString *uri in order) [shown addObject:byURI[uri]];
+    for (NSString *uri in order)
+        if (!SGRLibraryShouldHideURI(uri, hidden.liked, hidden.episodes, hidden.local)) [shown addObject:byURI[uri]];
     *pins = shown;
     if ([order isEqualToArray:current]) return nil;
     for (NSUInteger i = 0; i < order.count; i++) fields[places[i].unsignedIntegerValue] = entities[order[i]];

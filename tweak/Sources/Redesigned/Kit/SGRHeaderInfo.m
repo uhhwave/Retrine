@@ -3,6 +3,7 @@
 #import "Core/SGCore.h"
 #import "Shared/ArtistProfile/SGArtistAIBadge.h"
 #import "SGRHeaderInfo.h"
+#import "SGRAccent.h"
 #import "SGRHeroVeil.h"
 #import "SGRBarTitle.h"
 #import "SGRActionRow.h"
@@ -347,6 +348,8 @@ static UIView *fullBleedBehind(UIView *info) {
     // The lines measured at each text width a pass asks at (-sgr_linesAt:). Emptied when what they are measured from
     // changes: the text, the fonts, the title picture, the creator's picture or faces.
     NSMutableDictionary<NSNumber *, NSArray<NSValue *> *> *_lines;
+    UITraitCollection *_fitTraits;
+    CGFloat _fitColumn, _fitHeight;
     // Where the content starts, as last laid out; and the mask that clips it under the top bar (-clipUnderTopBar).
     CGFloat _contentTop;
     CAGradientLayer *_barClip;
@@ -486,12 +489,17 @@ BOOL SGRCoverBesideEligible(UIView *space) {
     if (_besideTextObserver) [NSNotificationCenter.defaultCenter removeObserver:_besideTextObserver];
 }
 
+- (void)sgr_invalidateMeasurements {
+    [_lines removeAllObjects];
+    _fitTraits = nil;
+}
+
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
     BOOL scaleChanged = _titleImage && previous.displayScale != self.traitCollection.displayScale;
     if (scaleChanged) {
         [_inkAtWidth removeAllObjects];
-        [_lines removeAllObjects];
+        [self sgr_invalidateMeasurements];
     }
     BOOL textSize = ![previous.preferredContentSizeCategory isEqual:self.traitCollection.preferredContentSizeCategory]
         || previous.legibilityWeight != self.traitCollection.legibilityWeight;
@@ -545,7 +553,7 @@ BOOL SGRCoverBesideEligible(UIView *space) {
     }
     _besideFonts = beside;
     // A page hands the same fonts over on every pass beside the cover: measured again only for ones that changed.
-    if (changed) [_lines removeAllObjects];
+    if (changed) [self sgr_invalidateMeasurements];
 }
 
 - (CGRect)sgr_coverBesideIn:(UIView *)space available:(CGRect)available fitHeight:(BOOL)fitHeight
@@ -578,22 +586,34 @@ BOOL SGRCoverBesideEligible(UIView *space) {
             }];
     }
     BOOL eligible = SGRCoverBesideEligible(space);
-    if (eligible || _besideFonts) [self sgr_besideTypography:eligible traits:space.traitCollection];
+    UITraitCollection *traits = space.traitCollection;
     // Fit the whole row, including the existing download/More capsule, before committing either column.
     const CGFloat gap = 28, maximumCover = 320, coverShare = 0.4;
     CGFloat side = MIN(maximumCover, available.size.width * coverShare);
     if (fitHeight) side = MIN(side, available.size.height);
     CGFloat column = available.size.width - side - gap;
-    BOOL beside = eligible && side > 0 && side <= available.size.height;
+    BOOL beside = eligible && side >= [self sgr_rowHeight] && side <= available.size.height;
     if (beside) {
         CGFloat extra = ((!more.hidden && more) ? SGRGlassCircleSize : 0) +
                         ((!download.hidden && download) ? SGRGlassCircleSize : 0);
         CGFloat rowWidth = MAX(kPlayWidth, [_play sgr_width]) + 2 * (SGRActionHeight + kRowSpacing);
         if (_download && !_download.hidden) rowWidth += SGRActionHeight + kRowSpacing;
         if (extra) rowWidth += kRowSpacing + extra;
-        beside = column >= rowWidth && [self sgr_contentHeightForTextWidth:column] <= side;
+        beside = column >= rowWidth;
     }
-    if (!beside && _besideFonts) [self sgr_besideTypography:NO traits:space.traitCollection];
+    if (beside) {
+        // Cache the required height, not the verdict: the same column can gain or lose vertical space.
+        if (_fitColumn != column || ![_fitTraits isEqual:traits]) {
+            [self sgr_besideTypography:YES traits:traits];
+            _fitHeight = [self sgr_contentHeightForTextWidth:column];
+            _fitColumn = column;
+        }
+        beside = _fitHeight <= side;
+        if (beside != _besideFonts) [self sgr_besideTypography:beside traits:traits];
+        _fitTraits = traits;
+    } else if (_besideFonts) {
+        [self sgr_besideTypography:NO traits:traits];
+    }
     _beside = beside;
     if (beside) {
         if (more && more.superview != self) {
@@ -682,7 +702,7 @@ BOOL SGRCoverBesideEligible(UIView *space) {
 }
 
 - (void)sgr_logoSizeChanged {
-    [_lines removeAllObjects];
+    [self sgr_invalidateMeasurements];
     [_inkAtWidth removeAllObjects];
     [self setNeedsLayout];
     [self.superview setNeedsLayout];
@@ -806,7 +826,7 @@ BOOL SGRCoverBesideEligible(UIView *space) {
     _titleImage = image;
     _ink = rect;
     _adjustments = a;
-    [_lines removeAllObjects];
+    [self sgr_invalidateMeasurements];
     [_inkAtWidth removeAllObjects];
     if (image) {
         if (!_logoPixels.image) [UIView performWithoutAnimation:^{ self->_logo.frame = self->_title.frame; }];
@@ -900,7 +920,7 @@ BOOL SGRCoverBesideEligible(UIView *space) {
     changed |= setText(_creator, creator);
     changed |= setText(_length, length);
     if (changed) {
-        [_lines removeAllObjects];
+        [self sgr_invalidateMeasurements];
         [self setNeedsLayout];
     }
     return [self showAbout:about] || changed;
@@ -908,7 +928,7 @@ BOOL SGRCoverBesideEligible(UIView *space) {
 
 - (BOOL)showAbout:(NSString *)about {
     if (!setText(_about, about)) return NO;
-    [_lines removeAllObjects];
+    [self sgr_invalidateMeasurements];
     [self setNeedsLayout];
     return YES;
 }
@@ -947,7 +967,7 @@ BOOL SGRCoverBesideEligible(UIView *space) {
     if (image == _picture.image) return;
     BOOL appears = image && !_picture.image;
     // The name is measured at the width the picture leaves it.
-    if (!image != !_picture.image) [_lines removeAllObjects];
+    if (!image != !_picture.image) [self sgr_invalidateMeasurements];
     _picture.image = image;
     _picture.hidden = image == nil;
     [self setNeedsLayout];
@@ -1009,7 +1029,7 @@ BOOL SGRCoverBesideEligible(UIView *space) {
     if ([_faceImages ?: @[] isEqualToArray:images]) return;
     BOOL appears = images.count && !_faceImages.count;
     // The name is measured at the width the faces leave it.
-    if (images.count != _faceImages.count) [_lines removeAllObjects];
+    if (images.count != _faceImages.count) [self sgr_invalidateMeasurements];
     _faceImages = images.count ? images : nil;
     if (!_faces && images.count) {
         _faces = [UIView new];
@@ -1129,7 +1149,7 @@ BOOL SGRCoverBesideEligible(UIView *space) {
 
 - (void)showShuffle:(UIView *)shuffle play:(UIView *)play add:(UIView *)add
            download:(UIControl *)download playColor:(UIColor *)playColor {
-    [self sgr_showShuffle:shuffle play:play trailing:add trailingFallback:[UIImage systemImageNamed:@"plus"]
+    [self sgr_showShuffle:shuffle play:play trailing:add trailingFallback:[UIImage systemImageNamed:SGRSaveSymbol(NO)]
                  download:download.enabled || !add ? download : nil centered:YES playColor:playColor];
 }
 
@@ -1202,14 +1222,15 @@ BOOL SGRCoverBesideEligible(UIView *space) {
 - (void)setLargeTitle:(BOOL)largeTitle {
     if (_largeTitle == largeTitle) return;
     _largeTitle = largeTitle;
-    _title.font = [self sgr_stackedTitleFont];
-    [_lines removeAllObjects];
+    if (!_besideFonts) _title.font = [self sgr_stackedTitleFont];
+    [self sgr_invalidateMeasurements];
     [self setNeedsLayout];
 }
 
 - (void)setRoundPlay:(BOOL)roundPlay {
     if (_roundPlay == roundPlay) return;
     _roundPlay = roundPlay;
+    _fitTraits = nil;
     _play.cutOut = roundPlay && cutOutPlay();
     [self sgr_fillPlay];
     [self setNeedsLayout];
@@ -1339,6 +1360,7 @@ BOOL SGRCoverBesideEligible(UIView *space) {
 - (void)setShowsArtistAI:(BOOL)show {
     if (_showsArtistAI == show) return;
     _showsArtistAI = show;
+    _fitTraits = nil;
     if (show) {
         UIButtonConfiguration *style = UIButtonConfiguration.tintedButtonConfiguration;
         style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
@@ -1389,6 +1411,12 @@ BOOL SGRCoverBesideEligible(UIView *space) {
     _leading = leading;
     if (_titleImage && _titleImageScale > 1) [self sgr_logoSizeChanged];
     if (!leading) [self fadeUnderBarOf:nil];
+    [self setNeedsLayout];
+}
+
+- (void)setUnshuffled:(BOOL)unshuffled {
+    if (_unshuffled == unshuffled) return;
+    _unshuffled = unshuffled;
     [self setNeedsLayout];
 }
 
@@ -1575,9 +1603,10 @@ BOOL SGRCoverBesideEligible(UIView *space) {
     CGFloat gap = _roundPlay ? kRoundSpacing : _centerActions && !_beside ? SGRActionSpacing : kRowSpacing;
     NSMutableArray<UIView *> *buttons = [NSMutableArray array];
     BOOL hasDownload = _download && !_download.hidden;
-    if (!column || !_shuffle.hidden) [buttons addObject:_shuffle];
+    BOOL kept = !column && !_unshuffled;
+    if (kept || !_shuffle.hidden) [buttons addObject:_shuffle];
     if (!column || !_play.hidden) [buttons addObject:_play];
-    if ((!column && !hasDownload) || !_trailing.hidden) [buttons addObject:_trailing];
+    if ((kept && !hasDownload) || !_trailing.hidden) [buttons addObject:_trailing];
     if (hasDownload) [buttons addObject:_download];
     if (_besideDownload && !_besideDownload.hidden) [buttons addObject:_besideDownload];
     if (_besideMore && !_besideMore.hidden) [buttons addObject:_besideMore];

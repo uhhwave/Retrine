@@ -20,6 +20,7 @@
 // The title is Spotify's own name for the tab, read off its tab bar item by page identity,
 // so it follows the app's language.
 #import "Core/SGCore.h"
+#import "Settings/SGMotion.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRHeaderLayout.h"
 #import "Redesigned/Kit/SGRHeroVeil.h"
@@ -45,6 +46,7 @@ static char kTitleKey, kCompactTitleKey, kPillGlassKey, kGlassKey, kButtonsKey, 
 // it; the menu drives Spotify's own filter chips, hidden in the stack, and offers the device picker when Spotify
 // has one (a now playing bar) and the large shelf's Show all while its heading is gone (HomeTopPicks.x).
 static const CGFloat kPillHeight = 44, kPillButton = 44, kPillPad = 6;
+static const CGFloat kPillFaceGap = 32, kRowLift = 1;
 // The page's color behind the title, fading to black over this height.
 static const CGFloat kTintHeight = 480;
 
@@ -255,9 +257,8 @@ static void activateChip(UIControl *chip) {
 }
 
 static const NSTimeInterval kFollowingWait = 3;
-static BOOL awaitingFollowing(SGRHomePillButtons *buttons, UIStackView *stack) {
+static BOOL awaitingFollowing(SGRHomePillButtons *buttons, UIStackView *stack, NSArray *available) {
     if (!buttons.pendingStack) return NO;
-    NSArray *available = chips(stack);
     BOOL arrived = [buttons.pendingChip isEqual:kDefaultChip] ? filterChosen(chipNamed(available, kDefaultChip)) : followingChosen(available);
     if (buttons.pendingStack != stack || stack != sg_stack || stack.superview != sg_header || !stack.window ||
         CACurrentMediaTime() >= buttons.followingDeadline || arrived) buttons.pendingStack = nil;
@@ -308,8 +309,8 @@ static void sendFollowingChip(SGRHomePillButtons *buttons, UIStackView *stack, U
 static void requestFollowing(UIStackView *stack, BOOL toggle) {
     if (!stack.window || stack != sg_stack || stack.superview != sg_header) return;
     SGRHomePillButtons *buttons = objc_getAssociatedObject(sg_header, &kButtonsKey);
-    if (awaitingFollowing(buttons, stack)) return;
     NSArray *available = chips(stack);
+    if (awaitingFollowing(buttons, stack, available)) return;
     if (followingChosen(available)) {
         if (toggle) sendFollowingChip(buttons, stack, chipNamed(available, kDefaultChip));
         return;
@@ -318,14 +319,14 @@ static void requestFollowing(UIStackView *stack, BOOL toggle) {
 }
 
 // Spotify mounts the subfilters in a later layout. Fire outside that pass, after rechecking the live stack.
-static void finishFollowing(SGRHomePillButtons *buttons, UIStackView *stack) {
-    if (!awaitingFollowing(buttons, stack) || ![buttons.pendingChip isEqual:kMusicChip]) return;
-    NSArray *available = chips(stack);
+static void finishFollowing(SGRHomePillButtons *buttons, UIStackView *stack, NSArray *available) {
+    if (!awaitingFollowing(buttons, stack, available) || ![buttons.pendingChip isEqual:kMusicChip]) return;
     if (!musicChosen(available) || !chipNamed(available, kFollowingChip)) return;
     CFTimeInterval deadline = buttons.followingDeadline;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (deadline != buttons.followingDeadline || !awaitingFollowing(buttons, stack)) return;
+        if (deadline != buttons.followingDeadline) return;
         NSArray *current = chips(stack);
+        if (!awaitingFollowing(buttons, stack, current)) return;
         if (musicChosen(current)) sendFollowingChip(buttons, stack, chipNamed(current, kFollowingChip));
     });
 }
@@ -342,10 +343,9 @@ static __weak UIControl *sg_leaving;
 
 // While the podcasts and audiobooks chips are hidden, takes Home off one that is chosen, back to the default chip through
 // Spotify's own action, on the next turn of the run loop.
-static void syncPodcastChips(UIStackView *stack) {
+static void syncPodcastChips(UIStackView *stack, NSArray<UIControl *> *all) {
     if (!stack) return;
     BOOL hidden = SGHidden(SGRKeyHomeHidePodcasts);
-    NSArray<UIControl *> *all = chips(stack);
     for (UIControl *chip in all) {
         if (!isPodcastChip(chip)) continue;
         if (!hidden || !chosen(chip)) {
@@ -417,16 +417,17 @@ static NSArray<UIMenuElement *> *menuElements(void) {
     for (UIControl *chip in available) {
         if (hidePodcasts && isPodcastChip(chip)) continue;
         NSString *identifier = chip.accessibilityIdentifier;
-        if (!strip.hidden && [strip.identifiers containsObject:identifier] && (following || ![identifier isEqual:kMusicChip])) continue;
-        BOOL isFollowing = [identifier isEqual:kFollowingChip];
-        UIAction *action = [UIAction actionWithTitle:isFollowing ? followingLabel() : chip.accessibilityLabel ?: @"" image:nil identifier:nil handler:^(UIAction *a) {
-            chooseChip(weakStack, identifier, onFollowing);
-        }];
-        BOOL active = onFollowing ? isFollowing : !isFollowing && (SGBelowiOS26() ? chip == selected : chosen(chip));
-        if (!chip.enabled || !filterTarget(available, chip, onFollowing).enabled)
-            action.attributes = UIMenuElementAttributesDisabled;
-        action.state = active ? UIMenuElementStateOn : UIMenuElementStateOff;
-        [filters addObject:action];
+        if (strip.hidden || ![strip.identifiers containsObject:identifier]) {
+            BOOL isFollowing = [identifier isEqual:kFollowingChip];
+            UIAction *action = [UIAction actionWithTitle:isFollowing ? followingLabel() : chip.accessibilityLabel ?: @"" image:nil identifier:nil handler:^(UIAction *a) {
+                chooseChip(weakStack, identifier, onFollowing);
+            }];
+            BOOL active = onFollowing ? isFollowing : !isFollowing && (SGBelowiOS26() ? chip == selected : chosen(chip));
+            if (!chip.enabled || !filterTarget(available, chip, onFollowing).enabled)
+                action.attributes = UIMenuElementAttributesDisabled;
+            action.state = active ? UIMenuElementStateOn : UIMenuElementStateOff;
+            [filters addObject:action];
+        }
         if (!following && [identifier isEqual:kMusicChip]) {
             [filters addObject:[UIAction actionWithTitle:followingLabel() image:nil identifier:nil handler:^(UIAction *a) {
                 requestFollowing(weakStack, NO);
@@ -513,6 +514,7 @@ static SGRHomePillButtons *buttonsIn(UIView *header) {
 @property BOOL resigning;
 // The feed's page its own Home shows, whose colors its Friday ring wears (pairFriday).
 @property (nonatomic, weak) UIView *page;
+@property (nonatomic, weak) UIView *watchedPage;
 // The Home's content while it shows no page, watched for coming back (watchUnshown).
 @property (nonatomic, weak) UIView *unshown;
 - (void)ringPolicyChanged:(NSNotification *)note;
@@ -564,9 +566,13 @@ static void place(UIView *view, CGRect frame) {
 // the color is the card's. The ring fades with the title as the row scrolls away (followScroll); the next layout after
 // midnight hides it. A layer of the pill's glass holder, cut to a capsule's outline; Reduce Motion stops its turn as
 // soon as it goes on. A turn of 6 s needs no more than 30 frames a second.
-static char kFridayKey, kFridayPageKey, kFridayGoneKey, kHomeRootKey;
+static char kFridayKey, kFridayPageKey, kHomeRootKey;
 static const CGFloat kFridayRing = 1.5;
 static const CFTimeInterval kFridayTurn = 6;
+static const CFTimeInterval kFridayGreetTurn = 3, kFridayTurnDelay = 0.4;
+static const NSTimeInterval kFridayAway = 30 * 60;
+static BOOL sg_fridayTurnDue = YES;
+static NSDate *sg_fridayLeft;
 static const float kFridayMinFPS = 10, kFridayMaxFPS = 30;
 static const NSInteger kFriday = 6;   // NSCalendarUnitWeekday counts Sunday as 1
 // Below this opacity (the title's, as it fades) the ring counts as gone and stops turning.
@@ -711,6 +717,13 @@ static BOOL fridayForTurn(BOOL scrolling) {
     return friday;
 }
 
+static void stopRing(CALayer *ring) {
+    [ring.sublayers.firstObject removeAnimationForKey:@"turn"];
+}
+
+// One turn as Home first shows in a launch, and again after kFridayAway in the background. A turn that comes due with
+// the title row scrolled away, under Reduce Motion, or while held for power/heat is let go. It waits for Home while
+// another tab or the player is in front.
 static void turnRing(CALayer *ring, BOOL scrolling) {
     CALayer *colors = ring.sublayers.firstObject;
     if (!colors) return;
@@ -718,17 +731,32 @@ static void turnRing(CALayer *ring, BOOL scrolling) {
     UIWindow *window = holder.window;
     if (!window || holder.resigning || UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
         CGRectContainsRect(SGRSettledPlayerRect(window), [holder convertRect:holder.bounds toView:window]) ||
-        ring.hidden || ring.opacity < kFridaySeenOpacity || !fridayForTurn(scrolling) || SGRReduceMotion() || SGRMotionHeldForPowerOrHeat()) {
-        [colors removeAnimationForKey:@"turn"];
+        ring.hidden || !fridayForTurn(scrolling)) {
+        stopRing(ring);
         return;
     }
-    if ([colors animationForKey:@"turn"]) return;
+    if (ring.opacity < kFridaySeenOpacity || SGRReduceMotion() || SGRMotionHeldForPowerOrHeat()) {
+        stopRing(ring);
+        sg_fridayTurnDue = NO;
+        return;
+    }
+    BOOL endless = SGFlag(SGRKeyHomeFridayRing, NO);
+    CAAnimation *running = [colors animationForKey:@"turn"];
+    if (running && (running.repeatCount > 1) == endless) return;
+    if (running) stopRing(ring);
+    if (!endless && !sg_fridayTurnDue) return;
+    sg_fridayTurnDue = NO;
     CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
     turn.fromValue = @0;
     turn.toValue = @(2 * M_PI);
-    turn.duration = kFridayTurn;
-    turn.repeatCount = HUGE_VALF;
-    turn.removedOnCompletion = NO;
+    turn.duration = endless ? kFridayTurn : kFridayGreetTurn;
+    if (endless) {
+        turn.repeatCount = HUGE_VALF;
+        turn.removedOnCompletion = NO;
+    } else {
+        turn.beginTime = [colors convertTime:CACurrentMediaTime() fromLayer:nil] + kFridayTurnDelay;
+        turn.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.3 :0 :0.2 :1];
+    }
     turn.preferredFrameRateRange = CAFrameRateRangeMake(kFridayMinFPS, kFridayMaxFPS, kFridayMaxFPS);
     [colors addAnimation:turn forKey:@"turn"];
 }
@@ -743,9 +771,15 @@ static void turnRing(CALayer *ring, BOOL scrolling) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self ringPolicyChanged:note]; });
         return;
     }
-    if ([note.name isEqual:UIApplicationDidBecomeActiveNotification]) self.resigning = NO;
-    else if ([note.name isEqual:UIApplicationWillResignActiveNotification] ||
-             [note.name isEqual:UIApplicationDidEnterBackgroundNotification]) self.resigning = YES;
+    if ([note.name isEqual:UIApplicationDidBecomeActiveNotification]) {
+        self.resigning = NO;
+        if (sg_fridayLeft && -[sg_fridayLeft timeIntervalSinceNow] >= kFridayAway) sg_fridayTurnDue = YES;
+        sg_fridayLeft = nil;
+    } else if ([note.name isEqual:UIApplicationWillResignActiveNotification] ||
+               [note.name isEqual:UIApplicationDidEnterBackgroundNotification]) {
+        self.resigning = YES;
+        if ([note.name isEqual:UIApplicationDidEnterBackgroundNotification]) sg_fridayLeft = [NSDate date];
+    }
     turnRing(objc_getAssociatedObject(self, &kFridayKey), NO);
 }
 @end
@@ -812,7 +846,8 @@ static void layoutFriday(UIView *holder, CGSize size) {
         for (NSNotificationName name in @[UIAccessibilityReduceMotionStatusDidChangeNotification,
                  NSProcessInfoPowerStateDidChangeNotification, NSProcessInfoThermalStateDidChangeNotification,
                  UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification,
-                 UIApplicationDidBecomeActiveNotification, SGRPlayerVisibilityDidChangeNotification])
+                 UIApplicationDidBecomeActiveNotification, SGRPlayerVisibilityDidChangeNotification,
+                 SGMotionChangedNotification])
             [NSNotificationCenter.defaultCenter addObserver:holder selector:@selector(ringPolicyChanged:) name:name object:nil];
     }
     colors = (CAGradientLayer *)ring.sublayers.firstObject;
@@ -910,7 +945,7 @@ static UIView *shownPage(UIView *root, UIView **unshown) {
     return page ?: frontPageIn(root);
 }
 
-static void reconcileHome(UIView *root);
+static void reconcileHome(UIView *root, UIStackView *knownStack, NSArray *available);
 
 // The Home's content while it shows no page: it and its ancestors coming back (shown, opaque again, put in) ask the
 // holder's Home again which page it shows, with no pass of any view. Watched under the holder's own key until the
@@ -922,19 +957,29 @@ static void watchUnshown(SGRHomeGlassHolder *holder, UIView *content) {
     holder.unshown = content;
     if (!content) return;
     __weak SGRHomeGlassHolder *weakHolder = holder;
-    SGRObserveVisibilityForKey(content, key, ^{ reconcileHome(homeRoot(weakHolder)); });
+    SGRObserveVisibilityForKey(content, key, ^{ reconcileHome(homeRoot(weakHolder), nil, nil); });
+}
+
+// A tab switch can leave no shown page and no content controller to watch. Keep watching the
+// page's branch through that gap, or the Home itself if the page has been removed.
+static void watchPage(SGRHomeGlassHolder *holder, UIView *root, UIView *page) {
+    UIView *previous = holder.watchedPage;
+    UIView *target = page ?: ([previous isDescendantOfView:root] ? previous : root);
+    if (previous == target) return;
+    const void *key = (__bridge const void *)root;
+    SGRObserveVisibilityForKey(previous, key, nil);
+    holder.watchedPage = target;
+    __weak UIView *weakRoot = root;
+    SGRObserveVisibilityForKey(target, key, ^{ reconcileHome(weakRoot, nil, nil); });
 }
 
 // Pairs the holder with a feed's page, unpairing each from the one it was paired with, and gives both rings their pages'
-// colors at once. The paired page leaving or moving asks its holder's Home again which page it shows.
+// colors at once.
 static void pairFriday(SGRHomeGlassHolder *holder, UIView *page) {
     SGRHomeFridayPage *record = fridayPage(page, page != nil);
     if (holder.page == page && (!page || record.holder == holder)) return;
     SGRHomeFridayPage *was = fridayPage(holder.page, NO);
-    if (was.holder == holder) {
-        was.holder = nil;
-        SGRObserveVisibilityForKey(holder.page, &kFridayGoneKey, nil);
-    }
+    if (was.holder == holder) was.holder = nil;
     SGRHomeGlassHolder *other = record.holder;
     if (other && other != holder && other.page == page) {
         other.page = nil;
@@ -942,22 +987,18 @@ static void pairFriday(SGRHomeGlassHolder *holder, UIView *page) {
     }
     holder.page = page;
     record.holder = holder;
-    if (page) {
-        __weak SGRHomeGlassHolder *weakHolder = holder;
-        SGRObserveVisibilityForKey(page, &kFridayGoneKey, ^{ reconcileHome(homeRoot(weakHolder)); });
-    }
     repaintHolder(holder);
 }
 
 // A page's color changed: the ring it is paired with takes it.
-static void paintTint(SGRHomeTintView *tint, BOOL animated);
+static void paintTint(SGRHomeTintView *tint, BOOL animated, NSArray *available);
 static void publishFriday(UIView *page) {
     SGRHomeGlassHolder *holder = fridayPage(page, NO).holder;
     if (holder && holder.page == page) {
         repaintHolder(holder);
         if (legacyFeed()) {
             SGRHomeTintView *tint = objc_getAssociatedObject(page, &kTintKey);
-            if (tint) paintTint(tint, YES);
+            if (tint) paintTint(tint, YES, nil);
             if (!CGRectIsEmpty(holder.bounds)) layoutFriday(holder, holder.bounds.size);
         }
     }
@@ -1274,9 +1315,9 @@ static void showPill(UIView *shape, CGFloat alpha, CGFloat previousAlpha, BOOL a
     else SGRShowGlass(shape, shown);
 }
 
-static CGRect layoutPill(UIView *header, UIStackView *stack, UIView *face, CGRect faceFrame, CGRect safe, BOOL rtl) {
+static CGRect layoutPill(UIView *header, UIStackView *stack, NSArray *available, UIView *face, CGRect faceFrame, CGRect safe, BOOL rtl) {
     SGRHomePillButtons *buttons = buttonsIn(header);
-    finishFollowing(buttons, stack);
+    finishFollowing(buttons, stack, available);
     if (SGHidden(SGRKeyHomeFollowingButton)) {
         if (!buttons.following) {
             buttons.following = pillButton(@"person.2", followingLabel());
@@ -1294,15 +1335,15 @@ static CGRect layoutPill(UIView *header, UIStackView *stack, UIView *face, CGRec
         buttons.following = nil;
     }
     UIView *glass = glassIn(header);
-    CGFloat width = kPillPad + kPillButton + (face ? faceFrame.size.width + kPillPad * 2 : kPillPad);
+    CGFloat width = face ? kPillHeight / 2 + kPillFaceGap + faceFrame.size.width + kPillPad : kPillHeight;
     if (buttons.following) width += kPillButton;
     CGFloat x = face ? (rtl ? CGRectGetMinX(faceFrame) - kPillPad : CGRectGetMaxX(faceFrame) + kPillPad - width)
                      : SGRHeaderX(safe, !rtl, SGRSideMargin, width);
-    CGFloat midY = face ? CGRectGetMidY(faceFrame) : CGRectGetMidY(untransformed(stack));
+    CGFloat midY = face ? CGRectGetMidY(faceFrame) : CGRectGetMidY(untransformed(stack)) - kRowLift;
     CGRect pill = CGRectMake(round(x), round(midY - kPillHeight / 2), width, kPillHeight);
     place(glass, pill);
     place(buttons, pill);
-    CGRect filter = CGRectMake(rtl ? width - kPillPad - kPillButton : kPillPad, 0, kPillButton, kPillHeight);
+    CGRect filter = CGRectMake(rtl ? width - kPillButton : 0, 0, kPillButton, kPillHeight);
     if (!CGRectEqualToRect(buttons.filter.frame, filter)) buttons.filter.frame = filter;
     NSMutableArray *group = [NSMutableArray arrayWithObject:buttons.filter];
     if (buttons.following) {
@@ -1333,7 +1374,7 @@ static __weak SGRHomeTintView *sg_tintView;
 - (void)setColor:(UIColor *)color {
     if (color == _color || [color isEqual:_color]) return;
     _color = color;
-    if (objc_getAssociatedObject(feedListIn(sg_tintView.superview), &kListTintKey) == self) paintTint(sg_tintView, YES);
+    if (objc_getAssociatedObject(feedListIn(sg_tintView.superview), &kListTintKey) == self) paintTint(sg_tintView, YES, nil);
 }
 @end
 
@@ -1347,7 +1388,7 @@ SGRHomePageTint *SGRHomeTintForList(UICollectionView *list) {
     return binding;
 }
 
-static void paintTint(SGRHomeTintView *tint, BOOL animated) {
+static void paintTint(SGRHomeTintView *tint, BOOL animated, NSArray *available) {
     CAGradientLayer *layer = (CAGradientLayer *)tint.layer;
     UICollectionView *list = feedListIn(tint.superview);
     UIColor *top = SGRHomeTintForList(list).color ?: UIColor.blackColor;
@@ -1356,9 +1397,9 @@ static void paintTint(SGRHomeTintView *tint, BOOL animated) {
     else if (legacyFeed() && tint.superview) {
         SGRHomeFridayPage *record = fridayPage(tint.superview, NO);
         SGRHomeFridayArt *art = record.art.list == list ? record.art : nil;
-        UIStackView *stack = stackIn(record.holder.superview);
+        if (!available) available = chips(stackIn(record.holder.superview));
         UIColor *accent = nil;
-        BOOL music = [selectedChip(chips(stack), &accent).accessibilityIdentifier isEqual:kMusicChip];
+        BOOL music = [selectedChip(available, &accent).accessibilityIdentifier isEqual:kMusicChip];
         if (music && art.banner.color)
             top = SGRFieldColorFor(accent ?: art.banner.color);
         else top = art.banner.color ?: (music ? art.music.color ?: UIColor.blackColor : top);
@@ -1383,7 +1424,7 @@ static void paintTint(SGRHomeTintView *tint, BOOL animated) {
 // The gradient at the back of the page's view (HomePageView, which holds the feed), the feed's own black cleared so
 // it shows through behind the title and the first shelf; the shelves clear theirs (HomeSections.x). Spotify can
 // retain several feed pages. Each keeps its own gradient, but only the shown page follows tint changes.
-static void layoutTint(UIView *page) {
+static void layoutTint(UIView *page, NSArray *available) {
     SGRHomeTintView *tint = objc_getAssociatedObject(page, &kTintKey);
     if (!tint) {
         tint = [SGRHomeTintView new];
@@ -1393,7 +1434,7 @@ static void layoutTint(UIView *page) {
     if (tint.superview != page) [page insertSubview:tint atIndex:0];
     BOOL retained = sg_tintView == tint;
     sg_tintView = tint;
-    paintTint(tint, retained);
+    paintTint(tint, retained, available);
     CGRect frame = CGRectMake(0, 0, page.bounds.size.width, kTintHeight);
     if (!CGRectEqualToRect(tint.frame, frame)) tint.frame = frame;
     for (UIView *sub in page.subviews) {
@@ -1468,7 +1509,7 @@ static void fadeRing(UIView *glass, CGFloat alpha) {
     turnRing(ring, YES);
 }
 
-static char kFirstTop, kWrittenInset, kExtraInset, kWritingInset, kLift, kFollowingShelf, kRadioShelf, kCustomShortcutsStrip;
+static char kFirstTop, kFirstTopSize, kWrittenInset, kExtraInset, kWritingInset, kLift, kFollowingShelf, kRadioShelf, kCustomShortcutsStrip;
 static const CGFloat kLegacyFeedGap = 12;
 
 static CGFloat feedAutoTopInset(UIScrollView *feed) {
@@ -1524,12 +1565,10 @@ static void setFeedShelf(UICollectionView *list, UIView *shelf, const void *key)
         if (key == &kCustomShortcutsStrip) {
             objc_setAssociatedObject(list, sel_registerName("sgr_customShortcutsStrip"), shelf, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        if (shelf) [list addSubview:shelf];
-    }
-    if (shelf) {
-        CGFloat height = shelf.bounds.size.height;
-        shelf.frame = CGRectMake(0, -height, list.bounds.size.width, height);
-        shelf.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        if (shelf) {
+            shelf.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+            [list addSubview:shelf];
+        }
     }
     insetFeed(list);
 }
@@ -1538,14 +1577,9 @@ void SGRHomeSetFollowingShelf(UICollectionView *list, UIView *shelf) {
     setFeedShelf(list, shelf, &kFollowingShelf);
 }
 
-static void syncRadioShelf(UIView *root, UIStackView *stack, UICollectionView *list) {
+static void syncRadioShelf(UIView *root, UICollectionView *list) {
     UIView *shelf = objc_getAssociatedObject(root, &kRadioShelf);
     if (SGRRadioLocation() != SGRRadioHome) list = nil;
-    if (list && stack) {
-        NSArray *available = chips(stack);
-        NSString *filter = selectedChip(available, NULL).accessibilityIdentifier ?: kDefaultChip;
-        if (followingChosen(available) || ![filter isEqual:kDefaultChip]) list = nil;
-    }
     UICollectionView *previous = (id)shelf.superview;
     if (previous && previous != list) setFeedShelf(previous, nil, &kRadioShelf);
     if (!list) {
@@ -1559,36 +1593,30 @@ static void syncRadioShelf(UIView *root, UIStackView *stack, UICollectionView *l
     setFeedShelf(list, shelf, &kRadioShelf);
 }
 
-static void syncCustomShortcuts(UIView *root, UIStackView *stack, UICollectionView *list) {
-    Class shortcutsClass = NSClassFromString(@"SGRHomeShortcuts");
-    UIView *strip = objc_getAssociatedObject(root, &kCustomShortcutsStrip);
-    if (!shortcutsClass || ![(id)shortcutsClass shouldShowStrip]) list = nil;
-    if (list && stack) {
-        NSArray *available = chips(stack);
-        NSString *filter = selectedChip(available, NULL).accessibilityIdentifier ?: kDefaultChip;
-        if (followingChosen(available) || ![filter isEqual:kDefaultChip]) list = nil;
+static void syncCustomShortcuts(UIView *root, UICollectionView *list) {
+    UIView *old = objc_getAssociatedObject(root, &kCustomShortcutsStrip);
+    UICollectionView *previous = (id)old.superview;
+    CGFloat previousHeight = old.bounds.size.height;
+    UIView *strip = list ? [NSClassFromString(@"SGRHomeShortcuts") stripUpdating:old width:list.bounds.size.width] : nil;
+    if (!strip) list = nil;
+    if (previous && previous != list) {
+        setFeedShelf(previous, nil, &kCustomShortcutsStrip);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRHomeStripHeightChanged object:previous];
     }
-    UICollectionView *previous = (id)strip.superview;
-    if (previous && previous != list) setFeedShelf(previous, nil, &kCustomShortcutsStrip);
-    if (!list) {
-        if (strip) objc_setAssociatedObject(root, &kCustomShortcutsStrip, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        return;
-    }
-    if (!strip) {
-        strip = [(id)shortcutsClass makeStrip];
-        objc_setAssociatedObject(root, &kCustomShortcutsStrip, strip, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    [(id)shortcutsClass refreshStrip:strip];
-    CGFloat height = [(id)shortcutsClass stripHeightForWidth:list.bounds.size.width];
-    strip.bounds = CGRectMake(0, 0, list.bounds.size.width, height);
+    if (old != strip) objc_setAssociatedObject(root, &kCustomShortcutsStrip, strip, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!strip) return;
     setFeedShelf(list, strip, &kCustomShortcutsStrip);
+    if (previous != list || previousHeight != strip.bounds.size.height)
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRHomeStripHeightChanged object:list];
 }
 static void liftFeed(UIView *page, UIView *element, UIScrollView *feed) {
-    if (!feed || element.superview != page) return;
+    static BOOL lifting;
+    if (lifting || !feed || element.superview != page) return;
     UIView *container = feed;
     while (container && container.superview != page) container = container.superview;
     if (!container || container == element) return;
     NSNumber *first = objc_getAssociatedObject(container, &kFirstTop);
+    BOOL lifted = NO;
     for (NSLayoutConstraint *c in page.constraints) {
         BOOL forward = c.firstItem == container && c.firstAttribute == NSLayoutAttributeTop && c.secondItem == element && c.secondAttribute == NSLayoutAttributeBottom;
         BOOL reverse = c.secondItem == container && c.secondAttribute == NSLayoutAttributeTop && c.firstItem == element && c.firstAttribute == NSLayoutAttributeBottom;
@@ -1597,7 +1625,9 @@ static void liftFeed(UIView *page, UIView *element, UIScrollView *feed) {
             if (container.frame.origin.y <= 0) return;
             first = @(container.frame.origin.y + feedAutoTopInset(feed));
             objc_setAssociatedObject(container, &kFirstTop, first, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(container, &kFirstTopSize, [NSValue valueWithCGSize:page.bounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
+        lifting = YES;
         c.active = NO;
         NSLayoutConstraint *lift = objc_getAssociatedObject(container, &kLift);
         if (!lift || lift.secondItem != page) {
@@ -1606,9 +1636,25 @@ static void liftFeed(UIView *page, UIView *element, UIScrollView *feed) {
             objc_setAssociatedObject(container, &kLift, lift, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         lift.active = YES;
+        lifting = NO;
+        lifted = YES;
         break;
     }
     if (!first) return;
+    // Remeasure when the page size changes (rotation or Split View): the header height changes with width.
+    if (!lifted) {
+        NSValue *sized = objc_getAssociatedObject(container, &kFirstTopSize);
+        if (!sized || !CGSizeEqualToSize(sized.CGSizeValue, page.bounds.size)) {
+            lifting = YES;
+            [page layoutIfNeeded];
+            lifting = NO;
+            if (CGRectGetHeight(element.frame) >= 1) {
+                first = @(CGRectGetMaxY(element.frame));
+                objc_setAssociatedObject(container, &kFirstTop, first, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                objc_setAssociatedObject(container, &kFirstTopSize, [NSValue valueWithCGSize:page.bounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
+    }
     SGRHoldClear(element);
     objc_setAssociatedObject(feed, &kFirstTop, first, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     insetFeed(feed);
@@ -1668,7 +1714,6 @@ static void followScroll(UIScrollView *scroll) {
 static char kFollowerKey, kEdgeKey;
 static __weak UIView *sg_pageView;
 
-// A list followed before keeps its observer; only the list followed now moves the title.
 @implementation SGRHomeTitleFollower
 - (void)setObserving:(BOOL)observing {
     if (_observing == observing) return;
@@ -1717,8 +1762,12 @@ static void shapeEdge(UIScrollView *feed) {
     }
 }
 
-// The feed: the list of the page the titled Home shows (reconcileHome), followed by an observer that lives as long as it
-// does.
+static void syncFollower(void) {
+    SGRHomeTitleFollower *follower = objc_getAssociatedObject(sg_feed, &kFollowerKey);
+    follower.observing = sg_feed.window && sg_pageView.window && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground;
+    if (follower.observing) followScroll(sg_feed);
+}
+
 static void followFeed(UIScrollView *feed) {
     SGRHomeTitleFollower *old = objc_getAssociatedObject(sg_feed, &kFollowerKey);
     if (sg_feed != feed && old) {
@@ -1734,18 +1783,15 @@ static void followFeed(UIScrollView *feed) {
     if (!objc_getAssociatedObject(feed, &kFollowerKey)) {
         SGRHomeTitleFollower *follower = [SGRHomeTitleFollower new];
         follower.scroll = feed;
-        follower.observing = feed.window && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground;
         objc_setAssociatedObject(feed, &kFollowerKey, follower, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    followScroll(feed);
+    syncFollower();
 }
 
 %hook UICollectionView
 - (void)didMoveToWindow {
     %orig;
-    if ((UIScrollView *)self == sg_feed)
-        ((SGRHomeTitleFollower *)objc_getAssociatedObject(self, &kFollowerKey)).observing =
-            sg_feed.window && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground;
+    if ((UIScrollView *)self == sg_feed) syncFollower();
 }
 %end
 
@@ -1775,12 +1821,12 @@ static BOOL hasHomeShortcuts(UICollectionView *list) {
 
 static void scheduleContentProbe(UIView *page);
 
-static void revealFollowingDestination(SGRHomePillButtons *buttons, UIStackView *stack, UICollectionView *list, BOOL following) {
+static void revealFollowingDestination(SGRHomePillButtons *buttons, NSArray *available, UICollectionView *list, BOOL following) {
     if (!buttons.outgoing) return;
     UIView *root = buttons.outgoing.superview;
     if (root.subviews.lastObject != buttons.outgoing) [root bringSubviewToFront:buttons.outgoing];
     BOOL returning = [buttons.pendingChip isEqual:kDefaultChip];
-    if (returning ? !filterChosen(chipNamed(chips(stack), kDefaultChip)) : !following) return;
+    if (returning ? !filterChosen(chipNamed(available, kDefaultChip)) : !following) return;
     if (!list.window || list.hasUncommittedUpdates || !showsUpTo(list, buttons.outgoing.superview) ||
         (list == buttons.sourceList && SGRHomeFeedReceipt(list) == buttons.sourceReceipt)) return;
     NSArray *cells = list.visibleCells;
@@ -1817,21 +1863,22 @@ static void revealFollowingDestination(SGRHomePillButtons *buttons, UIStackView 
     [buttons revealFeed:YES];
 }
 
-static void publishFilter(UIView *root, UIStackView *stack, UICollectionView *list) {
+static void publishFilter(UIView *root, UIStackView *stack, NSArray *available, UICollectionView *list) {
     // A push can hide or detach the feed without changing its selected chips.
     if (!root.window || root.hidden || root.alpha <= 0) return;
-    NSArray *available = chips(stack);
     BOOL following = followingChosen(available);
     BOOL shortcuts = list && following && SGRHomeLook() && hasHomeShortcuts(list);
     SGRHomePillButtons *buttons = objc_getAssociatedObject(stack.superview, &kButtonsKey);
     buttons.following.selected = following && !shortcuts;
     if (!list && following) return;
-    syncRadioShelf(root, stack, list);
-    syncCustomShortcuts(root, stack, list);
+    NSString *selected = selectedChip(available, NULL).accessibilityIdentifier ?: kDefaultChip;
+    UICollectionView *defaultFeed = !following && [selected isEqual:kDefaultChip] ? list : nil;
+    syncRadioShelf(root, defaultFeed);
+    syncCustomShortcuts(root, defaultFeed);
     if (!SGRHomeLook()) return;
     NSDictionary *selection = following && !shortcuts ? @{SGRHomeFollowingListKey: list} : nil;
     if (list && stack) {
-        NSString *filter = selection ? kFollowingChip : shortcuts ? kDefaultChip : selectedChip(available, NULL).accessibilityIdentifier ?: kDefaultChip;
+        NSString *filter = selection ? kFollowingChip : shortcuts ? kDefaultChip : selected;
         SGRHomePageTint *binding = SGRHomeTintForList(list);
         if (binding.filter && ![binding.filter isEqual:filter]) {
             objc_setAssociatedObject(list, &kListTintKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1840,10 +1887,10 @@ static void publishFilter(UIView *root, UIStackView *stack, UICollectionView *li
                 fridayPage(list.superview, NO).art = nil;
                 SGRHomeContentChanged(list);
             }
-            if (list == feedListIn(sg_tintView.superview)) paintTint(sg_tintView, YES);
+            if (list == feedListIn(sg_tintView.superview)) paintTint(sg_tintView, YES, available);
         }
         binding.filter = filter;
-        revealFollowingDestination(buttons, stack, list, selection != nil);
+        revealFollowingDestination(buttons, available, list, selection != nil);
         binding.watchingFollowing = following;
         binding.transition = buttons.outgoing ? buttons : nil;
     }
@@ -1853,30 +1900,33 @@ static void publishFilter(UIView *root, UIStackView *stack, UICollectionView *li
 // The one place a Home's page is chosen: the page the Home shows (shownPage) is its pill's to color, and its list the
 // title's to follow in the Home the title is in. Asked again by the header's pass, a page's controller's pass, and the
 // paired page leaving or moving; none of them names a page.
-static void reconcileHome(UIView *root) {
+static void reconcileHome(UIView *root, UIStackView *knownStack, NSArray *available) {
     if (!root) return;
     UIView *unshown = nil;
     UIView *page = shownPage(root, &unshown);
     UICollectionView *list = feedListIn(page);
     UIView *header = objc_getAssociatedObject(root, &kHomeRootKey);
     SGApplyPageWash(list, header);
-    publishFilter(root, [header isDescendantOfView:root] ? stackIn(header) : nil, list);
+    UIStackView *stack = [header isDescendantOfView:root] ? stackIn(header) : nil;
+    if (stack != knownStack) available = chips(stack);
+    publishFilter(root, stack, available, list);
     // A page with no list yet leaves the title to no list: the one before it no longer moves it.
-    if (root == sg_pageView && list != sg_feed) {
-        followFeed(list);
-    }
+    if (root == sg_pageView && list != sg_feed) followFeed(list);
     if (root == sg_pageView && list) {
+        SGRHomeTitleFollower *follower = objc_getAssociatedObject(list, &kFollowerKey);
+        if (follower && !follower.observing) syncFollower();
         if (SGBelowiOS26()) liftFeed(root, sg_header.superview, list);
         else if (SGRHomeLook()) insetFeed(list);
         if (SGRHomeLook()) SGRLayoutFeedIndicator(list);
     }
     SGRHomeGlassHolder *holder = holderIn(root);
     if (holder) {
-        watchUnshown(holder, unshown);
+        watchPage(holder, root, page);
+        watchUnshown(holder, unshown == holder.watchedPage ? nil : unshown);
         pairFriday(holder, page);
     }
     if (root == sg_pageView && SGRHomeLook() && [page.accessibilityIdentifier hasPrefix:@"HomePageView"] &&
-        (!legacyFeed() || holder.page == page)) layoutTint(page);
+        (!legacyFeed() || holder.page == page)) layoutTint(page, available);
     if (root == sg_pageView) SGRLayoutPageAmbient(root, page, list);
 }
 
@@ -1884,32 +1934,26 @@ static void layoutHeader(UIViewController *page);
 
 // The title row around the avatar where the stack has laid it out. With the Home look off, the avatar stands alone in
 // the stack and the title ends before it; it rises and fades with the title either way.
-static BOOL placeFilters(UIView *header, UIStackView *stack, UILabel *title, CGRect frame) {
+static BOOL placeFilters(UIView *header, NSArray *available, UILabel *title, CGRect frame) {
     SGRHomeFilters *strip = objc_getAssociatedObject(header, &kFocusFiltersKey);
-    NSArray *available = chips(stack);
-    UIControl *active = followingChosen(available) ? chipNamed(available, kFollowingChip) : selectedChip(available, NULL);
-    UIControl *home = chipNamed(available, kDefaultChip);
+    NSMutableArray<UIControl *> *topLevel = [available mutableCopy];
+    UIControl *following = chipNamed(available, kFollowingChip);
+    if (following) [topLevel removeObject:following];
     UIFont *font = SGCategoryCappedFont(UIFontTextStyleFootnote, UIFontWeightSemibold, UIContentSizeCategoryExtraExtraExtraLarge);
     CGFloat remaining = frame.size.width;
     NSMutableArray<UIControl *> *visible = [NSMutableArray array];
     BOOL hidePodcasts = SGHidden(SGRKeyHomeHidePodcasts);
-    for (NSInteger priority = 0; priority < 3; priority++) {
-        for (UIControl *chip in available) {
-            if ((chip == active ? 0 : chip == home ? 1 : 2) != priority ||
-                !chip.accessibilityLabel.length || (hidePodcasts && isPodcastChip(chip))) continue;
-            CGFloat width = MAX(44, ceil([chip.accessibilityLabel sizeWithAttributes:@{NSFontAttributeName:font}].width) + 18);
-            if (width > remaining) continue;
-            [visible addObject:chip];
-            remaining -= width;
-        }
+    for (UIControl *chip in topLevel) {
+        if (!chip.accessibilityLabel.length || (hidePodcasts && isPodcastChip(chip))) continue;
+        CGFloat width = MAX(44, ceil([chip.accessibilityLabel sizeWithAttributes:@{NSFontAttributeName:font}].width) + 18);
+        if (width > remaining) continue;
+        [visible addObject:chip];
+        remaining -= width;
     }
-    if (visible.count < 2 || (active && ![visible containsObject:active])) {
+    if (visible.count < 2) {
         strip.hidden = YES;
         return NO;
     }
-    [visible sortUsingComparator:^NSComparisonResult(UIControl *a, UIControl *b) {
-        return [available indexOfObject:a] < [available indexOfObject:b] ? NSOrderedAscending : NSOrderedDescending;
-    }];
     if (!strip) {
         strip = [[SGRHomeFilters alloc] initWithItems:@[]];
         strip.apportionsSegmentWidthsByContent = YES;
@@ -1918,7 +1962,7 @@ static BOOL placeFilters(UIView *header, UIStackView *stack, UILabel *title, CGR
         objc_setAssociatedObject(header, &kFocusFiltersKey, strip, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     strip.identifiers = [visible valueForKey:@"accessibilityIdentifier"];
-    strip.onFollowing = [active.accessibilityIdentifier isEqual:kFollowingChip];
+    strip.onFollowing = followingChosen(available);
     while (strip.numberOfSegments > visible.count)
         [strip removeSegmentAtIndex:strip.numberOfSegments - 1 animated:NO];
     NSDictionary *attributes = @{NSFontAttributeName:font, NSForegroundColorAttributeName:SGRPrimary()};
@@ -1933,14 +1977,28 @@ static BOOL placeFilters(UIView *header, UIStackView *stack, UILabel *title, CGR
         BOOL enabled = chip.enabled && filterTarget(available, chip, strip.onFollowing).enabled;
         [strip setEnabled:enabled forSegmentAtIndex:index];
     }];
-    strip.selectedSegmentIndex = active ? (NSInteger)[visible indexOfObject:active] : UISegmentedControlNoSegment;
+    UIControl *active = strip.onFollowing ? nil : selectedChip(topLevel, NULL);
+    NSUInteger index = active ? [visible indexOfObject:active] : NSNotFound;
+    strip.selectedSegmentIndex = index == NSNotFound ? UISegmentedControlNoSegment : (NSInteger)index;
     strip.hidden = NO;
     place(strip, frame);
     rise(strip, title.transform, title.alpha);
     return YES;
 }
 
-static void placeRow(UIView *header, UIStackView *stack, UIView *face, UILabel *title) {
+static NSDirectionalEdgeInsets stackOwnMargins(UIStackView *stack) {
+    NSDirectionalEdgeInsets margins = stack.directionalLayoutMargins;
+    if (!stack.insetsLayoutMarginsFromSafeArea) return margins;
+    UIEdgeInsets safe = stack.safeAreaInsets;
+    BOOL rtl = stack.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    margins.top -= safe.top;
+    margins.bottom -= safe.bottom;
+    margins.leading -= rtl ? safe.right : safe.left;
+    margins.trailing -= rtl ? safe.left : safe.right;
+    return margins;
+}
+
+static void placeRow(UIView *header, UIStackView *stack, NSArray *available, UIView *face, UILabel *title) {
     CGRect safe = SGRHeaderBounds(header);
     // Keep the original right-hand Home stack on phones without side exclusions.
     BOOL inset = !CGRectEqualToRect(safe, header.bounds);
@@ -1950,23 +2008,40 @@ static void placeRow(UIView *header, UIStackView *stack, UIView *face, UILabel *
         stack.semanticContentAttribute = direction;
         [stack setNeedsLayout];
     }
+    static char kOwnKey, kSetKey;
+    CGFloat side = face && SGRHomeLook() ? kPillPad : 0;
+    NSDirectionalEdgeInsets margins = stackOwnMargins(stack);
+    NSValue *set = objc_getAssociatedObject(stack, &kSetKey), *own = objc_getAssociatedObject(stack, &kOwnKey);
+    if (!set || !NSDirectionalEdgeInsetsEqualToDirectionalEdgeInsets(set.directionalEdgeInsetsValue, margins)) {
+        own = [NSValue valueWithDirectionalEdgeInsets:margins];
+        objc_setAssociatedObject(stack, &kOwnKey, own, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSDirectionalEdgeInsets wanted = own.directionalEdgeInsetsValue;
+    wanted.leading += side;
+    wanted.top -= kRowLift;
+    wanted.bottom += kRowLift;
+    if (!NSDirectionalEdgeInsetsEqualToDirectionalEdgeInsets(margins, wanted)) {
+        stack.directionalLayoutMargins = wanted;
+        objc_setAssociatedObject(stack, &kSetKey, [NSValue valueWithDirectionalEdgeInsets:wanted], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [stack layoutIfNeeded];
     CGRect group = CGRectZero;
     if (face) {
         group = facePlace(stack, face);
         // Preserve the stack's own margin when UIKit already included the safe area.
-        CGFloat dx = !inset ? 0 : rtl ? MAX(0, CGRectGetMinX(safe) + SGRSideMargin - CGRectGetMinX(group))
-                         : MIN(0, CGRectGetMaxX(safe) - SGRSideMargin - CGRectGetMaxX(group));
+        CGFloat dx = !inset ? 0 : rtl ? MAX(0, CGRectGetMinX(safe) + SGRSideMargin + side - CGRectGetMinX(group))
+                         : MIN(0, CGRectGetMaxX(safe) - SGRSideMargin - side - CGRectGetMaxX(group));
         CGAffineTransform move = face.transform;
         if (move.tx != dx) { move.tx = dx; face.transform = move; }
         group = CGRectOffset(group, dx, 0);
     }
-    if (SGRHomeLook()) group = layoutPill(header, stack, face, group, safe, rtl);
+    if (SGRHomeLook()) group = layoutPill(header, stack, available, face, group, safe, rtl);
     CGFloat trailing = CGRectIsEmpty(group) ? safe.size.width - SGRSideMargin :
         (rtl ? CGRectGetMaxX(safe) - CGRectGetMaxX(group) : CGRectGetMinX(group) - CGRectGetMinX(safe)) - SGRGrid;
     CGFloat width = MAX(0, trailing - SGRSideMargin);
     CGFloat height = ceil(title.font.lineHeight);
-    place(title, CGRectMake(SGRHeaderX(safe, rtl, SGRSideMargin, width), round(CGRectGetMidY(untransformed(stack)) - height / 2), width, height));
-    if (SGRFocus() && SGRHomeLook()) title.hidden = placeFilters(header, stack, title, untransformed(title));
+    place(title, CGRectMake(SGRHeaderX(safe, rtl, SGRSideMargin, width), round(CGRectGetMidY(untransformed(stack)) - kRowLift - height / 2), width, height));
+    if (SGRFocus() && SGRHomeLook()) title.hidden = placeFilters(header, available, title, untransformed(title));
     if (SGBelowiOS26() || !SGRHomeLook() || keepTitle()) return;
     UILabel *compact = objc_getAssociatedObject(header, &kCompactTitleKey);
     if (!compact) {
@@ -2005,11 +2080,12 @@ static void followStack(UIView *header, UIStackView *stack) {
     if (!stack || ![header isKindOfClass:sg_headerClass]) return;
     UILabel *title = objc_getAssociatedObject(header, &kTitleKey);
     if (title) {
-        placeRow(header, stack, faceIn(stack), title);
+        NSArray *available = chips(stack);
+        placeRow(header, stack, available, faceIn(stack), title);
         UIView *root = homeRoot(header);
         if ((SGRHomeLook() || SGRRadioLocation() == SGRRadioHome) && root && objc_getAssociatedObject(root, &kHomeRootKey) == header) {
             UIView *unshown = nil;
-            publishFilter(root, stack, feedListIn(shownPage(root, &unshown)));
+            publishFilter(root, stack, available, feedListIn(shownPage(root, &unshown)));
         }
     }
 }
@@ -2042,7 +2118,7 @@ static void layoutHeader(UIViewController *page) {
     UIView *view = page.viewIfLoaded;
     if (!view) return;
     if (!findHeader(view)) {
-        publishFilter(view, nil, nil);
+        publishFilter(view, nil, nil, nil);
         return;
     }
     sg_pageView = view;
@@ -2051,7 +2127,8 @@ static void layoutHeader(UIViewController *page) {
     if (newHeader) objc_setAssociatedObject(view, &kHomeRootKey, header, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIStackView *stack = sg_stack;
     SGRVanish(sg_scrim);
-    syncPodcastChips(stack);
+    NSArray *available = chips(stack);
+    syncPodcastChips(stack, available);
     layoutHeaderOnceSized(page, header);
 
     UIView *face = faceIn(stack);
@@ -2070,7 +2147,7 @@ static void layoutHeader(UIViewController *page) {
     UILabel *title = SGRLargeTitleIn(header, &kTitleKey);
     NSString *text = tabName();
     if (SGBelowiOS26()) {
-        UIControl *chip = selectedChip(chips(stack), NULL);
+        UIControl *chip = selectedChip(available, NULL);
         if (![chip.accessibilityIdentifier isEqualToString:kDefaultChip] && chip.accessibilityLabel.length)
             text = chip.accessibilityLabel;
     }
@@ -2080,10 +2157,10 @@ static void layoutHeader(UIViewController *page) {
     }
     UIFont *font = SGCategoryCappedFont(UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
     if (![title.font isEqual:font]) title.font = font;
-    placeRow(header, stack, face, title);
+    placeRow(header, stack, available, face, title);
     revealCompactTitle(title);
     UIScrollView *previousFeed = sg_feed;
-    reconcileHome(view);
+    reconcileHome(view, stack, available);
     if (newHeader && sg_feed && sg_feed == previousFeed && !keepTitle()) followScroll(sg_feed);
 
     static dispatch_once_t once;
@@ -2134,8 +2211,10 @@ static void scheduleContentProbe(UIView *page) {
         if (binding.watchingFollowing || binding.transition.outgoing) {
             UIView *root = homeRoot(strongPage), *unshown = nil;
             UIView *header = objc_getAssociatedObject(root, &kHomeRootKey);
-            if ([header isDescendantOfView:root] && shownPage(root, &unshown) == strongPage)
-                publishFilter(root, stackIn(header), list);
+            if ([header isDescendantOfView:root] && shownPage(root, &unshown) == strongPage) {
+                UIStackView *stack = stackIn(header);
+                publishFilter(root, stack, chips(stack), list);
+            }
         }
         if (isFriday() || legacyFeed()) probeFriday(strongPage, list);
     });
@@ -2175,7 +2254,7 @@ void SGRHomeContentChanged(UIView *view) {
 static void layoutFeedPage(UIView *view) {
     UIView *root = homeRoot(view);
     if (!view.window || !root) return;
-    reconcileHome(root);
+    reconcileHome(root, nil, nil);
     if (SGRHomeLook() && (isFriday() || legacyFeed())) scheduleContentProbe(view);
 }
 
@@ -2225,14 +2304,12 @@ void SGRInstallHomeThemeAppearance(void) {
 %ctor {
     if (!SGRedesignedUI()) return;
     [NSNotificationCenter.defaultCenter addObserverForName:SGRRadioPlacementChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
-        reconcileHome(sg_pageView);
+        reconcileHome(sg_pageView, nil, nil);
     }];
-    for (NSString *name in @[SGRHomeCustomShortcutsChanged, SGRHomeShelvesChanged]) {
-        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-            dispatch_block_t work = ^{ reconcileHome(sg_pageView); };
-            if (NSThread.isMainThread) work(); else dispatch_async(dispatch_get_main_queue(), work);
-        }];
-    }
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRHomeShelvesChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+        dispatch_block_t work = ^{ reconcileHome(sg_pageView, nil, nil); };
+        if (NSThread.isMainThread) work(); else dispatch_async(dispatch_get_main_queue(), work);
+    }];
     [NSNotificationCenter.defaultCenter addObserverForName:@"SGRHomeCustomShortcutsPlacementChanged" object:nil queue:nil usingBlock:^(NSNotification *note) {
         dispatch_block_t work = ^{
             if ([note.object isKindOfClass:UIScrollView.class]) insetFeed(note.object);
@@ -2241,24 +2318,21 @@ void SGRInstallHomeThemeAppearance(void) {
     }];
     sg_followsPlayer = SGHidden(SGRKeyHomePlayingColour) && SGRHomeLook();
     if (SGRedesignAvailable() && SGRHomeLook() && !keepTitle()) {
-        [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        SGObservePrefs(^{
             dispatch_async(dispatch_get_main_queue(), ^{
                 revealCompactTitle(objc_getAssociatedObject(sg_header, &kTitleKey));
             });
-        }];
+        });
     }
     if (sg_followsPlayer) {
         [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayingColourDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-            if (sg_tintView) paintTint(sg_tintView, YES);
+            if (sg_tintView) paintTint(sg_tintView, YES, nil);
         }];
     }
     for (NSNotificationName name in @[UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                SGRHomeTitleFollower *follower = objc_getAssociatedObject(sg_feed, &kFollowerKey);
-                follower.observing = sg_feed.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
-                if (follower.observing) followScroll(sg_feed);
-            });
+            if ([note.name isEqual:UIApplicationDidBecomeActiveNotification]) syncFollower();
+            else ((SGRHomeTitleFollower *)objc_getAssociatedObject(sg_feed, &kFollowerKey)).observing = NO;
         }];
     }
     // The filter pill needs the mod's strings on its first layout. Start reading on
@@ -2281,9 +2355,8 @@ void SGRInstallHomeThemeAppearance(void) {
     static BOOL hidingPodcasts, showingFollowing;
     showingFollowing = SGHidden(SGRKeyHomeFollowingButton);
     hidingPodcasts = SGHidden(SGRKeyHomeHidePodcasts);
-    [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+    SGObservePrefs(^{
         dispatch_async(dispatch_get_main_queue(), ^{
-            SGPrefsChanged();
             BOOL show = SGHidden(SGRKeyHomeFollowingButton);
             if (show != showingFollowing) {
                 showingFollowing = show;
@@ -2292,8 +2365,8 @@ void SGRInstallHomeThemeAppearance(void) {
             BOOL hidden = SGHidden(SGRKeyHomeHidePodcasts);
             if (hidden == hidingPodcasts) return;
             hidingPodcasts = hidden;
-            syncPodcastChips(sg_stack);
+            syncPodcastChips(sg_stack, chips(sg_stack));
             if (SGRFocus()) [sg_header setNeedsLayout];
         });
-    }];
+    });
 }

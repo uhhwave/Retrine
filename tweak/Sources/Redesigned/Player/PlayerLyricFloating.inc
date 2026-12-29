@@ -242,7 +242,7 @@ static CGFloat visibleChipTop(UIView *host, CGRect area) {
 
 static NSUInteger sg_writingFloatingMask;
 static void refreshEmptyStrip(UIView *host);
-static void keepRoomUnderCover(UIView *host);
+static void keepRoomUnderCover(UIView *host, BOOL progress);
 
 // With the lyric clock off, follow the inputs to the same chip measurement.
 // Watch only the floating unit (including its masks); sublayers changes catch
@@ -426,15 +426,14 @@ static BOOL floatingUnitAttached(UIView *host, UIView *unit) {
     return SGRedesignedUI() && host && unit && host.window && unit.window == host.window && [unit isDescendantOfView:host];
 }
 
-static UIViewController *findAttachedFloatingUnitIn(UIView *root, UIView *host, Class floatingClass) {
-    if (!root || !floatingClass) return nil;
+UIViewController *SGRPlayerAttachedUnitIn(UIView *root, Class unitClass) {
+    if (!root.window || !unitClass) return nil;
     UIResponder *next = root.nextResponder;
-    if ([next isKindOfClass:floatingClass] && ((UIViewController *)next).viewIfLoaded == root
-        && floatingUnitAttached(host, root)) {
+    if ([next isKindOfClass:unitClass] && ((UIViewController *)next).viewIfLoaded == root) {
         return (UIViewController *)next;
     }
     for (UIView *child in root.subviews) {
-        UIViewController *found = findAttachedFloatingUnitIn(child, host, floatingClass);
+        UIViewController *found = SGRPlayerAttachedUnitIn(child, unitClass);
         if (found) return found;
     }
     return nil;
@@ -447,7 +446,7 @@ static UIView *resolveLiveFloatingUnit(UIView *host) {
     static Class floatingClass;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ floatingClass = NSClassFromString(@"_TtC20NowPlaying_ModesImpl20FloatingElementsUnit"); });
-    UIViewController *found = findAttachedFloatingUnitIn(host, host, floatingClass);
+    UIViewController *found = SGRPlayerAttachedUnitIn(host, floatingClass);
     if (found) {
         sg_floating = found;
         return found.viewIfLoaded;
@@ -908,5 +907,5 @@ static void refreshEmptyStrip(UIView *host) {
     }
     watchLineChip(floatingWatchRootFor(host));
     SGRPlayerEmptyStripIn(empty ? host : nil);
-    if (!lyricLineAnyEnabled()) keepRoomUnderCover(host);
+    if (!lyricLineAnyEnabled()) keepRoomUnderCover(host, NO);
 }

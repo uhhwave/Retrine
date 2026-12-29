@@ -361,6 +361,18 @@ static void checkPoster(void) {
     parts.cover.accessibilityIdentifier = nil;
     parts.cover.image = nil;
     HARNESS_CHECK(!SGRHomeSquareCover(parts.cover) && !poster.image);
+    storedCover = nil;
+    __weak UIImage *released;
+    @autoreleasepool {
+        parts.cover.image = greenCover();
+        released = parts.cover.image;
+        SGRHomeStyleTile(parts.tile);
+        HARNESS_CHECK(poster.image == released);
+        [parts.cover removeFromSuperview];
+        parts.cover.image = nil;
+        SGRHomeStyleTile(parts.tile);
+    }
+    HARNESS_CHECK(!poster.image && !released);
     SGRHomeUnstyleTile(parts.tile);
     HARNESS_CHECK(parts.title.alpha == 1 && !poster.superview && parts.square.alpha == 1);
 }

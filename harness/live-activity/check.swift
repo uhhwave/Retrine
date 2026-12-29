@@ -24,11 +24,42 @@ private struct Probe {
         return image.size.height
     }
 
+    static func checkProgress(_ initial: State) {
+        var state = initial
+        func barHeight() -> CGFloat {
+            height(VStack(spacing: 0) {
+                Color.clear.frame(height: 1)
+                ProgressBar(state: state)
+            }, size: .large) - 1
+        }
+        guard TrackProgress(state) == .paused(0.5), barHeight() == 4 else { fail("Paused progress on a legacy card") }
+        state.progressBar = false
+        guard barHeight() == 0, height(ProgressRing(state: state), size: .large) == 18 else { fail("Only the bar should hide") }
+        state.progressBar = true
+        guard barHeight() == 4 else { fail("Enabled progress bar") }
+
+        let start = Date(timeIntervalSince1970: 0)
+        let end = Date(timeIntervalSince1970: 100)
+        state.paused = false
+        guard TrackProgress(state) == .running(start...end) else { fail("Playing with stale paused position") }
+        state.paused = true
+        state.pausedAt = nil
+        guard TrackProgress(state) == .running(start...end) else { fail("Paused without a position") }
+        state.pausedAt = 0.5
+        let invalid: [(Date?, Date?)] = [(nil, end), (start, nil), (start, start), (end, start)]
+        for (from, to) in invalid {
+            state.trackStart = from
+            state.trackEnd = to
+            guard TrackProgress(state) == nil, barHeight() == 0 else { fail("Invalid interval: \(String(describing: from)) to \(String(describing: to))") }
+        }
+    }
+
     static func main() {
         var state = State(view: .lyrics, paused: true, line: "♪", nextLine: "Next", tracks: [],
                           tab: .controls, title: "Title", artist: "Artist", shuffle: false, repeatMode: 0,
                           timerEndOfTrack: false, trackStart: Date(timeIntervalSince1970: 0),
                           trackEnd: Date(timeIntervalSince1970: 100), pausedAt: 0.5)
+        checkProgress(state)
         guard SmallView(state: state).lines == ("Title", "Artist") else { fail("Break must show track details") }
         let trackHeight = height(FamilyView(state: state), size: .large)
         state.line = ""

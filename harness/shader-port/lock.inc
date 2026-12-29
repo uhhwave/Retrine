@@ -14,6 +14,7 @@ static void setAutomaticTranslation(BOOL enabled) {
 }
 
 extern BOOL harnessPlaying;
+extern BOOL harnessLockReducedMotion;
 extern double harnessRate;
 extern int64_t cardDeadline;
 extern __weak dispatch_source_t cardTimer;
@@ -169,6 +170,22 @@ void cloverChecks(void) {
     stale([cacheRoot URLByAppendingPathComponent:@"stale.mp4"]);
     publishMovie(@"current.mp4");
     HARNESS_CHECK(artwork() && [harnessSystem()[MPMediaItemPropertyArtist] isEqual:@"Artist"]);
+    NSNotificationCenter *accessibility = NSNotificationCenter.defaultCenter;
+    harnessLockReducedMotion = YES;
+    [accessibility postNotificationName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+    drainMain();
+    HARNESS_CHECK(!artwork() && finishMovie && encoding.artwork == blue);
+    stale = finishMovie;
+    [accessibility postNotificationName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+    drainMain();
+    HARNESS_CHECK(finishMovie == stale);
+    harnessLockReducedMotion = NO;
+    [accessibility postNotificationName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+    drainMain();
+    HARNESS_CHECK(finishMovie && finishMovie != stale);
+    stale([cacheRoot URLByAppendingPathComponent:@"obsolete-reduced.mp4"]);
+    publishMovie(@"restored.mp4");
+    HARNESS_CHECK([video(artwork()).lastPathComponent isEqual:@"restored.mp4"]);
     state = harnessState(@"intermediate", @"Song");
     report();
     HARNESS_CHECK(!artwork() && SGShaderPortLockOverride() && finishMovie);

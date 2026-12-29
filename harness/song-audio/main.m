@@ -50,6 +50,9 @@ SPTPlayerState *SGPlayerState(void) { return current; }
 double SGPlayerSpeed(void) { return speed; }
 float SGPlayerPitch(void) { return pitch; }
 float SGPlayerReverb(void) { return reverb; }
+BOOL SGDSPFollowingPreset(void) { return NO; }
+void SGDSPLeaveTrackPreset(void) {}
+void SGDSPRestoreUnderlyingReverb(NSNumber *amount) {}
 BOOL SGPlayerPitchFollowsSpeed(void) { return follows; }
 BOOL SGPlayerSpeedAllowed(void) { return admitted; }
 BOOL SGPlayerPitchAvailable(void) { return admitted; }

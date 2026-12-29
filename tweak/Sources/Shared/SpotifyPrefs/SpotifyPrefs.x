@@ -43,6 +43,16 @@ SPTPreferences *SGSpotifyPreferences(void) {
     return preferences == sg_loaded ? preferences : nil;
 }
 
+dispatch_queue_t SGSpotifyPreferencesQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("spotifyglass.preferences",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    });
+    return queue;
+}
+
 static const NSTimeInterval kFirstCheck = 0.5, kLastCheck = 8;
 static __weak SPTPreferences *sg_reconciled;
 static BOOL sg_checkPending;

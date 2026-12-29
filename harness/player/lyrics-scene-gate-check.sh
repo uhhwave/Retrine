@@ -3,6 +3,7 @@
 # real SGViewTree.m + SGRKaraokeView.m + Redesigned/Lyrics/LyricsPage.x + PlayerLyricLine.x + PlayerLyrics.x slice.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+sh "$HERE/lyrics-layout-catalyst.sh"
 SRC=${SRC:-$(cd "$HERE/../../tweak/Sources" && pwd)}
 LOGOS=${THEOS:-$HOME/theos}/bin/logos.pl
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/player-lyrics-scene-gate.XXXXXX")
@@ -66,6 +67,7 @@ static BOOL sg_wide;
 static BOOL sg_queuePage;
 static BOOL sg_alone;
 static BOOL sg_pendingPreview;
+static BOOL sg_touching, sg_flickedAlone;
 static NSTimer *sg_rest;
 static __weak UIView *sg_host;
 static __weak UIViewController *sg_player;
@@ -91,6 +93,7 @@ static void setAlone(BOOL alone, BOOL animated) {
     sg_alone = alone;
     sg_gate_recordSetAlone(alone, animated);
 }
+static void closeNarrowPage(void) { setOpen(NO, NO); }
 static void refreshSide(BOOL animated) {
     if (!SGViewForegroundActive(sg_host)) return;
     sg_gate_recordRefreshSide(animated);
@@ -150,7 +153,7 @@ print(slice_between("static UIImage *thumbPicture(", "// Issue #33:"))
 print(slice_between("static void syncThumb(void) {", "#pragma mark - the measurements"))
 print(slice_between("BOOL SGRPlayerLyricsOpen(void) {", "BOOL SGRPlayerPageOpen(void) {"))
 print(slice_between("static void deferLyricsHostRefresh(UIView *host, SGRLyricsPending flags) {", "// A layout pass, a new track"))
-print(slice_between("%hook _TtC19NowPlaying_ViewImpl24NowPlayingViewController", "- (void)viewWillDisappear:") + "\n%end\n")
+print(slice_between("static void adoptLyricsHost(", "- (void)viewWillDisappear:") + "\n%end\n")
 print(slice_between("#pragma mark - the track changing under them", "%ctor {"))
 PY
 cat <<'OBJC'
@@ -217,11 +220,11 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/Lyrics/Romanise.m" "$SRC/Shared/Lyrics/LyricsLanguage.m" \
     "$SRC/Shared/LyricsMeanings/Meanings.m" "$SRC/Shared/LyricsSources/SongMatch.m" \
     "$SRC/Shared/LyricsSources/SGTTML.m" "$SRC/Shared/AdBlock/Protobuf.m" \
-    "$SRC/Settings/SGPageStyle.m" "$SRC/../../harness/shared/settings-bars.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
+    "$SRC/Settings/SGPageStyle.m" "$SRC/Core/SGBackdropLuma.m" "$SRC/../../harness/shared/settings-bars.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
     "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLocalize.m" "$HERE/../no-restart.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText \
     -framework Foundation -framework NaturalLanguage -framework Symbols \
-    "$HERE/../catalyst-start.c" -o "$APP/Contents/MacOS/SceneGate"
+    "$HERE/../catalyst-start.c" -Wl,-dead_strip -o "$APP/Contents/MacOS/SceneGate"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

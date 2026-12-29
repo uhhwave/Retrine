@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix="fixture-", dir=build) as temporary:
 
     for locale, expected in [("ko-KR", "ko"), ("en-GB", "en"), ("es-MX", "es"),
                              ("vi-VN", "vi"), ("ru-RU", "ru"), ("cs-CZ", "cs"), ("uk-UA", "uk"), ("pl-PL", "pl"),
-                             ("it-IT", "it"), ("zh-Hans-CN", "zh-Hans"), ("zh-CN", "zh-Hans"),
+                             ("it-IT", "it"), ("de-DE", "de"), ("zh-Hans-CN", "zh-Hans"), ("zh-CN", "zh-Hans"),
                              ("zh-Hant-TW", "zh-Hant"), ("zh-TW", "zh-Hant"), ("zh-HK", "zh-Hant"), ("fr-FR", "en")]:
         run(binaries["bridged"], expected, "bridge", "-AppleLanguages", "(" + locale + ")")
     run(binaries["missing-bundle"], "en", "bridge", "-AppleLanguages", "(ko-KR)")

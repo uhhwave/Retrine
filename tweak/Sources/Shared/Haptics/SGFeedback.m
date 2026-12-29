@@ -32,6 +32,7 @@ static Tap tapFor(SGFeedback feedback) {
         case SGFeedbackDetent: return (Tap){kSelection, 1};
         case SGFeedbackEdge: return (Tap){UIImpactFeedbackStyleRigid, 0.6};
         case SGFeedbackRelease: return (Tap){UIImpactFeedbackStyleSoft, 0.8};
+        case SGFeedbackFull: return (Tap){UIImpactFeedbackStyleHeavy, 1};   // the one heavy tap: nothing else feels like it
     }
     return (Tap){kSelection, 1};
 }
@@ -77,36 +78,61 @@ void SGPrepareFeedback(SGFeedback feedback) {
     if (controlTap(feedback, &tap)) [generatorFor(tap.style) prepare];
 }
 
-// The hardware buttons' sixteen steps, with hysteresis so resting a finger on a boundary does not chatter.
-static const CGFloat kVolumeSteps = 16, kVolumeHysteresis = 0.004;
+// How close to either end a bar is at it, and how far past a boundary it must go to tick again.
+static const float kScrubEdge = 0.005f, kScrubHysteresis = 0.004f;
+
+static BOOL scrubWithin(float edge, float position) {
+    return position <= edge || position >= 1 - edge;
+}
+
+void SGScrubBarBegan(SGScrub *scrub, float position, BOOL song) {
+    if (!scrub) return;
+    *scrub = (SGScrub){.tenth = (int)floor(MIN(position, 0.9999f) * 10), .at = position, .atEdge = scrubWithin(kScrubEdge, position), .song = song};
+    SGPlayFeedback(SGFeedbackGrab);
+    SGPrepareFeedback(SGFeedbackDetent);
+}
+
+void SGScrubBarMoved(SGScrub *scrub, float position) {
+    if (!scrub) return;
+    // Left again only a little further in, so a finger resting where the end begins plays it once.
+    if (scrubWithin(scrub->atEdge ? kScrubEdge + kScrubHysteresis : kScrubEdge, position)) {
+        if (!scrub->atEdge || (position > 0.5f) != (scrub->at > 0.5f))
+            SGPlayFeedback(!scrub->song && position > 0.5f ? SGFeedbackFull : SGFeedbackEdge);
+        scrub->atEdge = YES;
+        scrub->at = position;
+        scrub->tenth = (int)floor(MIN(position, 0.9999f) * 10);
+        return;
+    }
+    scrub->atEdge = NO;
+    scrub->at = position;
+    int tenth = (int)floor(position * 10);
+    if (tenth == scrub->tenth) return;
+    float boundary = (tenth > scrub->tenth ? tenth : scrub->tenth) / 10.0f;
+    if (fabsf(position - boundary) < kScrubHysteresis) return;
+    scrub->tenth = tenth;
+    scrub->ticks++;
+    SGPlayFeedback(SGFeedbackDetent);
+}
+
+static float sliderPosition(UISlider *slider) {
+    float span = slider.maximumValue - slider.minimumValue;
+    return span > 0 ? (slider.value - slider.minimumValue) / span : 0;
+}
 
 @interface SGVolumeFeedback : NSObject
 @end
 
 @implementation SGVolumeFeedback {
-    NSInteger _step, _end;
+    SGScrub _scrub;
     BOOL _dragging;
 }
 - (void)begin:(UISlider *)slider {
-    _step = (NSInteger)floor(slider.value * kVolumeSteps);
-    _end = slider.value <= 0 ? -1 : slider.value >= 1 ? 1 : 0;
     _dragging = YES;
-    SGPlayFeedback(SGFeedbackGrab);
-    SGPrepareFeedback(SGFeedbackDetent);
+    SGScrubBarBegan(&_scrub, sliderPosition(slider), NO);
 }
 - (void)changed:(UISlider *)slider {
     if (!_dragging) return;
-    CGFloat value = slider.value;
-    NSInteger end = value <= 0 ? -1 : value >= 1 ? 1 : 0;
-    if (end != _end) {
-        _end = end;
-        if (end) SGPlayFeedback(SGFeedbackEdge);
-    }
-    NSInteger step = (NSInteger)floor(value * kVolumeSteps);
-    if (step != _step && fabs(value * kVolumeSteps - MAX(step, _step)) > kVolumeHysteresis * kVolumeSteps) {
-        _step = step;
-        if (!end) SGPlayFeedback(SGFeedbackDetent);
-    }
+    SGScrubBarMoved(&_scrub, sliderPosition(slider));
 }
 - (void)end:(UISlider *)slider {
     if (_dragging) SGPlayFeedback(SGFeedbackRelease);

@@ -18,7 +18,9 @@ static void updateStatsArtist(UICollectionViewCell *cell, BOOL configurationChan
         SGBindStatsArtist(cell, stats && cell.window ? [SGStatsArtist uri:content] : nil);
 }
 
-%hook UICollectionViewCell
+// Earlier Redesign hooks on Element_List capture inherited UIKit IMPs, bypassing later superclass hooks.
+@interface _TtC12Element_List18CollectionViewCell : UICollectionViewCell @end
+%hook _TtC12Element_List18CollectionViewCell
 - (void)setContentConfiguration:(id<UIContentConfiguration>)configuration {
     %orig;
     if (self.window) updateStatsArtist(self, YES);

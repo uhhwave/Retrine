@@ -85,11 +85,21 @@ BOOL SGRVisibleThroughRow(UIView *view, UIView *row) {
 @property (nonatomic, copy) NSString *rankedURI;
 - (instancetype)initWithLayers:(NSArray<CALayer *> *)layers cell:(UIView *)cell peers:(UICollectionView *)list;
 - (BOOL)matches:(NSArray<CALayer *> *)layers peers:(UICollectionView *)list;
-- (void)retire;
+- (void)notifyPeers;
 @end
 
-static void refreshPeers(UICollectionView *list, UIView *except) {
-    for (UIView *peer in list.visibleCells) if (peer != except) refreshRow(peer);
+static void schedulePeers(UICollectionView *list) {
+    static char key;
+    if (objc_getAssociatedObject(list, &key)) return;
+    objc_setAssociatedObject(list, &key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UICollectionView *weakList = list;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UICollectionView *live = weakList;
+        if (!live) return;
+        objc_setAssociatedObject(live, &key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (live.window && SGRPlayingBarsEnabled())
+            for (UIView *peer in live.visibleCells) refreshRow(peer);
+    });
 }
 
 @implementation SGRSignalWatch {
@@ -123,6 +133,10 @@ static NSArray *signalKeys(void) { return @[@"opacity", @"hidden", @"bounds"]; }
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (context != &kSignal) { [super observeValueForKeyPath:key ofObject:object change:change context:context]; return; }
     if ([change[NSKeyValueChangeOldKey] isEqual:change[NSKeyValueChangeNewKey]]) return;
+    if (NSThread.isMainThread && _peers) {
+        [self notifyPeers];
+        return;
+    }
     @synchronized (self) {
         if (_scheduled) return;
         _scheduled = YES;
@@ -134,18 +148,12 @@ static NSArray *signalKeys(void) { return @[@"opacity", @"hidden", @"bounds"]; }
     @synchronized (self) { _scheduled = NO; }
     UIView *cell = _cell;
     if (!cell.window || objc_getAssociatedObject(cell, &kSignal) != self || !SGRPlayingBarsEnabled()) return;
-    refreshRow(cell);
     // A second native signal gaining or losing visibility changes the first rank's ambiguity too.
-    refreshPeers(_peers, cell);
+    if (_peers) schedulePeers(_peers);
+    else refreshRow(cell);
 }
-- (void)retire {
-    if (!_peers || !SGRPlayingBarsEnabled()) return;
-    __weak UICollectionView *list = _peers;
-    __weak UIView *cell = _cell;
-    // Finish the departing row's layout/reuse before asking peers about the new list.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (list.window && SGRPlayingBarsEnabled()) refreshPeers(list, cell);
-    });
+- (void)notifyPeers {
+    if (_peers && SGRPlayingBarsEnabled()) schedulePeers(_peers);
 }
 @end
 
@@ -153,7 +161,7 @@ static void dropSignal(UIView *cell) {
     SGRSignalWatch *watch = objc_getAssociatedObject(cell, &kSignal);
     if (!watch) return;
     objc_setAssociatedObject(cell, &kSignal, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [watch retire];
+    [watch notifyPeers];
 }
 
 void SGRObserveIndicator(UIView *cell, UIView *wrapper, UIView *row, UIView *leading, UICollectionView *rankedList, NSString *rankedURI) {
@@ -170,7 +178,7 @@ void SGRObserveIndicator(UIView *cell, UIView *wrapper, UIView *row, UIView *lea
         [layers addObject:v.layer];
     SGRSignalWatch *watch = objc_getAssociatedObject(cell, &kSignal);
     if (![watch matches:layers peers:rankedList] || !(watch.rankedURI == rankedURI || [watch.rankedURI isEqual:rankedURI])) {
-        [watch retire];
+        [watch notifyPeers];
         watch = [[SGRSignalWatch alloc] initWithLayers:layers cell:cell peers:rankedList];
         watch.rankedURI = rankedURI;
         objc_setAssociatedObject(cell, &kSignal, watch, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 SRC=${SRC:-$(cd ../../tweak/Sources && pwd)}
+sh ../native-player/gesture-routing.sh "$SRC/Shared/Gestures/Gestures.x"
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/tap-actions.XXXXXX")
 trap 'rm -rf "$OUT"' EXIT
 for f in Shared/Gestures/TapActions.x Shared/Navigation/StartPage.x; do
@@ -23,7 +24,7 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \
 "$OUT/tap-actions-check" open-already -spotifyglass.startPage tab:home
 "$OUT/tap-actions-check" added -spotifyglass.startPage added-tab
 "$OUT/tap-actions-check" hidden -spotifyglass.startPage tab:search
-for way in touched-before-links queue create; do
+for way in touched-before-links queue create recognition; do
     "$OUT/tap-actions-check" "$way" -spotifyglass.startPage added-tab
 done
 for way in link activity shortcut connect-notification connect-shortcut taken-over touch tap-unseen notification push; do

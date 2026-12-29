@@ -2,11 +2,11 @@
 #import <stdatomic.h>
 #import "SGDSPEngine.h"
 atomic_uint HarnessEffectsCalls;
-static void countedEffects(SGDSPEngine *engine, float *left, float *right, uint32_t frames) {
+static bool countedEffects(SGDSPEngine *engine, float *left, float *right, uint32_t frames, bool disabling) {
     ++HarnessEffectsCalls;
-    SGDSPEngineProcessEffects(engine, left, right, frames);
+    return SGDSPEngineProcessLive(engine, left, right, frames, disabling);
 }
-#define SGDSPEngineProcessEffects countedEffects
+#define SGDSPEngineProcessLive countedEffects
 void (^HarnessBeforeRestart)(void);
 static void observedRestart(SGDSPEngine *engine) {
     if (HarnessBeforeRestart) HarnessBeforeRestart();

@@ -11,9 +11,23 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "${SYSTEM_HAPTICS:-$SRC/Shared/Haptics/SystemMusicHaptics.x}" > "$OUT/SystemMusicHaptics.m"
 xcrun clang -fobjc-arc -target $(uname -m)-apple-ios18.0-macabi -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$OUT" -I"$SRC" -I"$SRC/Shared/Haptics" \
-    system-check.m "$SRC/Shared/Haptics/SGHapticTrack.m" "$SRC/Shared/AdBlock/Protobuf.m" \
+    system-check.m "$SRC/Shared/Haptics/SpotifyISRC.m" "$SRC/Shared/Haptics/SGHapticTrack.m" "$SRC/Shared/AdBlock/Protobuf.m" \
     -framework UIKit -framework MediaPlayer -framework Foundation -o "$OUT/system"
 "$OUT/system"
+    ;;
+isrc)
+SRC=../../tweak/Sources
+SDK=$(xcrun --sdk macosx --show-sdk-path)
+xcrun clang -fobjc-arc -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK" \
+    -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -O2 -Wall -Werror -I"$SRC" \
+    isrc.m "$SRC/Shared/Haptics/SpotifyISRC.m" -framework Foundation -o "$OUT/isrc"
+"$OUT/isrc"
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Shared/Haptics/MusicHaptics.x" > "$OUT/MusicHaptics.m"
+xcrun clang -fobjc-arc -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK" \
+    -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$OUT" -I"$SRC" -I"$SRC/Shared/Haptics" \
+    interruption.m "$SRC/Shared/Haptics/SGMusicAnalyzer.m" -framework Foundation -framework UIKit \
+    -framework AudioToolbox -framework AVFoundation -framework CoreHaptics -o "$OUT/interruption"
+"$OUT/interruption"
     ;;
 analyzer)
 xcrun --sdk macosx clang -fobjc-arc -O2 -Wall -Werror -I ../../tweak/Sources -framework Foundation -framework AudioToolbox \
@@ -28,5 +42,5 @@ ring)
 xcrun --sdk macosx clang -fobjc-arc -O1 -g -Wall -Werror -fsanitize=thread -I ../../tweak/Sources -framework Foundation \
     ring.m -o "$OUT/ring"
     ;;
-*) echo "usage: $0 [track|analyzer|ring|system]" >&2; exit 2 ;;
+*) echo "usage: $0 [track|analyzer|ring|system|isrc]" >&2; exit 2 ;;
 esac

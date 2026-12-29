@@ -725,19 +725,46 @@ static UILabel *trackLabel(UIView *metadata, NSString *identifier) {
     return (id)SGFirstView(row, ^BOOL(UIView *view) { return [view isKindOfClass:UILabel.class]; });
 }
 
-static BOOL showsTrack(UIView *metadata, SPTPlayerTrack *track) {
-    if (!track.trackTitle.length) return NO;
-    NSString *title = trackLabel(metadata, @"now-playing-title-label").text;
-    NSString *artist = trackLabel(metadata, @"now-playing-subtitle-label").text;
-    NSString *expected = track.trackTitle, *credit = track.artistName;
-    if (![title isEqual:expected] || (credit.length && ![artist isEqual:credit])) {
-        NSString *uri = SGURIString(track.URI), *prefix = @"spotify:track:";
-        NSString *identifier = [uri hasPrefix:prefix] ? [uri substringFromIndex:prefix.length] : nil;
-        expected = SGRShownTitle(identifier, expected, credit, &credit);
-    }
-    return [title isEqual:expected] && (!credit.length || [artist isEqual:credit] ||
-        [artist hasPrefix:[credit stringByAppendingString:@", "]]);
+@interface SGRTrackTextMatch : NSObject
+- (BOOL)shows:(SPTPlayerTrack *)track in:(UIView *)metadata;
+@end
+
+@implementation SGRTrackTextMatch {
+    __weak UILabel *_titleLabel, *_artistLabel;
+    NSString *_uri, *_title, *_artist, *_shownTitle, *_shownArtist;
+    NSString *_expected, *_credit, *_creditPrefix;
 }
+
+static BOOL sameText(NSString *a, NSString *b) {
+    return a == b || [a isEqualToString:b];
+}
+
+- (BOOL)shows:(SPTPlayerTrack *)track in:(UIView *)metadata {
+    NSString *title = track.trackTitle, *artist = track.artistName;
+    if (!title.length || !metadata) return NO;
+    if (![_titleLabel isDescendantOfView:metadata]) _titleLabel = trackLabel(metadata, @"now-playing-title-label");
+    if (artist.length && ![_artistLabel isDescendantOfView:metadata]) _artistLabel = trackLabel(metadata, @"now-playing-subtitle-label");
+    NSString *shownTitle = _titleLabel.text, *shownArtist = _artistLabel.text;
+    if ([shownTitle isEqual:title] && (!artist.length || [shownArtist isEqual:artist])) return YES;
+    NSString *uri = SGURIString(track.URI);
+    // A translation can arrive while the cell still reports the very same track.
+    if (!sameText(_uri, uri) || !sameText(_title, title) || !sameText(_artist, artist) ||
+        !sameText(_shownTitle, shownTitle) || !sameText(_shownArtist, shownArtist)) {
+        _uri = [uri copy];
+        _title = [title copy];
+        _artist = [artist copy];
+        _shownTitle = [shownTitle copy];
+        _shownArtist = [shownArtist copy];
+        NSString *prefix = @"spotify:track:";
+        NSString *identifier = [uri hasPrefix:prefix] ? [uri substringFromIndex:prefix.length] : nil;
+        NSString *credit = nil;
+        _expected = SGRShownTitle(identifier, title, artist, &credit);
+        _credit = credit;
+        _creditPrefix = [credit stringByAppendingString:@", "];
+    }
+    return [shownTitle isEqual:_expected] && (!_credit.length || [shownArtist isEqual:_credit] || [shownArtist hasPrefix:_creditPrefix]);
+}
+@end
 
 @interface SGRPlayerCoverSwipe : NSObject
 - (void)start:(UIScrollView *)pager;
@@ -751,6 +778,7 @@ static SGRPlayerCoverSwipe *coverSwipe;
     __weak UIScrollView *_pager;
     CADisplayLink *_link;
     SGRTrackFace *_current, *_incoming, *_title;
+    SGRTrackTextMatch *_departingText, *_arrivingText;
     CGFloat _startX, _width, _velocity;
     CFTimeInterval _released;
     SGRMotionTiming _timing;
@@ -817,8 +845,8 @@ static SGRTrackFace *followFace(SGRTrackFace *face, UIView *view) {
     [_incoming show:to shift:0];
     // Cell configuration, the two labels and the state report advance independently.
     BOOL landed = _released && round(progress) != 0;
-    BOOL departing = !landed && showsTrack(_title.view, trackOnTilt(current));
-    BOOL arriving = !departing && (!_released || landed) && showsTrack(_title.view, trackOnTilt(incoming));
+    BOOL departing = !landed && [_departingText shows:trackOnTilt(current) in:_title.view];
+    BOOL arriving = !departing && (!_released || landed) && [_arrivingText shows:trackOnTilt(incoming) in:_title.view];
     if (_released && elapsed >= _timing.duration && (departing || arriving || elapsed >= SGRTrackHandoffSeconds)) {
         [self cancel];
         return;
@@ -834,6 +862,8 @@ static SGRTrackFace *followFace(SGRTrackFace *face, UIView *view) {
     _width = pager.bounds.size.width;
     _startX = round(pager.contentOffset.x / _width) * _width;
     _title = [[SGRTrackFace alloc] initWithView:SGRPlayerTrackMetadata()];
+    _departingText = [SGRTrackTextMatch new];
+    _arrivingText = [SGRTrackTextMatch new];
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(sample)];
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self sample];
@@ -855,7 +885,7 @@ void SGRPlayerCancelTrackMotion(void) {
 static void showTrackMotion(SGRMixPage *page, UIScrollView *pager) {
     if (!pendingTrackMotion || ![page.configuration.uri isEqual:pendingTrackMotion] || !centeredCell(page.cell, pager)) return;
     pendingTrackMotion = nil;
-    if (sg_lease || sg_coverKeptHidden || SGRPlayerIsTransitioning() || SGRPlayerPagerMoving(pager) || SGRPlayerMotionShowing()) return;
+    if (sg_lease || sg_coverKeptHidden || SGRPlayerIsTransitioning() || SGRPlayerPagerMoving(pager) || SGRPlayerCoverReplaced()) return;
     if (!SGEnabled(SGRKeyPlayerTrackDepth)) SGRTrackMotion(page.cover.superview, SGRPlayerTrackMetadata(), YES);
 }
 
@@ -869,7 +899,8 @@ static void beginTrackChange(UIScrollView *pager, SPTPlayerTrack *old, SPTPlayer
     UICollectionViewCell *cell = (id)coverCellOf(tilt);
     SGRMixPage *page = cellReceipt(cell);
     UIImage *image = trackPicture(page, old);
-    if (!image || page.cover.superview != tilt || !showsTrack(title, old) || !centeredCell(cell, pager) ||
+    SGRTrackTextMatch *text = [SGRTrackTextMatch new];
+    if (!image || page.cover.superview != tilt || ![text shows:old in:title] || !centeredCell(cell, pager) ||
         SGRPlayerMotionOwnsSlot(page.cover)) return;
     // Snapshot the verified model, not the last composited frame of an interrupted transition.
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
@@ -890,14 +921,14 @@ static void beginTrackChange(UIScrollView *pager, SPTPlayerTrack *old, SPTPlayer
     __weak UIView *metadata = title, *source = tilt;
     SPTPlayerTrack *track = state.track;
     trackChange = [[SGRTrackChange alloc] initWithCover:tilt metadata:title width:pager.bounds.size.width
-        backwards:SGRTrackWentBack(SGRTrackQueueID(old), state) leavingCover:sleeve text:[[UIImageView alloc] initWithImage:label]
+        backwards:SGRTrackWentBack(SGRTrackQueueID(old), state) leavingCover:sleeve crossfadeLayer:nil text:[[UIImageView alloc] initWithImage:label]
         whileValid:^BOOL {
         return playerDepth(list) && metadata == SGRPlayerTrackMetadata() && !SGRPlayerPagerMoving(list) &&
             centeredCell(owner, list) && !SGRPlayerMotionOwnsSlot(coverIn(source));
     } arriving:^SGRTrackContent {
         SGRMixPage *current = cellReceipt(owner);
         BOOL owned = current.cover.superview == source && trackPicture(current, track);
-        return (SGRTrackContent){owned, showsTrack(metadata, track)};
+        return (SGRTrackContent){owned, [text shows:track in:metadata]};
     }];
 }
 
@@ -1005,6 +1036,14 @@ CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) {
 
 NSInteger SGRPlayerCoverSize(void) {
     return MAX(SGRPlayerCoverSizeLeast, MIN(100, SGInt(SGRKeyPlayerCoverSize, 100)));
+}
+
+BOOL SGRPlayerCoverFills(void) {
+    return SGInt(SGRKeyPlayerCoverShape, 0) == 2 && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+}
+
+BOOL SGRPlayerCoverFillsFor(NSString *uri) {
+    return SGRPlayerCoverFills() && ([uri hasPrefix:@"spotify:track:"] || [uri hasPrefix:@"spotify:local:"]);
 }
 
 CGFloat SGRPlayerCoverRadius(void) {
@@ -1629,11 +1668,13 @@ static char kHoldKey, kBadgeGlassKey;
         label.alpha = on ? 1 : 0;
     };
     if (shown) {
-        if (badge.superview != cover) {
-            badge.center = CGPointMake(CGRectGetMidX(cover.bounds), 30);
+        // Over the covers' list where a clip or a full width cover has taken their place: the list is masked then.
+        UIView *host = SGRPlayerCoverReplaced() ? SGRPlayerCoverList().superview ?: cover : cover;
+        if (badge.superview != host) {
+            badge.center = [host convertPoint:CGPointMake(CGRectGetMidX(cover.bounds), 30) fromView:cover];
             state(NO);
             badge.transform = SGRReduceMotion() ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.9, 0.9);
-            [cover addSubview:badge];
+            [host addSubview:badge];
         }
         // A fade alone under Reduce Motion, where the Kit's spring would be no animation at all.
         SGRAnimate(SGRReduceMotion() ? SGRMotionFade : SGRMotionPress, ^{
@@ -2199,6 +2240,7 @@ void SGRPlayerCoverLookChanged(void) {
     scaleEveryCover(YES);
     for (UIView *tilt in sg_tilts) [tilt setNeedsLayout];
     SGRPlayerLandscapeCoverStyleChanged();
+    SGRPlayerMotionFollowCover();
 }
 
 %ctor {

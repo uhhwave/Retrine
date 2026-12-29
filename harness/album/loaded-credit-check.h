@@ -37,7 +37,9 @@ static void checkTruncatedBadge(UICollectionViewCell *cell, UIView *row, UILabel
     [title.layer removeAnimationForKey:@"fade"];
     UIImageView *picture = nil;
     for (UIView *v in row.subviews) if ([v isKindOfClass:UIImageView.class]) picture = (id)v;
-    HARNESS_CHECK(!picture && badge.alpha > 0);
+    CGRect heading = [title convertRect:title.bounds toView:row];
+    HARNESS_CHECK(picture.image && badge.alpha == 0 && CGRectGetMinX(picture.frame) == CGRectGetMaxX(heading) + 4);
+    HARNESS_CHECK(CGRectGetMidY(picture.frame) == CGRectGetMidY(heading));
     HARNESS_CHECK(title.lineBreakMode == NSLineBreakByTruncatingTail);
     HARNESS_CHECK(CGColorEqualToColor(hairlineIn(row).backgroundColor, SGRHairline().CGColor));
     title.bounds = owner.bounds;
@@ -393,14 +395,21 @@ static void checkTrackDensity(UIWindow *window) {
         HARNESS_CHECK(fabs(CGRectGetMidY(icon) - 26) < 1 && fabs(CGRectGetMaxX(icon) - 322) < 1);
         HARNESS_CHECK(artist.alpha == 0 && cell.contentView.bounds.size.height == 64);
         UIView *menu = byIdentifier(row, @"Components.UI.ContextMenuButton-5673WA8EEUSPx1ir26lhGW");
-        UIView *badge = nil;
-        for (UIView *v in row.subviews) if ([v isKindOfClass:UIImageView.class]) badge = v;
-        HARNESS_CHECK(badge && menu && title);
+        UIImageView *(^mountedBadge)(void) = ^UIImageView *{
+            UIImageView *badge = nil;
+            for (UIView *v in row.subviews) if ([v isKindOfClass:UIImageView.class]) {
+                HARNESS_CHECK(!badge);
+                badge = (UIImageView *)v;
+            }
+            HARNESS_CHECK(badge.image && badge.superview == row && !badge.hidden && badge.alpha > 0);
+            return badge;
+        };
+        HARNESS_CHECK(menu && title);
         void (^centered)(UIView *) = ^(UIView *v) {
             CGRect frame = [v convertRect:v.bounds toView:cell];
             HARNESS_CHECK(CGRectContainsRect(cell.bounds, frame) && fabs(CGRectGetMidY(frame) - 26) < .5);
         };
-        for (UIView *v in @[title, badge, menu, numberShown(row)]) centered(v);
+        for (UIView *v in @[title, mountedBadge(), menu, numberShown(row)]) centered(v);
         HARNESS_CHECK(CGRectGetMaxY([row convertRect:hairlineIn(row).frame toView:cell]) == 52);
         barsSignal(row, YES);
         SGRFixturePlayingTrack(@"spotify:track:5673WA8EEUSPx1ir26lhGW");
@@ -414,7 +423,11 @@ static void checkTrackDensity(UIWindow *window) {
         UICollectionViewLayoutAttributes *attrs = [[list layoutAttributesForItemAtIndexPath:path] copy];
         HARNESS_CHECK([cell preferredLayoutAttributesFittingAttributes:attrs].size.height == 52);
         HARNESS_CHECK(!cell.layer.needsLayout);
-        title.text = @"I might say something stupid featuring the 1975 & jon hopkins (extended live recording with additional guest vocals)";
+        // A changed source tint invalidates the compact row's snapshot before wrapping.
+        UIView *explicitIcon = byIdentifier(row, @"Components.UI.ExplicitIcon");
+        HARNESS_CHECK(explicitIcon);
+        explicitIcon.tintColor = UIColor.magentaColor;
+        title.text = @"Like That (feat. InternationalSuperstars and additional guest vocals)";
         [cell setNeedsLayout];
         [cell layoutIfNeeded];
         CGFloat wrappedHeight = [cell preferredLayoutAttributesFittingAttributes:attrs].size.height;
@@ -426,10 +439,13 @@ static void checkTrackDensity(UIWindow *window) {
         }, ^{
             CGRect text = [title convertRect:title.bounds toView:cell];
             HARNESS_CHECK(artist.alpha == 0 && text.size.height > 18 && CGRectContainsRect(cell.bounds, text));
-            UIView *explicitIcon = byIdentifier(row, @"Components.UI.ExplicitIcon");
-            CGRect native = [explicitIcon convertRect:explicitIcon.bounds toView:cell];
-            HARNESS_CHECK(!badge.superview && explicitIcon.alpha == 1 && CGRectContainsRect(cell.bounds, native));
-            HARNESS_CHECK(CGRectGetMaxY(text) < CGRectGetMinY(native));
+            UIImageView *badge = mountedBadge();
+            CGRect mark = [badge convertRect:badge.bounds toView:cell];
+            HARNESS_CHECK(explicitIcon.alpha == 0);
+            HARNESS_CHECK(CGRectContainsRect(cell.bounds, mark));
+            CGFloat first = [@"Like That (feat." sizeWithAttributes:@{NSFontAttributeName:title.font}].width;
+            HARNESS_CHECK(fabs(CGRectGetMinX(mark) - CGRectGetMinX(text) - first - 4) < 1 &&
+                          fabs(CGRectGetMidY(mark) - CGRectGetMinY(text) - 9) <= .5);
             HARNESS_CHECK(CGRectGetMaxY([row convertRect:hairlineIn(row).frame toView:cell]) == cell.bounds.size.height);
             HARNESS_CHECK(CGRectGetMinY([list layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:1 inSection:0]].frame) == cell.bounds.size.height);
             // On the way back up, UIKit asks a reused cell before its first layout.
@@ -496,6 +512,7 @@ static void checkTrackDensity(UIWindow *window) {
 // settling the row must leave unchanged child layouts from re-dirtying cell layout.
 static void verifyLoadedCreditHiddenOrdinals(UICollectionViewCell *cell) {
     HARNESS_CHECK(SGFlag(SGRKeyAlbumTrackNumbers, NO));
+    cell.traitOverrides.displayScale = 3;
     UIView *row = cell.contentView.subviews.firstObject.subviews.firstObject;
     [cell layoutIfNeeded];
     [byIdentifier(row, @"EncoreConsumerMobile.View.Granular.Title") removeFromSuperview];

@@ -26,7 +26,7 @@ static NSObject *cacheLock;
 static SGAccountScope *customizeScope;
 static char kCustomizeScopeKey;
 static NSData *cachedCustomize;   // the last rewritten customize body, for a 304 and the re-fetches
-static const NSUInteger offlineBodyLimitBytes = 4 * 1024 * 1024;
+static const NSUInteger rewriteBodyLimitBytes = 4 * 1024 * 1024;
 @interface SGOfflineInput : NSObject
 @property NSURL *url;
 @property NSData *body;
@@ -38,11 +38,15 @@ static __weak NSURLSession *offlineSession;
 static NSString *offlineAuthorization;
 static uint64_t offlineGeneration;
 static dispatch_queue_t offlineInstallQueue;
-@interface SGOfflineResponse : NSObject
-@property BOOL enabled, bypass;
+@interface SGRewriteResponse : NSObject
+@property BOOL bypass;
+@property NSMutableData *buffer;
+@end
+@implementation SGRewriteResponse @end
+@interface SGOfflineResponse : SGRewriteResponse
+@property BOOL enabled;
 @property uint64_t generation;
 @property NSURL *url;
-@property NSMutableData *buffer;
 @end
 @implementation SGOfflineResponse @end
 static char kBufferKey, kServedKey, kPassKey, kKindKey, kOfflineKey, kGenerationKey, kOfflineReplayKey, kAdResponseKey, kAdDispositionKey, kAdCompleteKey;
@@ -480,7 +484,7 @@ static NSURLResponse *responseFor(NSURLSessionTask *task, NSURLResponse *respons
         state.generation = generation ? generation.unsignedLongLongValue : UINT64_MAX;
         state.bypass = ![response isKindOfClass:NSHTTPURLResponse.class]
             || !fullResponse((NSHTTPURLResponse *)response, task.currentRequest)
-            || response.expectedContentLength > (int64_t)offlineBodyLimitBytes;
+            || response.expectedContentLength > (int64_t)rewriteBodyLimitBytes;
         if ([response isKindOfClass:NSHTTPURLResponse.class] && ((NSHTTPURLResponse *)response).statusCode == 304
             && ![task.currentRequest valueForHTTPHeaderField:@"Range"]
             && ![(NSHTTPURLResponse *)response valueForHTTPHeaderField:@"Content-Range"]) {
@@ -496,24 +500,25 @@ static NSURLResponse *responseFor(NSURLSessionTask *task, NSURLResponse *respons
     return response;
 }
 
+static BOOL holdForRewrite(SGRewriteResponse *state, id<NSURLSessionDataDelegate> delegate,
+                           NSURLSession *session, NSURLSessionTask *task, NSData *data) {
+    if (data.length > rewriteBodyLimitBytes - state.buffer.length) {
+        state.bypass = YES;
+        NSData *prefix = state.buffer;
+        state.buffer = nil;
+        if (prefix.length) deliver(delegate, session, task, prefix);
+        return NO;
+    }
+    if (!state.buffer) state.buffer = [NSMutableData new];
+    [state.buffer appendData:data];
+    return YES;
+}
+
 static BOOL holdsOffline(id<NSURLSessionDataDelegate> delegate, NSURLSession *session, NSURLSessionTask *task, NSData *data) {
     if (objc_getAssociatedObject(task, &kPassKey)) return NO;
     if (objc_getAssociatedObject(task, &kOfflineReplayKey)) return YES;
     SGOfflineResponse *state = objc_getAssociatedObject(task, &kOfflineKey);
-    if (state.enabled) {
-        if (state.bypass) return NO;
-        if (data.length > offlineBodyLimitBytes - state.buffer.length) {
-            state.bypass = YES;
-            NSData *prefix = state.buffer;
-            state.buffer = nil;
-            if (prefix.length) deliver(delegate, session, task, prefix);
-            return NO;
-        }
-        if (!state.buffer) state.buffer = [NSMutableData new];
-        [state.buffer appendData:data];
-        return YES;
-    }
-    return NO;
+    return state.enabled && !state.bypass && holdForRewrite(state, delegate, session, task, data);
 }
 
 static void completeOffline(id<NSURLSessionDataDelegate> delegate, NSURLSession *session, NSURLSessionTask *task, NSError *error) {
@@ -563,16 +568,19 @@ static NSHTTPURLResponse *replayFor(NSURLSessionTask *task, NSURLResponse *respo
 
 // YES when the data is not the delegate's to see yet: dropped for a blocked request, kept back for
 // one whose reply is rewritten when it finishes.
-static BOOL holds(NSURLSessionTask *task, NSData *data) {
+static BOOL holds(id<NSURLSessionDataDelegate> delegate, NSURLSession *session, NSURLSessionTask *task, NSData *data) {
     if (objc_getAssociatedObject(task, &kPassKey)) return NO;
+    SGRewriteResponse *state = objc_getAssociatedObject(task, &kBufferKey);
+    if (state.bypass) return NO;
     switch (classify(task)) {
         case SGNetBlock:
             return YES;
         case SGNetPatch: {
-            NSMutableData *buffer = objc_getAssociatedObject(task, &kBufferKey);
-            if (!buffer) objc_setAssociatedObject(task, &kBufferKey, (buffer = [NSMutableData data]), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            [buffer appendData:data];
-            return YES;
+            if (!state) {
+                state = [SGRewriteResponse new];
+                objc_setAssociatedObject(task, &kBufferKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            return holdForRewrite(state, delegate, session, task, data);
         }
         default:
             return NO;
@@ -604,13 +612,14 @@ static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *sessio
             @finally { objc_setAssociatedObject(task, &kFinishingThread, nil, OBJC_ASSOCIATION_RETAIN); }
         };
     }
-    NSMutableData *buffer = objc_getAssociatedObject(task, &kBufferKey);
+    SGRewriteResponse *state = objc_getAssociatedObject(task, &kBufferKey);
     objc_setAssociatedObject(task, &kBufferKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (objc_getAssociatedObject(task, &kServedKey)) {
+    if (state.bypass || objc_getAssociatedObject(task, &kServedKey)) {
         countRequest(task, NO);
         finish(error);
         return;
     }
+    NSData *buffer = state.buffer;
     SGNet kind = classify(task);
     countRequest(task, kind == SGNetBlock);
     NSString *path = kind == SGNetBlock || kind == SGNetPatch ? (url.path.lowercaseString ?: @"") : nil;
@@ -660,7 +669,7 @@ static NSURLResponse *messageResponse(NSURLSessionTask *task, NSURLResponse *res
     %orig(session, task, replay ?: messageResponse(task, response), replay ? replayBody((id)self, session, task, objc_getAssociatedObject(task, &kServedKey), handler) : handler);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
-    if (!holds(task, data)) %orig;
+    if (!holds((id)self, session, task, data)) %orig;
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     complete((id)self, session, task, error, ^(NSError *passed) { %orig(session, task, passed); });
@@ -675,7 +684,7 @@ static NSURLResponse *messageResponse(NSURLSessionTask *task, NSURLResponse *res
     %orig(session, task, replay ?: messageResponse(task, response), replay ? replayBody((id)self, session, task, objc_getAssociatedObject(task, &kServedKey), handler) : handler);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
-    if (!holds(task, data)) %orig;
+    if (!holds((id)self, session, task, data)) %orig;
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     complete((id)self, session, task, error, ^(NSError *passed) { %orig(session, task, passed); });
@@ -819,7 +828,7 @@ static SGDataCompletion offlineCompletion(NSURLSession *session, NSURLRequest *r
     uint64_t generation = offlineContext(session, request);
     return ^(NSData *data, NSURLResponse *response, NSError *error) {
         NSURL *url = response.URL ?: request.URL;
-        if (!error && isOfflineConfig(url) && [response isKindOfClass:NSHTTPURLResponse.class] && data.length <= offlineBodyLimitBytes) {
+        if (!error && isOfflineConfig(url) && [response isKindOfClass:NSHTTPURLResponse.class] && data.length <= rewriteBodyLimitBytes) {
             if (((NSHTTPURLResponse *)response).statusCode == 304 && ![request valueForHTTPHeaderField:@"Range"]
                 && ![(NSHTTPURLResponse *)response valueForHTTPHeaderField:@"Content-Range"]) {
                 NSData *replay = cachedOffline(url, generation);

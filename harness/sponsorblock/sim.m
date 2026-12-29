@@ -38,6 +38,20 @@ UIViewController *SGTopController(void) {
 void SGPresentDark(UIViewController *controller) {}
 UIVisualEffect *SGGlassEffect(void) { return [UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]; }
 void SGShapeGlass(UIView *glass, CGFloat radius, BOOL capsule) { glass.layer.cornerRadius = radius; }
+void SGPresentAfterMenu(UIViewController *controller) { [SGTopController() presentViewController:controller animated:YES completion:nil]; }
+void SGKeepGlassReadableThen(UIView *surface, UIVisualEffectView *glass, void (^turned)(UIView *surface, BOOL dimmed)) {}
+void SGMeasureBehind(UIView *view, CGRect part) {}
+void SGStopBehind(UIView *view) {}
+CGRect SGMirrored(UIView *host, CGRect rect) { return rect; }
+
+// The notice the editor finds by name; its last title is kept for the checks.
+static NSString *noticed;
+@interface SGGlassNotice : NSObject
++ (void)showIn:(UIWindow *)window title:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol;
+@end
+@implementation SGGlassNotice
++ (void)showIn:(UIWindow *)window title:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol { noticed = title; }
+@end
 
 static void check(BOOL passed, NSString *what) {
     if (passed) return;
@@ -112,8 +126,10 @@ static UITableViewController *review(void) {
 }
 
 static UIButton *nowButton(void) {
-    UITableViewCell *cell = [editor().tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
-    return findView(cell.accessoryView, ^BOOL(UIView *view) { return [view isKindOfClass:UIButton.class]; });
+    UITableView *table = editor().tableView;
+    [table layoutIfNeeded];
+    UITableViewCell *cell = [table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
+    return findView(cell.accessoryView ?: cell, ^BOOL(UIView *view) { return [view isKindOfClass:UIButton.class]; });
 }
 
 static NSDictionary *mockLast(void) {
@@ -157,6 +173,7 @@ static void checkSending(void) {
     storeDraft(slow, @"intro", 30, 40);
     openEditor(slow);
     NSInteger before = [mockLast()[@"count"] integerValue];
+    noticed = nil;
     UITableViewController *confirm = review();
     tap(confirm, 1, 0);
     tap(confirm, 1, 0);
@@ -168,7 +185,8 @@ static void checkSending(void) {
     [sheet() popViewControllerAnimated:NO];
     playing = episode;
     check([NSData dataWithContentsOfURL:[NSURL URLWithString:[server stringByAppendingString:@"/_release"]]] != nil, @"release response");
-    waitForResult(@"Segment submitted");
+    waitFor(@"Segment submitted", ^BOOL{ return [noticed isEqualToString:@"Segment submitted"]; });
+    check(!sheet().modalInPresentation && sheet().interactivePopGestureRecognizer.enabled, @"sheet free after send");
     NSDictionary *post = mockLast();
     check([post[@"count"] integerValue] == before + 1 && [post[@"body"][@"videoID"] isEqual:slow], @"only original episode sent once");
     check(SGSponsorBlockDrafts(slow).count == 1 && SGSponsorBlockDrafts(slow).firstObject.start == 10, @"only accepted draft deleted");
@@ -176,7 +194,7 @@ static void checkSending(void) {
 }
 
 static void checkOutcomes(void) {
-    for (NSArray *outcome in @[@[@"refuse4090000000000000", @"Submission refused"], @[@"drop000000000000000000", @"Submission not confirmed"]]) {
+    for (NSArray *outcome in @[@[@"refuse4090000000000000", @"Submission Refused"], @[@"drop000000000000000000", @"Submission Not Confirmed"]]) {
         storeDraft(outcome[0], @"sponsor", 10, 20);
         openEditor(outcome[0]);
         NSInteger before = [mockLast()[@"count"] integerValue];
@@ -244,12 +262,13 @@ static void checkActions(void) {
     waitFor(@"other category selection", ^BOOL{ return saved != nil; });
     check(!saved.count, @"saved segments cannot cross category selections");
     checkToast(fetched.firstObject);
-    tap(page, 3, 0);
-    waitFor(@"vote choices", ^BOOL{ return [SGTopController() isKindOfClass:UIAlertController.class] && !SGTopController().transitionCoordinator; });
+    UITableViewCell *row0 = [page tableView:page.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:3]];
+    UIButton *menuButton = findView(row0, ^BOOL(UIView *view) { return [view isKindOfClass:UIButton.class]; });
+    check(menuButton.menu.children.count > 0, @"segment row carries vote menu");
     check(!mockLast().count, @"opening a vote sends nothing");
 }
 
-static void voteWrong(NSString *kind, NSString *result, NSInteger remaining) {
+static void voteWrong(NSString *kind, NSString *result, BOOL asNotice, NSInteger remaining) {
     openEditor(episode);
     UITableViewController *page = editor();
     waitFor(@"vote list loaded", ^BOOL { return [page.tableView numberOfRowsInSection:3] == 4; });
@@ -258,15 +277,19 @@ static void voteWrong(NSString *kind, NSString *result, NSInteger remaining) {
         NSIndexPath *path = [NSIndexPath indexPathForRow:row inSection:3];
         if ([cellText([page tableView:page.tableView cellForRowAtIndexPath:path]) containsString:kind]) break;
     }
-    tap(page, 3, row);
-    waitFor(@"can vote", ^BOOL { return [SGTopController() isKindOfClass:UIAlertController.class] && !SGTopController().transitionCoordinator; });
-    UIAlertController *choices = (id)SGTopController();
-    UIAlertAction *wrong = nil;
-    for (UIAlertAction *choice in choices.actions) if ([choice.title isEqual:@"This segment is wrong"]) wrong = choice;
-    void (^run)(UIAlertAction *) = [wrong valueForKey:@"handler"];
-    check(run != nil, @"wrong vote available");
-    [choices dismissViewControllerAnimated:NO completion:^{ run(wrong); }];
-    waitFor(result, ^BOOL { return [SGTopController().title isEqual:result]; });
+    noticed = nil;
+    UITableViewCell *cell = [page tableView:page.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:3]];
+    UIButton *button = findView(cell, ^BOOL(UIView *view) { return [view isKindOfClass:UIButton.class]; });
+    UIAction *wrong = nil;
+    for (UIMenuElement *element in button.menu.children) {
+        if ([element isKindOfClass:UIAction.class] && [element.title isEqualToString:@"This segment is wrong"]) wrong = (UIAction *)element;
+    }
+    check(wrong != nil, @"wrong vote available");
+    UIControl *host = [UIControl new];
+    [host addAction:wrong forControlEvents:UIControlEventPrimaryActionTriggered];
+    [host sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    if (asNotice) waitFor(result, ^BOOL { return [noticed isEqualToString:result]; });
+    else waitFor(result, ^BOOL { return [SGTopController().title isEqual:result]; });
     waitFor(@"server result reflected in open editor", ^BOOL { return [page.tableView numberOfRowsInSection:3] == remaining; });
 }
 
@@ -297,6 +320,9 @@ static void checkID(void) {
     self.window.traitOverrides.displayScale = 2;
     [self.window makeKeyAndVisible];
     [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        static BOOL started;
+        if (started) return;
+        started = YES;
         [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) {
             NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
             [defaults removePersistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
@@ -316,8 +342,8 @@ static void checkID(void) {
             checkID();
             checkOutcomes();
             checkSending();
-            voteWrong(@"Mute · ", @"Vote not confirmed", 4);
-            voteWrong(@"Skip · ", @"Vote sent", 3);
+            voteWrong(@"Mute · ", @"Vote Not Confirmed", NO, 4);
+            voteWrong(@"Skip · ", @"Vote sent", YES, 3);
             check(SGSponsorBlockForgetUserIDs(), @"clear test Keychain");
             puts("PASS SponsorBlock editor");
             fflush(stdout);

@@ -6,5 +6,6 @@ extern NSInteger SGHarnessPosts;
 extern NSString *SGHarnessLastAction;
 extern void (^SGHarnessCardPending)(void);
 extern NSMutableArray<NSString *> *SGHarnessCardDone;
+extern NSNumber *SGHarnessQueueOffset;
 // Registers the stand-in, which leaves the first `waitPosts` posts unanswered and never answers previous.
 void SGHarnessObserve(NSInteger waitPosts);

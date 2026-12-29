@@ -1,7 +1,9 @@
 #import "Core/SGCore.h"
+#import "Settings/SGMotion.h"
 #import <objc/message.h>
 #include <stdatomic.h>
 #import "SGRField.h"
+#import "SGRActivity.h"
 #if SG_CLOVER
 #import "Redesigned/ShaderPort/SGRShaderPlayer.h"
 #endif
@@ -270,7 +272,7 @@ static void runOnMainSyncOrAsync(dispatch_block_t work) {
     CALayer *_backdrop;
     SGRFlowLayer *_flow;
     SGRFluidLayer *_fluidLayer;
-    BOOL _watching, _deferredPalette, _sceneBackgrounded;
+    BOOL _watching, _deferredPalette;
     UIColor *_color;          // the color asked for
     UIColor *_shownColor;     // and the one _solid paints for it (-fieldColor)
     UIColor *_paletteColor;   // the last palette's field color, shown again when the override goes
@@ -284,30 +286,15 @@ static void runOnMainSyncOrAsync(dispatch_block_t work) {
 static _Atomic BOOL sg_fieldAppResigned;
 static _Atomic BOOL sg_fieldEnteringForeground;
 static NSHashTable<SGRArtworkField *> *sg_liveFields;
-static NSHashTable *sg_backgroundedScenes;
-static NSHashTable *sg_enteringScenes;
 NSNotificationName const SGRArtworkSceneDidChangeNotification = @"spotifyglass.redesign.artworkSceneDidChange";
 
-static id fieldWindowScene(UIWindow *window) {
-    return [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
-}
-
-static BOOL sceneIsBackgrounded(id scene) {
-    if (!scene) return NO;
-    if ([sg_backgroundedScenes containsObject:scene]) return YES;
-    return [scene respondsToSelector:@selector(activationState)] &&
-        [(UIWindowScene *)scene activationState] == UISceneActivationStateBackground;
-}
-
 BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
-    id scene = fieldWindowScene(window);
-    return [sg_enteringScenes containsObject:scene] || !sceneIsBackgrounded(scene);
+    return SGRSceneEntering(window) || !SGRActivityBackgrounded(window);
 }
 
 + (void)load {
     sg_liveFields = [NSHashTable weakObjectsHashTable];
-    sg_backgroundedScenes = [NSHashTable weakObjectsHashTable];
-    sg_enteringScenes = [NSHashTable weakObjectsHashTable];
+    SGRTrackActivity();
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserverForName:SGPageThemeDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
         runOnMainSyncOrAsync(^{
@@ -338,27 +325,17 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
             for (SGRArtworkField *live in sg_liveFields.allObjects) [live becameActive];
         });
     }];
-    for (NSNotificationName name in @[UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
-        [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-            id scene = note.object;
-            if (!scene) return;
-            BOOL backgrounded = [note.name isEqualToString:UISceneDidEnterBackgroundNotification];
-            runOnMainSyncOrAsync(^{
-                if ([note.name isEqualToString:UISceneWillEnterForegroundNotification]) [sg_enteringScenes addObject:scene];
-                else [sg_enteringScenes removeObject:scene];
-                if (backgrounded) [sg_backgroundedScenes addObject:scene];
-                else [sg_backgroundedScenes removeObject:scene];
-                // Reconcile the scene's wanted artwork before resuming deferred palette and blur work.
-                [NSNotificationCenter.defaultCenter postNotificationName:SGRArtworkSceneDidChangeNotification object:scene];
-                for (SGRArtworkField *live in sg_liveFields.allObjects) {
-                    if (fieldWindowScene(live.window) != scene) continue;
-                    live->_sceneBackgrounded = backgrounded;
-                    if (backgrounded) [live updateMotion];
-                    else [live becameActive];
-                }
-            });
-        }];
-    }
+    [center addObserverForName:SGRActivityChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+        id scene = note.object;
+        if (!scene) return;
+        // Reconcile the scene's wanted artwork before resuming deferred palette and blur work.
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRArtworkSceneDidChangeNotification object:scene];
+        for (SGRArtworkField *live in sg_liveFields.allObjects) {
+            if (SGRWindowScene(live.window) != scene) continue;
+            if (SGRArtworkSceneCanPrepare(live.window)) [live becameActive];
+            else [live updateMotion];
+        }
+    }];
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -545,13 +522,18 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
                                       UIAccessibilityReduceMotionStatusDidChangeNotification]) {
         [center addObserver:self selector:@selector(updateMotionSoon) name:name object:nil];
     }
+    [center addObserver:self selector:@selector(frameRateChanged) name:SGMotionChangedNotification object:nil];
     SGRObservePlayerTransition(self, ^(id owner) { [owner updateMotion]; });
 }
 
+- (void)frameRateChanged {
+    _flow.moving = NO;
+    [self updateMotion];
+}
+
 - (BOOL)isFrontActive {
-    if (atomic_load(&sg_fieldAppResigned) || !SGRArtworkAppIsActive() || _sceneBackgrounded) return NO;
-    id scene = fieldWindowScene(self.window);
-    return ![sg_enteringScenes containsObject:scene] && !sceneIsBackgrounded(scene);
+    return !atomic_load(&sg_fieldAppResigned) && SGRArtworkAppIsActive() &&
+        !SGRSceneEntering(self.window) && !SGRActivityBackgrounded(self.window);
 }
 
 - (BOOL)canPrepareArtwork {
@@ -624,7 +606,6 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    _sceneBackgrounded = sceneIsBackgrounded(fieldWindowScene(self.window));
     if (self.window && [self canPrepareArtwork]) [self becameActive];
     else [self updateMotion];
 }

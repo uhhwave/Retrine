@@ -3,11 +3,6 @@
 #import "Shared/Player/PlayerState.h"
 #import <math.h>
 
-// UID is an NSString on SPTPlayerTrack (Spotify 9.1.90); older builds without it keep nil.
-@interface SPTPlayerTrack (SGTransitionIdentity)
-@property (nonatomic, readonly) NSString *UID;
-@end
-
 NSNotificationName const SGAutoMixTransitionDidChangeNotification = @"SGAutoMixTransitionDidChangeNotification";
 
 @interface SGTransitionFacts ()
@@ -93,11 +88,6 @@ static NSDictionary *metadata(SPTPlayerTrack *track, NSDictionary *previous) {
     return selected;
 }
 
-static NSString *uid(SPTPlayerTrack *track) {
-    id value = [track respondsToSelector:@selector(UID)] ? track.UID : nil;
-    return [value isKindOfClass:NSString.class] && [value length] ? value : nil;
-}
-
 static SGTransitionFacts *derive(NSArray *identity, NSDictionary *from, NSDictionary *to, SGTransitionSettings settings) {
     BOOL automix = settings.automix;
     SGTransitionKind kind = SGTransitionKindNone;
@@ -143,10 +133,10 @@ static BOOL sameFacts(SGTransitionFacts *a, SGTransitionFacts *b) {
 }
 
 void SGAutoMixSetLocalPlan(SPTPlayerState *state, double exit, double entry, double seconds) {
-    SPTPlayerTrack *track = state.track, *next = state.future.firstObject;
+    SPTPlayerTrack *track = state.track, *next = SGTransitionNext(state);
     SGTransitionFacts *plan = nil;
     if (seconds > 0 && track && next) {
-        NSArray *identity = @[SGURIString(track.URI), uid(track) ?: NSNull.null, SGURIString(next.URI), uid(next) ?: NSNull.null];
+        NSArray *identity = @[SGURIString(track.URI), SGTrackUID(track) ?: NSNull.null, SGURIString(next.URI), SGTrackUID(next) ?: NSNull.null];
         plan = [[SGTransitionFacts alloc] initWithIdentity:identity kind:SGTransitionKindCrossfade timesKnown:YES
             outStart:exit outEnd:exit + seconds inStart:entry inEnd:entry + seconds];
     }
@@ -157,9 +147,8 @@ void SGAutoMixSetLocalPlan(SPTPlayerState *state, double exit, double entry, dou
 
 void SGAutoMixRefreshTransition(void) {
     SPTPlayerState *state = SGPlayerState();
-    id first = [state.future isKindOfClass:NSArray.class] ? state.future.firstObject : nil;
-    SPTPlayerTrack *next = [first isKindOfClass:NSClassFromString(@"SPTPlayerTrack")] ? first : nil;
     SPTPlayerTrack *track = [state.track isKindOfClass:NSClassFromString(@"SPTPlayerTrack")] ? state.track : nil;
+    SPTPlayerTrack *next = track ? SGTransitionNext(state) : nil;
     NSString *fromURI = SGURIString(track.URI), *toURI = SGURIString(next.URI);
     SGTransitionSettings settings = {0};
     BOOL settingsKnown = SGTransitionSettingsRead(&settings);
@@ -167,7 +156,7 @@ void SGAutoMixRefreshTransition(void) {
     if (settingsKnown && SGPlayerPlaybackIsLocal() && !state.options.repeatingTrack &&
         (settings.automix || (settings.crossfade && settings.milliseconds > 0)) &&
         fromURI.length && toURI.length && [SGURIString(state.contextURI) hasPrefix:@"spotify:playlist:"]) {
-        id fromUID = uid(track) ?: NSNull.null, toUID = uid(next) ?: NSNull.null;
+        id fromUID = SGTrackUID(track) ?: NSNull.null, toUID = SGTrackUID(next) ?: NSNull.null;
         NSDictionary *from = metadata(track, sg_from), *to = metadata(next, sg_to);
         BOOL samePair = same(sg_identity[0], fromURI) && same(sg_identity[1], fromUID) &&
             same(sg_identity[2], toURI) && same(sg_identity[3], toUID);
@@ -180,7 +169,7 @@ void SGAutoMixRefreshTransition(void) {
         sg_identity = nil; sg_from = nil; sg_to = nil;
         if (settingsKnown && !settings.automix && !settings.crossfade && sg_localPlan && SGPlayerPlaybackIsLocal() &&
             !state.options.repeatingTrack && same(sg_localPlan.fromURI, fromURI) && same(sg_localPlan.toURI, toURI) &&
-            same(sg_localPlan.fromUID, uid(track)) && same(sg_localPlan.toUID, uid(next))) facts = sg_localPlan;
+            same(sg_localPlan.fromUID, SGTrackUID(track)) && same(sg_localPlan.toUID, SGTrackUID(next))) facts = sg_localPlan;
     }
     if (sameFacts(sg_transition, facts)) return;
     sg_transition = facts;

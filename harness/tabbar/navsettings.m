@@ -3,6 +3,7 @@
 // out of the preview.
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
+#import <objc/runtime.h>
 #import "../harness-fail.h"
 #import "../harness-wait.h"
 #import "Core/SGViewTree.h"
@@ -378,6 +379,96 @@ static void checkNavbarSearch(UIViewController *owner) {
     exit(0);
 }
 
+@interface SGHarnessRemovalProbe : UIView
+@end
+@implementation SGHarnessRemovalProbe
+- (void)willMoveToSuperview:(UIView *)view {
+    HARNESS_CHECK(NSThread.isMainThread);
+    [super willMoveToSuperview:view];
+}
+@end
+
+@protocol SGHarnessTabPreview
+@property (nonatomic) BOOL collapsed;
+- (void)showGroups:(NSArray<NSArray<NSDictionary *> *> *)groups;
+- (void)refreshMiniCapsule;
+@end
+
+static void checkCollapsedPreview(UIView<SGHarnessTabPreview> *preview) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSArray *keys = @[SGRKeyNavbarCollapsedLink, SGRKeyNavbarCollapsedTrailing, SGRKeyBarInlineControls];
+    NSMutableDictionary *saved = [NSMutableDictionary dictionary];
+    for (NSString *key in keys) saved[key] = [defaults objectForKey:key];
+    SGSetEnabled(SGRKeyNavbarCollapsedLink, NO);
+    [defaults setObject:@"Home" forKey:SGRKeyNavbarCollapsedTrailing];
+    SGSetInt(SGRKeyBarInlineControls, SGRBarPlayOnly);
+    preview.traitOverrides.displayScale = 2;
+    preview.collapsed = YES;
+    UITabBar *lead = [preview valueForKey:@"main"], *trail = [preview valueForKey:@"apart"];
+    UIView *mini = [preview valueForKey:@"miniCapsule"];
+    UIStackView *controls = [mini valueForKey:@"controls"];
+    HARNESS_CHECK(lead && trail && !mini.hidden && controls.arrangedSubviews.count == 1);
+    NSDictionary *home = @{SGRNavbarID:@"Home"}, *library = @{SGRNavbarID:@"Your Library"};
+    for (NSNumber *direction in @[@NO, @YES]) {
+        BOOL rtl = direction.boolValue;
+        preview.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+        [preview showGroups:@[@[home], @[library]]];
+        [preview layoutIfNeeded];
+        CGFloat width = preview.bounds.size.width;
+        HARNESS_CHECK(!trail.hidden && [lead.items.firstObject.accessibilityLabel isEqual:@"Your Library"] &&
+                      [trail.items.firstObject.accessibilityLabel isEqual:@"Home"]);
+        HARNESS_CHECK(fabs(lead.center.x - (rtl ? width - 52 : 52)) < .5 &&
+                      fabs(trail.center.x - (rtl ? 52 : width - 52)) < .5);
+        HARNESS_CHECK(fabs(CGRectGetMinX(mini.frame) - 91) < .5 && fabs(CGRectGetMaxX(mini.frame) - (width - 91)) < .5);
+        [preview showGroups:@[@[library], @[]]];
+        [preview layoutIfNeeded];
+        HARNESS_CHECK(trail.hidden && fabs(CGRectGetMinX(mini.frame) - (rtl ? 21 : 91)) < .5 &&
+                      fabs(CGRectGetMaxX(mini.frame) - (width - (rtl ? 91 : 21))) < .5);
+    }
+    UIView *original = controls.arrangedSubviews.firstObject;
+    SEL refresh = @selector(refreshMiniCapsule);
+    Method method = class_getInstanceMethod(preview.class, refresh);
+    HARNESS_CHECK(method);
+    IMP prior = method_getImplementation(method);
+    __block NSUInteger refreshes = 0;
+    IMP counting = imp_implementationWithBlock(^(UIView *target) {
+        HARNESS_CHECK(NSThread.isMainThread);
+        if (target == preview) refreshes++;
+        ((void (*)(id, SEL))prior)(target, refresh);
+    });
+    method_setImplementation(method, counting);
+    SGSetInt(SGRKeyBarInlineControls, SGRBarPlayNext);
+    for (NSUInteger i = 0; i < 3; i++)
+        [NSNotificationCenter.defaultCenter postNotificationName:NSUserDefaultsDidChangeNotification object:defaults];
+    SGSetInt(SGRKeyBarInlineControls, SGRBarPlayOnly);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        method_setImplementation(method, prior);
+        imp_removeBlock(counting);
+        HARNESS_CHECK(refreshes == 1);
+        HARNESS_CHECK(controls.arrangedSubviews.firstObject == original);
+        SGHarnessRemovalProbe *probe = [SGHarnessRemovalProbe new];
+        [controls addArrangedSubview:probe];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            SGSetInt(SGRKeyBarInlineControls, SGRBarPreviousPlayNext);
+            [NSNotificationCenter.defaultCenter postNotificationName:NSUserDefaultsDidChangeNotification object:defaults];
+        });
+        HarnessWhen(@"background update to three preview controls", ^BOOL {
+            return !probe.superview && controls.arrangedSubviews.count == 3;
+        }, ^{
+            NSArray *icons = controls.arrangedSubviews;
+            [NSNotificationCenter.defaultCenter postNotificationName:NSUserDefaultsDidChangeNotification object:defaults];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                HARNESS_CHECK([controls.arrangedSubviews isEqualToArray:icons]);
+                preview.collapsed = NO;
+                for (NSString *key in keys) [defaults setObject:saved[key] forKey:key];
+                printf("PASS all navsettings\n");
+                fflush(stdout);
+                exit(0);
+            });
+        });
+    });
+}
+
 void SGHarnessRunNavbarPage(SGHarnessChrome *chrome, void (^barChecked)(BOOL on)) {
     UIViewController *owner = (UIViewController *)chrome;
     // What Navbar.x records off Spotify's bar, which the harness does not compile: the mock's tabs.
@@ -430,9 +521,7 @@ void SGHarnessRunNavbarPage(SGHarnessChrome *chrome, void (^barChecked)(BOOL on)
     }
     SGHarnessToggleEditorRow(table, homePath);
     HARNESS_CHECK([SGRNavbarLayout().firstObject[SGRNavbarHidden] boolValue]);
-    printf("PASS all navsettings\n");
-    fflush(stdout);
-    exit(0);
+    checkCollapsedPreview((id)preview);
 }
 
 #pragma mark - Apple symbols (`symbols`)
@@ -584,6 +673,49 @@ static void expectOwnSymbol(NSString *moment, UITabBar *bar, UITabBar *preview) 
 // stubs.m's SGOpenModSettings: how often a hold opened Retrine Settings.
 extern NSUInteger sgHarnessModSettingsOpens;
 extern NSString *sgHarnessHeldPlace;
+extern NSString *sgHarnessSideSwipePlace;
+
+@interface SGHarnessTabTouch : NSObject
+@property (nonatomic) CGPoint point;
+@end
+@implementation SGHarnessTabTouch
+- (CGPoint)locationInView:(UIView *)view { return [view convertPoint:self.point fromView:view.window]; }
+@end
+
+static void checkSideSwipe(UITabBar *bar, CGPoint custom, CGPoint home, CGPoint last) {
+    BOOL right = custom.x < home.x;
+    UISwipeGestureRecognizer *forward = [bar valueForKey:right ? @"swipeRight" : @"swipeLeft"];
+    UISwipeGestureRecognizer *reverse = [bar valueForKey:right ? @"swipeLeft" : @"swipeRight"];
+    id<UIGestureRecognizerDelegate> delegate = forward.delegate;
+    HARNESS_CHECK(forward.view == bar && forward.enabled && delegate == (id)bar);
+    HARNESS_CHECK(reverse.view == bar && reverse.enabled && reverse.delegate == delegate);
+    HARNESS_CHECK(![delegate gestureRecognizer:forward shouldBeRequiredToFailByGestureRecognizer:reverse]);
+    HARNESS_CHECK(![delegate gestureRecognizer:reverse shouldBeRequiredToFailByGestureRecognizer:forward]);
+    NSInteger customAction = SGTapPickedOf(@"custom", SGTapSwipeSide);
+    NSInteger homeAction = SGTapPickedOf(@"tab:home", SGTapSwipeSide);
+    SGSetTapAction(@"custom", SGTapSwipeSide, SGTapQueue);
+    SGSetTapAction(@"tab:home", SGTapSwipeSide, SGTapQueue);
+    SGHarnessTabTouch *finger = [SGHarnessTabTouch new];
+    finger.point = custom;
+    HARNESS_CHECK([delegate gestureRecognizer:reverse shouldReceiveTouch:(id)finger]);
+    finger.point = home;
+    HARNESS_CHECK([delegate gestureRecognizer:forward shouldReceiveTouch:(id)finger]);
+    SGSetTapAction(@"tab:home", SGTapSwipeSide, SGGestureNothing);
+    HARNESS_CHECK([delegate gestureRecognizerShouldBegin:reverse]);
+    HARNESS_CHECK(![delegate gestureRecognizerShouldBegin:forward]);
+
+    sgHarnessSideSwipePlace = nil;
+    CGPoint start = CGPointMake(custom.x + (home.x - custom.x) * .3, custom.y);
+    SGHarnessDrag(bar.window, start, CGPointMake(last.x, start.y), .15);
+    HarnessWhen(@"side swipe across Home", ^BOOL { return sgHarnessSideSwipePlace != nil; }, ^{
+        SGSetTapAction(@"custom", SGTapSwipeSide, customAction);
+        SGSetTapAction(@"tab:home", SGTapSwipeSide, homeAction);
+        if (![sgHarnessSideSwipePlace isEqual:@"custom"])
+            HARNESS_FAIL(@"side swipe across Home: expected custom, got %@", sgHarnessSideSwipePlace);
+        puts("PASS hold on Home only");
+        exit(0);
+    });
+}
 
 // `symbols hold`: Apple symbols on, the names hidden (main.m) and the tab of the mod's own wearing house, as Home does,
 // drawn as the Music house for Home and the SF Symbol for the custom tab. A finger held on the tab of the mod's own, the bar's last, opens nothing; held on Home,
@@ -626,8 +758,9 @@ void SGHarnessOrganizerHold(UITabBar *bar, NSUInteger customIndex, NSUInteger ho
             HARNESS_AWAIT(sgHarnessModSettingsOpens || sgHarnessHeldPlace);
             SGHarnessTouchUp(press, home);
             HARNESS_CHECK(!sgHarnessHeldPlace && sgHarnessModSettingsOpens == 1);
-            puts("PASS hold on Home only");
-            exit(0);
+            HarnessWhen(@"release of Home", ^BOOL { return ![[bar valueForKey:@"holding"] boolValue]; }, ^{
+                checkSideSwipe(bar, p, home, middle(buttons.lastObject));
+            });
         });
         return;
     }

@@ -41,7 +41,7 @@ static const NSUInteger kCut = 3;   // songs to come in the first report after a
 @implementation Event
 @end
 
-typedef NS_ENUM(NSInteger, Fault) { Works, Refuses, Slow, Silent, Lost };   // Silent does it and says nothing, Lost does nothing
+typedef NS_ENUM(NSInteger, Fault) { Works, Refuses, Slow, Silent, Lost, Delayed };   // Silent does it and says nothing, Lost does nothing
 
 @protocol DJ <NSObject>
 - (void)start:(NSArray<NSString *> *)songs;
@@ -62,7 +62,7 @@ typedef NS_ENUM(NSInteger, Fault) { Works, Refuses, Slow, Silent, Lost };   // S
 @property (nonatomic, copy) NSString *context, *account;
 @property (nonatomic, strong) Read *old;   // what a read gives until staleUntil
 @property (nonatomic) double now, staleUntil, noneUntil, fills, cuts;
-@property (nonatomic) NSUInteger starts;
+@property (nonatomic) NSUInteger starts, reads;
 @property (nonatomic) BOOL cut, jumped;   // until the whole queue is known: the first three songs only, or those queued by hand missing
 @property (nonatomic) BOOL keepsWaiting;   // after a tap on a song that waits, the ones behind it are not marked as queued by hand
 @property (nonatomic) NSUInteger revision, numbers, uids, handUids;
@@ -231,9 +231,11 @@ static Fault pop(NSMutableArray<NSNumber *> *faults) {
         if (fault == Silent || fault == Lost) return;
         [self after:0.1 for:owner do:^{ done(worked ? nil : [NSError errorWithDomain:@"queue" code:1 userInfo:@{NSLocalizedDescriptionKey: @"Conflict"}]); }];
     };
-    [self after:fault == Slow ? 20 : 0.1 for:owner do:^{ answer(fault != Refuses && fault != Lost && work()); }];
+    double delay = fault == Slow ? 20 : fault == Delayed ? 2 : 0.1;
+    [self after:delay for:owner do:^{ answer(fault != Refuses && fault != Lost && work()); }];
 }
 - (void)read:(void (^)(Read *))done for:(id)owner {
+    self.reads++;
     [self after:0.05 for:owner do:^{ done(self.now < self.noneUntil ? nil : self.now < self.staleUntil ? self.old : [self reading]); }];
 }
 - (void)write:(NSArray<Song *> *)next revision:(NSString *)revision for:(id)owner done:(void (^)(NSError *))done {
@@ -374,6 +376,43 @@ static NSString *saved(NSDictionary *store) {
 }
 
 static NSArray<Song *> *without(Core *core, NSString *song) { return [core.next filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"URI != %@", song]]; }
+
+static Core *threeUpcoming(void) {
+    Core *core = withSongs(@[]);
+    [core.next removeObjectsInRange:NSMakeRange(3, 2)];
+    core.next[0] = [Song song:@"leftover" uid:@"dj:old:1" from:@"written"];
+    id<DJ> dj = DJOpen(core, [NSMutableDictionary dictionary], NO);
+    [dj queueChanged];
+    return core;
+}
+
+static void incompleteQueue(void) {
+    for (int grows = 0; grows <= 1; grows++) {
+        Core *core = threeUpcoming();
+        [core run:2];
+        is(@(core.reads).stringValue, @"1", @"three stable songs do not cause repeated queue reads");
+        is(shown(core), @"-", @"a possibly incomplete queue is not rewritten");
+        if (grows) [core queue:@"n"];
+        [core run:grows ? 1.5 : 2.5];
+        is(shown(core), grows ? @"n" : @"", grows ? @"a fuller queue settles before the start window ends" : @"three songs settle once the start window ends");
+    }
+}
+
+static void switchedDuringWrite(void) {
+    Core *core = threeUpcoming();
+    [core.writes addObject:@(Delayed)];
+    [core run:4.1];
+    // The new context is reported before its queue, while the old write is outstanding.
+    core.context = @"album:new";
+    core.revision++;
+    [core.next removeAllObjects];
+    [core tell];
+    NSUInteger reads = core.reads;
+    [core run:2];
+    is(@(core.reads - reads).stringValue, @"0", @"a context switch waits for the outstanding write");
+    [core run:0.1];
+    is(@(core.reads - reads).stringValue, @"1", @"the write completion immediately reads the new context despite three old songs");
+}
 
 // Another set in the place of the session's songs to come.
 static void putsInPlace(void) {
@@ -1163,6 +1202,8 @@ static void cases(void) {
     [core album];
     [core run:40];
     is([[[shown(core) componentsSeparatedByString:@" "] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" "], @"w w x y z", @"also when one was queued during the session and moved behind the other");
+    incompleteQueue();
+    switchedDuringWrite();
     putsInPlace();
     takesOut();
     restarts();

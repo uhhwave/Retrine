@@ -276,7 +276,7 @@ static NSData *rewritePlaylist(NSData *data, NSURL *base, SGRRadioTransport *rel
     NSMutableSet<SGRRadioPeer *> *_peers;
     NSMutableDictionary<NSString *, NSURL *> *_routes;
     NSMutableDictionary<NSURL *, NSString *> *_paths;
-    NSMutableOrderedSet<NSURL *> *_recent;
+    NSMutableOrderedSet<NSURL *> *_playlists, *_segments;
     NSString *_session;
 }
 
@@ -288,22 +288,34 @@ static NSData *rewritePlaylist(NSData *data, NSURL *base, SGRRadioTransport *rel
     _peers = [NSMutableSet set];
     _routes = [NSMutableDictionary dictionary];
     _paths = [NSMutableDictionary dictionary];
-    _recent = [NSMutableOrderedSet orderedSet];
+    _playlists = [NSMutableOrderedSet orderedSet];
+    _segments = [NSMutableOrderedSet orderedSet];
     _session = NSUUID.UUID.UUIDString;
     return self;
 }
 
 - (void)remove:(SGRRadioPeer *)peer { [_peers removeObject:peer]; }
-- (NSURL *)destination:(NSString *)path { return _routes[path]; }
+- (NSURL *)destination:(NSString *)path {
+    NSURL *url = _routes[path];
+    if (url && [_playlists containsObject:url]) {
+        [_playlists removeObject:url];
+        [_playlists addObject:url];
+    }
+    return url;
+}
 
 - (NSString *)handle:(NSURL *)url playlist:(BOOL)playlist {
     if (![url isEqual:_source]) {
-        [_recent removeObject:url];
-        [_recent addObject:url];
-        // Rolling live playlists retire segments; keep four full windows.
-        if (_recent.count > 4 * maxPlaylistReferences) {
-            NSURL *expired = _recent.firstObject;
-            [_recent removeObjectAtIndex:0];
+        playlist = playlist || [_playlists containsObject:url];
+        [_segments removeObject:url];
+        if (playlist) [_playlists removeObject:url];
+        NSMutableOrderedSet *recent = playlist ? _playlists : _segments;
+        [recent addObject:url];
+        // Keep a master playlist's worth of renditions independently of four rolling segment windows.
+        NSUInteger limit = playlist ? maxPlaylistReferences : 4 * maxPlaylistReferences;
+        if (recent.count > limit) {
+            NSURL *expired = recent.firstObject;
+            [recent removeObjectAtIndex:0];
             [_routes removeObjectForKey:_paths[expired]];
             [_paths removeObjectForKey:expired];
         }
@@ -389,7 +401,8 @@ static NSData *rewritePlaylist(NSData *data, NSURL *base, SGRRadioTransport *rel
         for (SGRRadioPeer *peer in self->_peers.copy) [peer close];
         [self->_routes removeAllObjects];
         [self->_paths removeAllObjects];
-        [self->_recent removeAllObjects];
+        [self->_playlists removeAllObjects];
+        [self->_segments removeAllObjects];
     });
 }
 @end

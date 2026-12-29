@@ -1,6 +1,7 @@
 #import <objc/runtime.h>
 #import "SkinView.h"
 #import "Core/SGCore.h"
+#import "Settings/SGPageStyle.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Redesigned/Player/Player.h"
@@ -30,13 +31,13 @@ static const CFTimeInterval kTapTrust = 1;
     NSArray<SGKaraokeLine *> *_words;
     NSInteger _line;
     NSArray<UILabel *> *_placedLines;
-    SGRChorusButton *_chorus;
     UIFont *_lineFont;
+    UIControl *_deviceName;
     BOOL _moves;
 }
 
-static UILabel *label(UIView *host) {
-    UILabel *made = [UILabel new];
+static UILabel *label(SGRSkinView *host) {
+    UILabel *made = [[host.class labelClass] new];
     [host addSubview:made];
     return made;
 }
@@ -79,11 +80,7 @@ static UILabel *label(UIView *host) {
     _lyrics = button(@"quote.bubble", SGL(@"settings.main.lyrics.title", @"Lyrics"), ^(SGRSkinView *skin) { SGRPlayerToggleLyrics(); });
     [_lyrics addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
     _device = button(@"airplayaudio", SGL(@"settings.home.pill.devices", @"Devices"), ^(SGRSkinView *skin) { SGRPlayerOpenConnect(); });
-    _queue = button(@"list.bullet", SGL(@"settings.player.ipad.queue", @"Queue"), ^(SGRSkinView *skin) {
-        UIView *control = skin.spotify ? (skin.spotify(@"QueueButtonNowPlaying") ?: skin.spotify(@"retrine.player.queue")) : nil;
-        if (control) SGRActivate(control);
-        else SGRPlayerShowQueue(skin.queue, NO);
-    });
+    _queue = button(@"list.bullet", SGL(@"settings.player.ipad.queue", @"Queue"), ^(SGRSkinView *skin) { [skin openQueue]; });
 
     _progress.scrubbed = ^(CGFloat share) { [weakSelf showTimes:share * SGPlayerState().duration]; };
     _progress.sought = ^(CGFloat share) { [weakSelf seek:share]; };
@@ -124,6 +121,7 @@ static UILabel *label(UIView *host) {
     [_handover invalidate];
 }
 
++ (Class)labelClass { return UILabel.class; }
 - (void)build {}
 - (void)place {}
 - (void)showCover:(BOOL)animated {}
@@ -157,6 +155,19 @@ static UILabel *label(UIView *host) {
     label.textAlignment = w < 0 ? NSTextAlignmentRight : NSTextAlignmentLeft;
     CGFloat height = ceil(font.lineHeight) / self.unit;
     label.frame = [self x:w < 0 ? x + w : x y:y - height / 2 w:fabs(w) h:height];
+}
+
+- (BOOL)nameDevice:(UIFont *)font color:(UIColor *)color x:(CGFloat)x top:(CGFloat)top w:(CGFloat)w {
+    if (!_deviceName) {
+        Class cls = NSClassFromString(@"SGRDeviceName");
+        if (!cls) return NO;
+        _deviceName = [cls new];
+        [self addSubview:_deviceName];
+    }
+    [(id)_deviceName setFont:font];
+    [(id)_deviceName setTextColor:color];
+    _deviceName.frame = [self x:x - w / 2 y:top w:w h:ceil(font.lineHeight) / self.unit];
+    return !_deviceName.hidden;
 }
 
 - (void)chorusAt:(CGFloat)y above:(CGFloat)above below:(CGFloat)below {
@@ -209,8 +220,15 @@ static UILabel *label(UIView *host) {
 
 #pragma mark - what the buttons do
 
+- (void)openQueue {
+    UIView *control = _spotify ? (_spotify(@"QueueButtonNowPlaying") ?: _spotify(@"retrine.player.queue")) : nil;
+    if (control) SGRActivate(control);
+    else SGRPlayerShowQueue(_queue, NO);
+}
+
 - (void)fire:(NSString *)identifier {
     if ([identifier isEqualToString:@"Components.ConnectButtonOutputSwitcher"]) return SGRPlayerOpenConnect();
+    if ([identifier isEqualToString:@"QueueButtonNowPlaying"]) return [self openQueue];
     UIView *control = _spotify ? _spotify(identifier) : nil;
     if (!control) {
         SGLog(@"redesign player style: no %@ in the player", identifier);
@@ -242,7 +260,8 @@ static UILabel *label(UIView *host) {
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
-    return ![touch.view isKindOfClass:UIControl.class];
+    UIView *view = touch.view;
+    return ![view isKindOfClass:UIControl.class] || ([view isKindOfClass:SGRSkinButton.class] && ((SGRSkinButton *)view).swipeable);
 }
 // Or the player's own pans, which take any touch that moves, would leave a swipe nothing.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
@@ -409,11 +428,13 @@ static NSString *clockText(double seconds) {
     return _showing && self.window && SGViewForegroundActive(self) && !SGRPlayerLandscapeCovers(self.window);
 }
 
-// Once a second, as the position passes a whole one: the times change then and the line moves by a point or two.
+// Once a second, as the position passes a whole one: the times change then and the line moves by a point or two. A sheet
+// that came over the player or left it is noticed here too, as nothing reports one.
 - (void)tick {
     [_clock invalidate];
     _clock = nil;
     if (!self.clockRuns) return;
+    [self updateMotion];
     SPTPlayerState *state = SGPlayerVoice() ? nil : SGPlayerState();
     double position = state.position, duration = state.duration;
     if (!_progress.tracking) {
@@ -432,7 +453,15 @@ static NSString *clockText(double seconds) {
 - (void)linesCame:(NSNotification *)note {
     if (!self.window || ![note.object isEqual:SGKaraokePlayingTrack()]) return;
     [self readLines];
+    [self enableLyrics];
     [self setNeedsLayout];
+}
+
+- (void)enableLyrics {
+    BOOL there = SGRPlayerLyricsAvailable() || SGRPlayerLyricsComing();
+    if (_lyrics.enabled == there) return;
+    _lyrics.enabled = there;
+    [self setNeedsLayout];   // some styles draw its name on their page
 }
 
 - (void)readLines {
@@ -494,7 +523,7 @@ static NSString *clockText(double seconds) {
 - (void)refresh {
     [self refreshState];
     [self followLines];
-    _lyrics.enabled = SGRPlayerLyricsAvailable();
+    [self enableLyrics];
     [self updateMotion];
 }
 
@@ -525,11 +554,21 @@ static NSString *clockText(double seconds) {
     });
 }
 
+// Whether a sheet is over the style and dims it. One that does not, as Customize Player, is there for the style to be
+// watched above it. Spotify's own sheets say that they do not, and dim it themselves.
+- (BOOL)underSheet {
+    UIViewController *top = SGTopController();
+    if (!top.viewIfLoaded || [self isDescendantOfView:top.view]) return NO;
+    UISheetPresentationController *sheet = top.sheetPresentationController;
+    BOOL theSystems = [NSBundle bundleForClass:sheet.class] == [NSBundle bundleForClass:UIView.class];
+    return !theSystems || !sheet.largestUndimmedDetentIdentifier;
+}
+
 - (void)updateMotion {
     NSProcessInfo *phone = NSProcessInfo.processInfo;
     BOOL moves = _showing && self.window && self.isPlaying && UIApplication.sharedApplication.applicationState == UIApplicationStateActive
               && !SGRPlayerIsTransitioning() && !SGRReduceMotion() && !phone.lowPowerModeEnabled
-              && phone.thermalState < NSProcessInfoThermalStateSerious && !SGRPlayerLandscapeCovers(self.window);
+              && phone.thermalState < NSProcessInfoThermalStateSerious && !SGRPlayerLandscapeCovers(self.window) && !self.underSheet;
     if (moves == _moves) return;
     _moves = moves;
     [self setMoving:moves];

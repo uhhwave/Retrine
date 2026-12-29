@@ -57,7 +57,7 @@ static void updateLyricsButton(SGRGlyphButton *glyph) {
     BOOL episode = playingEpisode() != nil, open = SGRPlayerLyricsOpen();
     glyph.accessibilityLabel = glyph.largeContentTitle = episode ? SGL(@"settings.player.transcript", @"Transcript")
                                                                  : SGL(@"settings.main.lyrics.title", @"Lyrics");
-    BOOL enabled = episode || open || SGRPlayerLyricsAvailable();
+    BOOL enabled = episode || open || SGRPlayerLyricsAvailable() || SGRPlayerLyricsComing();
     glyph.accessibilityTraits = UIAccessibilityTraitButton | (open ? UIAccessibilityTraitSelected : 0);
     BOOL wasOpen = [glyph.glyph.symbol isEqualToString:kLyricsSymbolOpen];
     if (glyph.enabled == enabled && wasOpen == open) {

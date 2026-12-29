@@ -2,6 +2,7 @@
 // one switch per shelf Home has shown lately (HomeShelves.m). Startup options still need a restart.
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
+#import "Settings/SGMotion.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRPalette.h"
 #import "Redesigned/Kit/SGRPagePreview.h"
@@ -390,6 +391,11 @@ UIViewController *SGRHomeSettingsPage(void) {
             [NSNotificationCenter.defaultCenter postNotificationName:SGRHomeShelvesChanged object:nil];
         }), @"square.grid.2x2"));
 
+    SGModRow *ring = SGOptionRow(SGL(@"settings.home.friday_ring.title", @"Keep the Friday ring turning"),
+                                 SGL(@"settings.home.friday_ring.subtitle", @"Around the pill at the top, on New Music Friday. Uses more battery"), SGRKeyHomeFridayRing);
+    ring.info = SGL(@"settings.home.friday_ring.info", @"When this is off, the ring turns once when you open Spotify, and again after half an hour away.");
+    SGSearchKeywords(ring, SGL(@"settings.home.friday_ring.keywords", @"New Music Friday Ring Pill Animation Battery"));
+    ring.waitsOn = SGRKeyHomeLook;
     NSArray<SGModRow *> *onHome = @[
         editHome,
         SGAppliesAtOnce(SGChoiceRow(SGL(@"radio.title", @"Radio"), SGL(@"radio.placement", @"Choose where to browse live stations by genre and mood."),
@@ -401,6 +407,7 @@ UIViewController *SGRHomeSettingsPage(void) {
         SGAppliesAtOnce(SGShownRow(SGL(@"settings.home.podcasts.title", @"Podcasts and audiobooks"), SGL(@"settings.home.podcasts.subtitle", @"The Podcasts and Audiobooks chips in Home's filter menu"), SGRKeyHomeHidePodcasts)),
         SGAppliesAtOnce(SGOptionRow(SGL(@"settings.home.following_button.title", @"Following button"), SGL(@"settings.home.following_button.subtitle", @"Switch between Following and All next to the Home filter"), SGRKeyHomeFollowingButton)),
         SGOptionRow(SGL(@"settings.home.keep_title.title", @"Title stays on scroll"), SGL(@"settings.home.keep_title.subtitle", @"The title, the avatar and the pill stay at the top as Home scrolls under them"), SGRKeyHomeKeepTitle),
+        SGMotionRow(ring),
         SGOptionRow(SGL(@"settings.home.song_suggestions.title", @"Song suggestions"), SGL(@"settings.home.song_suggestions.subtitle", @"Spotify's carousel of songs to try, when Home offers one"), SGRKeyHomeSongSuggestions),
         SGOptionRow(SGL(@"settings.home.previews.title", @"Video and playlist previews"), SGL(@"settings.home.previews.subtitle", @"The cards that play as Home scrolls"), SGRKeyHomePreviews),
     ];

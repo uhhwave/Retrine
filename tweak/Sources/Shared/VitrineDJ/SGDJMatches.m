@@ -48,17 +48,17 @@ void SGDJMatch(NSArray<NSString *> *songs, BOOL waits, void (^done)(NSArray<NSSt
 - (NSString *)summaryOf:(NSInteger)model {
     return (model ? SGL(@"settings.dj.match.large_detail", @"Also has less common songs") : SGL(@"settings.dj.match.small_detail", @"The songs in the most playlists. Recommended"));
 }
-- (NSString *)downloadTitle { return (self.store.pausedBytes ? SGL(@"settings.dj.model.continue", @"Carry on with the download?") : SGL(@"settings.dj.match.download_title", @"Download the match file?")); }
+- (NSString *)downloadTitle { return (self.store.pausedBytes ? SGL(@"settings.dj.model.continue", @"Carry On with the Download?") : SGL(@"settings.dj.match.download_title", @"Download the Match File?")); }
 - (NSString *)downloadMessageAfter:(NSString *)failure {
     return [NSString stringWithFormat:SGL(@"settings.dj.match.download_message", @"%@%@ from Hugging Face. It waits for Wi-Fi unless you let it use cellular. It stays on this iPhone, and nothing about what you play leaves it."),
             failure, self.store.sizeText];
 }
 - (NSString *)switchMessage { return SGL(@"settings.dj.match.switch_message", @"The match file coming in stops, and what has come in is kept for when you choose it again."); }
 - (NSString *)removeName { return SGL(@"settings.dj.match.remove", @"Remove match file"); }
-- (NSString *)removeTitle { return (SGL(@"settings.dj.match.remove_title", @"Remove the match file?")); }
+- (NSString *)removeTitle { return (SGL(@"settings.dj.match.remove_title", @"Remove the Match File?")); }
 - (NSString *)removeMessage { return [NSString stringWithFormat:SGL(@"settings.dj.match.remove_message", @"It frees %@. Until you download it again, the DJ picks songs as before."), self.store.sizeText]; }
 - (NSString *)othersName { return SGL(@"settings.dj.match.remove_other", @"Remove the other match file"); }
-- (NSString *)othersTitle { return (SGL(@"settings.dj.match.remove_other_title", @"Remove the other match file?")); }
+- (NSString *)othersTitle { return (SGL(@"settings.dj.match.remove_other_title", @"Remove the Other Match File?")); }
 - (NSString *)othersMessage {
     return [NSString stringWithFormat:SGL(@"settings.dj.match.remove_other_message", @"The DJ uses only the chosen match file. Removing the other one frees %@, and choosing it again downloads it again."), SGModelBytes(self.store.otherBytes)];
 }

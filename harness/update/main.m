@@ -161,7 +161,8 @@ static UIViewController *plainScreen(void) {
     }
     BOOL community = [arguments containsObject:@"community"];
     BOOL installer = [arguments containsObject:@"installer"];
-    if (community || installer || [arguments containsObject:@"footers"] || [arguments containsObject:@"background-check"]) {
+    BOOL layoutCheck = [arguments containsObject:@"layout-check"];
+    if (community || installer || layoutCheck || [arguments containsObject:@"footers"] || [arguments containsObject:@"background-check"]) {
         // Fresh cached releases keep SGUpdatePage's normal check offline, over what the launch arguments set.
         NSMutableDictionary *domain = [[NSUserDefaults.standardUserDefaults volatileDomainForName:NSArgumentDomain] mutableCopy];
         [domain addEntriesFromDictionary:@{
@@ -186,12 +187,13 @@ static UIViewController *plainScreen(void) {
             exit(0);
         }
         UITableView *table = page.tableView;
-        if (community || installer) {
+        if (community || installer || layoutCheck) {
             self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
             self.window.traitOverrides.displayScale = 2;
             self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:page];
             [self.window makeKeyAndVisible];
             if (installer) checkInstaller(table);
+            else if (layoutCheck) checkSettingsCardLayout(table);
             else checkCommunityOnScreen(table);
             return YES;
         }

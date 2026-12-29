@@ -147,12 +147,12 @@ NSNotificationName const SGSponsorBlockSegmentsDidChangeNotification = @"SGSpons
     NSMutableDictionary<NSString *, NSArray<SGSponsorBlockSegment *> *> *_cache;
     NSMutableDictionary<NSString *, NSMutableSet<NSString *> *> *_handled;
     NSMutableArray<NSString *> *_recent;
-    BOOL _fetching;
+    BOOL _requestedThisVisit;
     NSString *_episode;
     NSUInteger _visit, _undoTicket, _promptTicket, _wakeTicket;
     dispatch_block_t _cancelWake;
     BOOL _enabled;
-    double _seekTarget, _seekExpected, _seekStamp, _seekIssued;
+    double _seekTarget, _seekIssued;
     BOOL _forwardSeek;
 }
 
@@ -207,7 +207,7 @@ NSNotificationName const SGSponsorBlockSegmentsDidChangeNotification = @"SGSpons
 
 - (void)dealloc { if (_cancelWake) _cancelWake(); }
 
-- (BOOL)acceptReading:(SGSponsorBlockReading)s report:(BOOL)report {
+- (BOOL)acceptReading:(SGSponsorBlockReading)s report:(BOOL)report duration:(double)duration {
     if (!isfinite(s.position) || s.position < 0 || !isfinite(s.timestamp) ||
         s.timestamp < _acceptedTimestamp || s.timestamp <= _seekIssued) return NO;
     double now = _now();
@@ -216,7 +216,7 @@ NSNotificationName const SGSponsorBlockSegmentsDidChangeNotification = @"SGSpons
     double trimmed = _trimmedSeconds ? _trimmedSeconds() : 0;
     BOOL jump = fabs(s.position - expected - (trimmed - _lastTrimmed)) > kSeekDiscontinuitySeconds;
     if (isfinite(_seekTarget)) {
-        double landing = _seekExpected + (_playing ? (now - _seekStamp) * _previousRate : 0);
+        double landing = _seekTarget + (_playing ? (now - _seekIssued) * _previousRate : 0);
         BOOL near = fabs(s.position - landing) <= kSeekDiscontinuitySeconds ||
             (now - _seekIssued <= kUndoSettlementSeconds && fabs(s.position - _seekTarget) <= kSeekDiscontinuitySeconds);
         BOOL landed = near && (!_forwardSeek || s.position >= _seekTarget - kSeekPaddingSeconds);
@@ -229,14 +229,14 @@ NSNotificationName const SGSponsorBlockSegmentsDidChangeNotification = @"SGSpons
     if (jump || resume) _manualEntry = jump ? s.position : nextafter(s.position, -INFINITY);
     _lastPosition = s.position; _acceptedTimestamp = s.timestamp; _stamp = now;
     _lastTrimmed = trimmed;
-    _playing = s.playing && _episodeDuration > 0;
+    _playing = s.playing && duration > 0;
     _previousRate = isfinite(s.rate) && s.rate > 0 ? s.rate : 0;
     return YES;
 }
 
 - (BOOL)readCurrent {
     SGSponsorBlockReading reading;
-    return _enabled && _episode && _readLive && _readLive(_episode, &reading) && [self acceptReading:reading report:NO];
+    return _enabled && _episode && _readLive && _readLive(_episode, &reading) && [self acceptReading:reading report:NO duration:_episodeDuration];
 }
 
 - (void)armNext {
@@ -284,9 +284,9 @@ NSNotificationName const SGSponsorBlockSegmentsDidChangeNotification = @"SGSpons
 
 - (void)prepareSeek:(double)target {
     [self cancelWake];
-    _seekIssued = _seekStamp = _now();
+    _seekIssued = _now();
     _forwardSeek = target > _lastPosition;
-    _seekTarget = _seekExpected = target;
+    _seekTarget = target;
     _manualEntry = NAN;
 }
 
@@ -385,52 +385,51 @@ NSNotificationName const SGSponsorBlockSegmentsDidChangeNotification = @"SGSpons
     [_cache removeObjectForKey:episode];
     if ([_episode isEqual:episode]) {
         _visit++;
-        _fetching = NO;
+        _requestedThisVisit = NO;
     }
 }
 
 - (void)observeURI:(NSString *)uri position:(double)position duration:(double)duration
           playing:(BOOL)playing enabled:(BOOL)enabled {
-    [self cancelWake];
     NSString *episode = SGSponsorBlockEpisodeID(uri);
     BOOL changed = (![_episode isEqual:episode] && (_episode || episode)) || _enabled != enabled;
     if (changed) {
+        [self cancelWake];
         _episode = episode;
         _allowed = [NSMutableSet set];
-        _visit++; _undoTicket++; _fetching = NO;
+        _visit++; _undoTicket++; _requestedThisVisit = NO;
         _seekTarget = _seekIssued = _lastPosition = _manualEntry = _acceptedTimestamp = NAN;
         _playing = NO;
         if (episode && enabled) [self touchEpisode:episode];
     }
     _enabled = enabled;
     duration = enabled && episode && isfinite(duration) && duration > 0 ? duration : 0;
-    if (changed || duration != _episodeDuration) [self publishDuration:duration identityChanged:changed];
+    if (changed) [self publishDuration:duration identityChanged:YES];
     if (!enabled || !episode || !_categories.count) return;
 
-    if (isfinite(_seekTarget)) {
-        double now = _now();
-        if (_playing) _seekExpected += (now - _seekStamp) * _previousRate;
-        _seekStamp = now;
+    BOOL accepted = [self acceptReading:(SGSponsorBlockReading){position, _reportTimestamp, _playbackRate, playing}
+                                report:YES duration:duration];
+    if (!changed && !accepted) return;
+    if (accepted) {
+        if (!changed) [self cancelWake];
+        if (duration != _episodeDuration) [self publishDuration:duration identityChanged:NO];
+        if (!_playing) _prompt = nil;
     }
-    BOOL accepted = [self acceptReading:(SGSponsorBlockReading){position, _reportTimestamp, _playbackRate, playing} report:YES];
-    if (!playing || !duration) { _playing = NO; _prompt = nil; }
     if (_cache[episode]) {
         // A queued report can reset the deadline, but cannot issue an action
-        // against a different (or newer) live player state. One it rejects still
-        // re-arms from the last accepted anchor, since this call cancelled the wake.
-        if (playing && duration && (accepted || isfinite(_seekTarget)) &&
+        // against a different (or newer) live player state.
+        if (accepted && _playing &&
             (_automatic.count || _asks.count) && [self readCurrent]) [self reconcile:_lastPosition];
         else [self armNext];
         return;
     }
-    if (_fetching) return;
-    _fetching = YES;
+    if (_requestedThisVisit) return;
+    _requestedThisVisit = YES;
     NSUInteger visit = _visit;
     __weak typeof(self) weakSelf = self;
     _fetch(episode, _categories, ^(NSArray<SGSponsorBlockSegment *> *segments) {
         typeof(self) self = weakSelf;
         if (!self || self->_visit != visit) return;
-        self->_fetching = NO;
         NSArray<SGSponsorBlockSegment *> *saved = self->_cache[episode];
         if (saved && !segments) return;
         if (saved && saved.count == segments.count) {
@@ -444,8 +443,8 @@ NSNotificationName const SGSponsorBlockSegmentsDidChangeNotification = @"SGSpons
             }
             if (unchanged) return;
         }
-        self->_cache[episode] = segments ?: @[];
-        if (!segments) SGLog(@"SponsorBlock: request failed for this episode");
+        if (segments) self->_cache[episode] = segments;
+        else SGLog(@"SponsorBlock: request failed for this episode");
         [self publishDuration:self->_episodeDuration identityChanged:NO];
         if (self->_playing && [self readCurrent]) [self reconcile:self->_lastPosition];
     });

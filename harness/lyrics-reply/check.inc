@@ -80,6 +80,51 @@ static void checkReplyKind(SGLyricsTaskKind kind, BOOL expired) {
     [f restore];
 }
 
+static void checkPreviewPage(SGLyricsTypes allowed, BOOL foundWords) {
+    SGLyricsTypes previous = SGLyricsSourceTypes(@"lrclib");
+    SGLyricsSetSourceTypes(@"lrclib", allowed);
+    RefinementFixture *f = RefinementFixture.new;
+    f.track = fixtureTrackID();
+    f.preferWords = YES;
+    SGLyricsProvider *provider = SGLyricsProviderFor(@"lrclib");
+    SGLyricsAsk hold = provider.ask;
+    __block void (^preview)(SGLyricsResult *);
+    provider.ask = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *)) {
+        preview = query.soFar;
+        hold(query, done);
+    };
+    [f launch:1 keys:@[@"lrclib"] retireOnDelivery:NO];
+    HarnessDelegate *delegate = HarnessDelegate.new;
+    HarnessTask *task = HarnessTask.new;
+    NSURL *url = [NSURL URLWithString:[@"https://spclient.wg.spotify.com/color-lyrics/v2/track/" stringByAppendingString:f.track]];
+    task.currentRequest = task.originalRequest = [NSURLRequest requestWithURL:url];
+    SGLyricsTaskState *state = classify((id)task, [[NSHTTPURLResponse alloc] initWithURL:url statusCode:200 HTTPVersion:@"HTTP/2" headerFields:nil]);
+    __block NSUInteger ends = 0;
+    finishSpotify(delegate, nil, (id)task, state, pageBody(madeUpLyrics(@"Native", SGKaraokeTimingNone), nil), nil,
+                  ^(NSError *error) { CHECK(!error); ends++; });
+    drainReplies();
+    CHECK(preview);
+    SGLyricsResult *exact = madeUpLyrics(@"Exact", SGKaraokeTimingLine);
+    preview(exact);
+    if (allowed == SGLyricsTypesWords) {
+        drainReplies();
+        CHECK(!SGKaraokeInstalledLines(f.track).count);
+    } else pumpUntil(^BOOL { return [firstText(f.track) isEqual:@"Exact"]; });
+    CHECK(!ends && !delegate.deliveries && !f.deliveries);
+    [f reply:@"lrclib" track:f.track result:foundWords ? wordSheet(@"Finer") : exact failed:NO];
+    pumpUntil(^BOOL { return ends && (!foundWords || [firstText(f.track) isEqual:@"Finer"]); });
+    CHECK(ends == 1 && delegate.deliveries == 1 && f.deliveries == 1);
+    CHECK([SGKaraokeLineText(SGKaraokeLinesFromBody(delegate.lastBody).firstObject) isEqual:foundWords ? @"Finer" : @"Native"]);
+    if (!foundWords) {
+        NSArray *display = nil;
+        SGLyricsResolveAnswer(f.track, &display, NULL);
+        CHECK(!f.delivery && ![firstText(f.track) isEqual:@"Exact"]);
+        CHECK(![SGKaraokeLineText(display.firstObject) isEqual:@"Exact"]);
+    }
+    [f restore];
+    SGLyricsSetSourceTypes(@"lrclib", previous);
+}
+
 static void checkSlowPage(BOOL synced) {
     RefinementFixture *f = RefinementFixture.new;
     f.track = fixtureTrackID();
@@ -89,9 +134,29 @@ static void checkSlowPage(BOOL synced) {
     NSURL *url = [NSURL URLWithString:[@"https://spclient.wg.spotify.com/color-lyrics/v2/track/" stringByAppendingString:f.track]];
     task.currentRequest = task.originalRequest = [NSURLRequest requestWithURL:url];
     SGLyricsTaskState *state = classify((id)task, [[NSHTTPURLResponse alloc] initWithURL:url statusCode:200 HTTPVersion:@"HTTP/2" headerFields:nil]);
-    state.receivedAt -= 4;
     NSData *body = pageBody(madeUpLyrics(@"Native", synced ? SGKaraokeTimingLine : SGKaraokeTimingNone), nil);
     __block NSUInteger ends = 0;
+    if (synced) {
+        // Before the 3 s page hold elapses, our own views get Spotify's timed lines at once while the page waits.
+        finishSpotify(delegate, nil, (id)task, state, body, nil, ^(NSError *error) { CHECK(!error); ends++; });
+        drainReplies();
+        CHECK(!ends && [firstText(f.track) isEqual:@"Native"] && [SGLyricsCreditFor(f.track) isEqual:@"Spotify"]);
+        [f reply:@"amll" track:f.track result:wordSheet(@"Finer") failed:NO];
+        pumpUntil(^BOOL { return ends && [firstText(f.track) isEqual:@"Finer"]; });
+        CHECK(ends == 1 && delegate.deliveries == 1);
+        CHECK([SGKaraokeLineText(SGKaraokeLinesFromBody(delegate.lastBody).firstObject) isEqual:@"Finer"]);
+        [f restore];
+        f = RefinementFixture.new;
+        f.track = fixtureTrackID();
+        [f launch:0 keys:@[@"amll"] retireOnDelivery:NO];
+        delegate = HarnessDelegate.new;
+        task = HarnessTask.new;
+        url = [NSURL URLWithString:[@"https://spclient.wg.spotify.com/color-lyrics/v2/track/" stringByAppendingString:f.track]];
+        task.currentRequest = task.originalRequest = [NSURLRequest requestWithURL:url];
+        state = classify((id)task, [[NSHTTPURLResponse alloc] initWithURL:url statusCode:200 HTTPVersion:@"HTTP/2" headerFields:nil]);
+        ends = 0;
+    }
+    state.receivedAt -= 4;
     finishSpotify(delegate, nil, (id)task, state, body, nil, ^(NSError *error) { CHECK(!error); ends++; });
     if (synced) pumpUntil(^BOOL { return ends != 0; });
     else drainReplies();
@@ -118,6 +183,9 @@ static void checkAlternateCopy(void) {
 }
 
 static void checkWordReplies(void) {
+    checkPreviewPage(SGLyricsTypesAny, YES);
+    checkPreviewPage(SGLyricsTypesWords, NO);
+    checkPreviewPage(SGLyricsTypesWords, YES);
     checkAlternateCopy();
     checkSlowPage(YES);
     checkSlowPage(NO);

@@ -20,10 +20,6 @@ static const NSTimeInterval kNudgeOut = 0.12;
 // The row's wash, inset from the cell's edges so its corners show.
 static const CGFloat kRowInsetX = 8, kRowInsetY = 2, kRowRadius = 10;
 
-@interface SGRThemePalette (Press)
-- (UIColor *)pressInkWithAlpha:(CGFloat)alpha;
-@end
-
 static UIColor *pressInk(NSString *page, CGFloat alpha) {
     return [SGRThemeForPage(page) pressInkWithAlpha:alpha] ?: [SGRPrimary() colorWithAlphaComponent:alpha];
 }

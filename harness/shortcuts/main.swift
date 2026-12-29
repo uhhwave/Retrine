@@ -45,9 +45,13 @@ struct Harness {
         check(SGHarnessLastAction == "timer:album", "end of album posts \(String(describing: SGHarnessLastAction))")
 
         do {
-            _ = try await SGPlayQueuedTrackIntent("spotify:track:a").perform()
+            _ = try await SGPlayQueuedTrackIntent("spotify:track:a", offset: 2).perform()
+            check(SGHarnessQueueOffset == 2, "duplicate queue occurrence survives a cold launch")
             _ = try await SGLiveActivityActionIntent("toggle").perform()
             check(SGHarnessCardDone.isEqual(to: ["spotify:track:a", "toggle"]), "queue and control taps survive a cold launch")
+            _ = try await SGPlayQueuedTrackIntent("spotify:track:a").perform()
+            check(SGHarnessQueueOffset == nil && SGHarnessCardDone.lastObject as? String == "spotify:track:a",
+                  "legacy queue taps carry just the URI")
             SGHarnessCardDone.removeAllObjects()
             let (pending, signal) = AsyncStream<Void>.makeStream()
             SGHarnessCardPending = { signal.yield(()) }

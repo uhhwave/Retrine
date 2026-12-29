@@ -81,7 +81,8 @@ static NSURL *staged;
 static dispatch_block_t completeDelivery;
 static NSUInteger metadataChecks;
 
-NSURL *SGUpdaterStage(NSString *version, NSURL *ipa, NSString *bundle, BOOL extensions, BOOL widgets, NSURL *work, NSProgress *progress) {
+NSURL *SGUpdaterStage(NSString *version, NSURL *ipa, NSString *expectedSpotifyVersion, NSString *bundle, BOOL extensions,
+                      BOOL widgets, NSURL *work, NSProgress *progress) {
     HARNESS_CHECK(!NSThread.isMainThread && !ipa && extensions && widgets == (installCase >= AcceptLoss));
     HARNESS_CHECK([version isEqual:@"1.0.0-beta.35"] && [bundle isEqual:@"com.vojta.updateharness"]);
     SGUpdateRelease *release = SGUpdateNewestRelease();
@@ -115,10 +116,10 @@ NSURL *SGUpdaterStage(NSString *version, NSURL *ipa, NSString *bundle, BOOL exte
     return [work URLByAppendingPathComponent:@"Payload/Test.app"];
 }
 
-NSString *SGUpdaterIPAVersion(NSURL *ipa) { return nil; }
+NSString *SGUpdaterIPAVersion(NSURL *ipa, NSProgress *progress) { return nil; }
 
-BOOL SGUpdaterSign(NSURL *app, NSData *p12, NSString *password, NSData *profile, NSString *bundle, BOOL extensions) {
-    HARNESS_CHECK(installCase >= DeclineLoss && !NSThread.isMainThread && extensions);
+BOOL SGUpdaterSign(NSURL *app, NSData *p12, NSString *password, NSData *profile, NSString *bundle, BOOL extensions, NSProgress *progress) {
+    HARNESS_CHECK(installCase >= DeclineLoss && !NSThread.isMainThread && extensions && progress && !progress.cancelled);
     return YES;
 }
 
@@ -300,6 +301,208 @@ static void checkNotes(UIViewController *stack, UITableViewCell *cell, UISlider 
                 return slider.enabled && !stack.presentedViewController && visibleNote(cell, @"Could not read the file");
             }, ^{ exerciseImport(cell, slider, InvalidPair); });
         }];
+    });
+}
+
+static void relayoutSettingsCard(UITableView *table, UITableViewCell *cell, CGFloat width) {
+    UIWindow *window = table.window;
+    window.frame = CGRectMake(0, 0, width, 844);
+    [window setNeedsLayout];
+    [window layoutIfNeeded];
+    [UIView performWithoutAnimation:^{
+        [table performBatchUpdates:nil completion:nil];
+    }];
+    [table layoutIfNeeded];
+    [cell setNeedsLayout];
+    [cell layoutIfNeeded];
+}
+
+static NSArray<NSString *> *wrappedLines(UILabel *label) {
+    if (!label.text.length || CGRectGetWidth(label.bounds) <= 0) return @[];
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.lineBreakMode = label.lineBreakMode;
+    style.lineBreakStrategy = label.lineBreakStrategy;
+    NSTextStorage *storage = [[NSTextStorage alloc] initWithString:label.text attributes:@{
+        NSFontAttributeName: label.font,
+        NSParagraphStyleAttributeName: style,
+    }];
+    NSLayoutManager *manager = [NSLayoutManager new];
+    NSTextContainer *container = [[NSTextContainer alloc] initWithSize:CGSizeMake(CGRectGetWidth(label.bounds), CGFLOAT_MAX)];
+    container.lineFragmentPadding = 0;
+    container.maximumNumberOfLines = (NSUInteger)label.numberOfLines;
+    [manager addTextContainer:container];
+    [storage addLayoutManager:manager];
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    NSUInteger index = 0, count = manager.numberOfGlyphs;
+    while (index < count) {
+        NSRange glyphRange = NSMakeRange(0, 0);
+        [manager lineFragmentUsedRectForGlyphAtIndex:index effectiveRange:&glyphRange];
+        NSRange charRange = [manager characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL];
+        [lines addObject:[label.text substringWithRange:charRange]];
+        index = NSMaxRange(glyphRange);
+    }
+    return lines;
+}
+
+static UIStackView *choiceRowStack(UIButton *button) {
+    UIStackView *row = (UIStackView *)SGFirstView(button, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIStackView.class] && ((UIStackView *)v).arrangedSubviews.count == 3;
+    });
+    HARNESS_CHECK(row && row.arrangedSubviews.count == 3);
+    return row;
+}
+
+static void checkChoiceRow(UIButton *button, CGFloat minValueShare, NSUInteger maxLines, NSString *intactToken, BOOL expectWarning) {
+    UIStackView *row = choiceRowStack(button);
+    UIImageView *icon = (UIImageView *)row.arrangedSubviews[0];
+    UIView *pair = row.arrangedSubviews[1];
+    UIImageView *end = (UIImageView *)row.arrangedSubviews[2];
+    HARNESS_CHECK([icon isKindOfClass:UIImageView.class] && pair && [end isKindOfClass:UIImageView.class]);
+    HARNESS_CHECK(pair.subviews.count == 2);
+    UIStackView *labels = (UIStackView *)pair.subviews[0];
+    UILabel *value = (UILabel *)pair.subviews[1];
+    HARNESS_CHECK([labels isKindOfClass:UIStackView.class] && [value isKindOfClass:UILabel.class]);
+    UILabel *name = (UILabel *)labels.arrangedSubviews.firstObject;
+    UILabel *warning = labels.arrangedSubviews.count > 1 ? (UILabel *)labels.arrangedSubviews[1] : nil;
+    HARNESS_CHECK([name isKindOfClass:UILabel.class]);
+
+    // Chevron keeps its compact intrinsic bounds and aspect ratio without stretching.
+    HARNESS_CHECK(end.image != nil && end.contentMode == UIViewContentModeScaleAspectFit);
+    CGSize imgSize = end.image.size;
+    CGSize endSize = end.bounds.size;
+    HARNESS_CHECK(imgSize.width > 0 && imgSize.height > 0 && endSize.width > 0 && endSize.height > 0);
+    HARNESS_CHECK(fabs(endSize.width - imgSize.width) <= 1.5 && fabs(endSize.height - imgSize.height) <= 1.5);
+    HARNESS_CHECK(endSize.width <= 16 && endSize.height <= 20);
+    CGFloat imgAspect = imgSize.width / imgSize.height;
+    CGFloat viewAspect = endSize.width / endSize.height;
+    HARNESS_CHECK(fabs(viewAspect - imgAspect) / imgAspect <= 0.12);
+
+    CGRect rowRect = row.bounds;
+    CGRect iconRect = [icon convertRect:icon.bounds toView:row];
+    CGRect labelsRect = [labels convertRect:labels.bounds toView:row];
+    CGRect valueRect = [value convertRect:value.bounds toView:row];
+    CGRect endRect = [end convertRect:end.bounds toView:row];
+    HARNESS_CHECK(CGRectGetWidth(rowRect) > 0 && CGRectGetHeight(rowRect) >= 51.5);
+    HARNESS_CHECK(fabs(CGRectGetWidth(iconRect) - 20) <= 0.5);
+    HARNESS_CHECK(CGRectGetMinX(iconRect) >= -0.5 && CGRectGetMaxX(endRect) <= CGRectGetWidth(rowRect) + 0.5);
+    HARNESS_CHECK(CGRectGetMinY(labelsRect) >= -0.5 && CGRectGetMaxY(labelsRect) <= CGRectGetHeight(rowRect) + 0.5);
+    HARNESS_CHECK(CGRectGetMinY(valueRect) >= -0.5 && CGRectGetMaxY(valueRect) <= CGRectGetHeight(rowRect) + 0.5);
+    HARNESS_CHECK(CGRectGetMaxX(iconRect) <= CGRectGetMinX(labelsRect) + 0.5);
+    HARNESS_CHECK(CGRectGetMaxX(labelsRect) <= CGRectGetMinX(valueRect) + 0.5);
+    HARNESS_CHECK(CGRectGetMaxX(valueRect) <= CGRectGetMinX(endRect) + 0.5);
+
+    // Title hugs tightly when no warning is shown, and stays capped at 48% of pair width.
+    HARNESS_CHECK(CGRectGetWidth(labelsRect) <= CGRectGetWidth(pair.bounds) * 0.48 + 1.0);
+    if (!expectWarning) {
+        CGFloat naturalNameWidth = ceil([name sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)].width);
+        if (CGRectGetWidth(labelsRect) > naturalNameWidth + 4.0)
+            HARNESS_FAIL(@"labelsW=%.1f > naturalNameW+4=%.1f (rowW=%.1f pairW=%.1f valueW=%.1f endW=%.1f) on %@",
+                         CGRectGetWidth(labelsRect), naturalNameWidth + 4.0, CGRectGetWidth(rowRect),
+                         CGRectGetWidth(pair.bounds), CGRectGetWidth(valueRect), CGRectGetWidth(endRect),
+                         button.accessibilityLabel);
+    } else {
+        HARNESS_CHECK(warning && !warning.hidden && warning.text.length > 0);
+        CGRect warnRect = [warning convertRect:warning.bounds toView:row];
+        CGSize warnNeeded = [warning sizeThatFits:CGSizeMake(CGRectGetWidth(warnRect), CGFLOAT_MAX)];
+        HARNESS_CHECK(CGRectGetHeight(warnRect) + 1.0 >= warnNeeded.height);
+        HARNESS_CHECK(CGRectGetMaxX(warnRect) <= CGRectGetMinX(valueRect) + 0.5);
+    }
+
+    // Value expands into available width, renders unclipped, and avoids excessive wrapping.
+    if (CGRectGetWidth(valueRect) < CGRectGetWidth(rowRect) * minValueShare)
+        HARNESS_FAIL(@"valueW=%.1f < %.2f*rowW=%.1f (labelsW=%.1f endW=%.1f) on %@",
+                     CGRectGetWidth(valueRect), minValueShare, CGRectGetWidth(rowRect) * minValueShare,
+                     CGRectGetWidth(labelsRect), CGRectGetWidth(endRect), button.accessibilityLabel);
+    CGSize valueNeeded = [value sizeThatFits:CGSizeMake(CGRectGetWidth(valueRect), CGFLOAT_MAX)];
+    HARNESS_CHECK(CGRectGetHeight(valueRect) + 1.0 >= valueNeeded.height);
+    NSArray<NSString *> *lines = wrappedLines(value);
+    if (lines.count < 1 || lines.count > maxLines)
+        HARNESS_FAIL(@"lines=%lu > maxLines=%lu (valueW=%.1f text='%@') on %@",
+                     (unsigned long)lines.count, (unsigned long)maxLines, CGRectGetWidth(valueRect),
+                     value.text, button.accessibilityLabel);
+    if (intactToken.length) {
+        BOOL foundIntact = NO;
+        for (NSString *line in lines) {
+            if ([line containsString:intactToken]) { foundIntact = YES; break; }
+        }
+        if (!foundIntact)
+            HARNESS_FAIL(@"token '%@' split across lines %@ (valueW=%.1f) on %@",
+                         intactToken, lines, CGRectGetWidth(valueRect), button.accessibilityLabel);
+    }
+}
+
+static void checkSettingsCardLayout(UITableView *table) {
+    BOOL korean = [NSUserDefaults.standardUserDefaults integerForKey:SGKeyLanguage] == 2;
+    HarnessWhen(@"visible Updates page for layout check", ^BOOL {
+        return table.window.windowScene && table.window.windowScene.activationState == UISceneActivationStateForegroundActive;
+    }, ^{
+        NSIndexPath *path = [NSIndexPath indexPathForRow:0 inSection:0];
+        [table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionTop animated:NO];
+        [table layoutIfNeeded];
+        UITableViewCell *cell = [table cellForRowAtIndexPath:path];
+        HARNESS_CHECK(cell.window && cell.traitCollection.displayScale == 2);
+        UIButton *certificate = control(cell, korean ? @"인증서" : @"Certificate");
+        UIButton *spotify = control(cell, @"Spotify");
+        UIButton *bundle = control(cell, korean ? @"번들 ID" : @"Bundle ID");
+        HARNESS_CHECK(certificate && spotify && bundle);
+
+        UIStackView *certRow = choiceRowStack(certificate);
+        UIView *certPair = certRow.arrangedSubviews[1];
+        UIStackView *certLabels = (UIStackView *)certPair.subviews[0];
+        HARNESS_CHECK(certLabels.arrangedSubviews.count == 2);
+        UILabel *certValue = (UILabel *)certPair.subviews[1];
+        UILabel *certWarning = (UILabel *)certLabels.arrangedSubviews[1];
+        UILabel *bundleValue = (UILabel *)choiceRowStack(bundle).arrangedSubviews[1].subviews[1];
+        UILabel *spotifyValue = (UILabel *)choiceRowStack(spotify).arrangedSubviews[1].subviews[1];
+
+        NSString *guidance = korean ? @".p12 및 해당 .mobileprovision 파일을 선택하세요"
+                                    : @"Choose a .p12 and its .mobileprovision file";
+        HARNESS_CHECK([certValue.text isEqualToString:guidance]);
+        bundleValue.text = @"net.dusk122.hercules29";
+        spotifyValue.text = @"9.0.48";
+
+        const CGFloat widths[] = {375, 390, 430};
+        for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
+            CGFloat width = widths[i];
+            relayoutSettingsCard(table, cell, width);
+            checkChoiceRow(certificate, korean ? 0.60 : 0.52, width <= 375 ? 3 : 2, @".mobileprovision", NO);
+            checkChoiceRow(spotify, 0.55, 1, @"9.0.48", NO);
+            checkChoiceRow(bundle, korean ? 0.58 : 0.53, 1, @"net.dusk122.hercules29", NO);
+
+            if (width == 390) {
+                const char *shot = getenv("UPDATE_LAYOUT_SHOT");
+                if (shot && *shot) {
+                    NSString *dest = [NSString stringWithUTF8String:shot];
+                    if (![dest.lowercaseString hasSuffix:@".png"])
+                        dest = [dest stringByAppendingFormat:@"-%@.png", korean ? @"ko" : @"en"];
+                    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+                    format.scale = 2;
+                    format.opaque = YES;
+                    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:cell.bounds.size format:format];
+                    NSData *png = [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                        [cell drawViewHierarchyInRect:cell.bounds afterScreenUpdates:YES];
+                    }];
+                    HARNESS_CHECK([png writeToFile:dest atomically:YES]);
+                }
+            }
+        }
+
+        // With _warning visible (both compact and long warning strings), labels stay bounded and never crush value.
+        certValue.text = @"Test Team · 2026. 12. 31.";
+        certWarning.hidden = NO;
+        NSArray<NSString *> *warnings = korean
+            ? @[@"위젯이 유지되지 않습니다", @"이번 설치에는 Spotify 위젯이 포함되지 않습니다."]
+            : @[@"Widgets will not be preserved", @"This installation will not include the Spotify widget."];
+        for (NSString *warningText in warnings) {
+            certWarning.text = warningText;
+            for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
+                relayoutSettingsCard(table, cell, widths[i]);
+                checkChoiceRow(certificate, 0.38, 2, nil, YES);
+            }
+        }
+
+        fputs("PASS installer settings card layout\n", stderr);
+        exit(0);
     });
 }
 

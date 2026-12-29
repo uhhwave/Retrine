@@ -28,6 +28,7 @@ static SGRPlayerMotionRecoveryStep answer(SGRPlayerMotionRecovery *recovery, BOO
 @public
     SGRPlayerMotionRecovery recovery;
 }
+@property (nonatomic, readonly) BOOL fullWidth;
 - (void)handover;
 - (void)retireDecoder;
 @end
@@ -46,7 +47,7 @@ static SGRPlayerBackgroundKind SGRPlayerBackground(void) { return background; }
 static BOOL videoShowing(void) { return NO; }
 static BOOL motionOk = YES, stillOn = NO;
 static BOOL motionAllowed(void) { return motionOk; }
-static BOOL consumerOnScreen = YES, sg_coverClaimSuspended;
+static BOOL consumerOnScreen = YES, sg_coverClaimSuspended, sg_walking;
 static BOOL consumerVisible(void) { return consumerOnScreen; }
 static BOOL seen(SGRPlayerMotionView *view) { return YES; }
 static BOOL brieflyUnseen(void) { return NO; }
@@ -82,6 +83,11 @@ static void SGRPlayerHoldField(void) {}
 static BOOL coverWanted(void) { return !sg_motion && !SGRPlayerWantsStill(); }
 typedef NS_ENUM(NSInteger, SGRCoverMaskUpdate) { SGRCoverLayout };
 static void setCoverShown(BOOL shown, SGRCoverMaskUpdate update) {}
+static BOOL SGRPlayerCoverFills(void) { return NO; }
+static void SGRPlayerMotionFollowCover(void) {}
+static BOOL fullWidthWanted(void) { return NO; }
+static id fullWidthCover(void) { return nil; }
+static void restFullWidth(void) { if (sg_motion) clear(YES); }
 
 static BOOL showStill(void) {
     stillCalls++;

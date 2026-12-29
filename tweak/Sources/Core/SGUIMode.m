@@ -10,10 +10,9 @@ BOOL SGRedesignAvailable(void) {
 
 static NSString *const kStarting = SGKeyRedesignStarting;
 static const NSTimeInterval kStarted = 15;
-static BOOL sg_fellBack;
 
 BOOL SGRedesignFellBack(void) {
-    return sg_fellBack;
+    return SGFlag(SGKeyRedesignFellBack, NO) && !SGRedesignedUIStored();
 }
 
 // Below iOS 26 a launch with the redesign leaves a mark that the main queue takes off once it has run
@@ -21,19 +20,8 @@ BOOL SGRedesignFellBack(void) {
 // launch that hung (the watchdog of #37) gets to neither, so the next one finds the mark and starts
 // native. ponytail: a force quit from the switcher in the first 15 s, with Spotify still in front until
 // then, counts as a hang; a hang later on is not caught.
-static BOOL startsUntested(void) {
+static void markStart(void) {
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
-    id previous = [store objectForKey:kStarting];
-    if (previous) {
-        [store removeObjectForKey:kStarting];
-        SGSetEnabled(SGKeyRedesign, NO);
-        SGSetEnabled(SGKeyRedesignUntested, NO);
-        if (![store synchronize]) SGLog(@"ui: could not persist native recovery");
-        sg_fellBack = YES;
-        SGLog(@"ui: untested launch stopped at %@; recovering to Native",
-              [previous isKindOfClass:NSString.class] ? previous : @"loaded");
-        return NO;
-    }
     [store setObject:@"loaded" forKey:kStarting];
     // The watchdog can kill this opt-in launch before an asynchronous defaults flush.
     if (![store synchronize]) SGLog(@"ui: could not persist the untested launch marker");
@@ -62,6 +50,37 @@ static BOOL startsUntested(void) {
         }]];
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kStarted * NSEC_PER_SEC)), dispatch_get_main_queue(), finish);
+}
+
+// iOS may prewarm Spotify: it makes the process, loads the libraries, and either goes on with the launch much later or ends
+// the process, which is no hang (UIKit, "About the app launch sequence"). Such a launch gets its mark, and its 15 s, as
+// the main run loop starts. Without ActivePrewarm=1 the mark is made at once.
+static void markStartOnceGoing(void) {
+    if (![NSProcessInfo.processInfo.environment[@"ActivePrewarm"] isEqualToString:@"1"]) {
+        markStart();
+        return;
+    }
+    CFRunLoopObserverRef going = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopEntry, false, 0, ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+        markStart();
+    });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), going, kCFRunLoopCommonModes);
+    CFRelease(going);
+}
+
+static BOOL startsUntested(void) {
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    id previous = [store objectForKey:kStarting];
+    if (previous) {
+        [store removeObjectForKey:kStarting];
+        SGSetEnabled(SGKeyRedesign, NO);
+        SGSetEnabled(SGKeyRedesignUntested, NO);
+        SGSetEnabled(SGKeyRedesignFellBack, YES);
+        if (![store synchronize]) SGLog(@"ui: could not persist native recovery");
+        SGLog(@"ui: untested launch stopped at %@; recovering to Native",
+              [previous isKindOfClass:NSString.class] ? previous : @"loaded");
+        return NO;
+    }
+    markStartOnceGoing();
     return YES;
 }
 

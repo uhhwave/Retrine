@@ -22,6 +22,7 @@ static NSMutableArray<NSString *> *nativeHolds;
 @interface SGRCreatorReleaseFixture : NSObject
 + (UIView *)releaseRow:(NSString *)album downloaded:(BOOL)downloaded in:(UICollectionViewCell *)cell;
 + (UIView *)trackRow:(NSString *)track in:(UICollectionViewCell *)cell;
++ (UIView *)popularFooter:(NSInteger)rank in:(UICollectionViewCell *)cell;
 + (UIView *)legacyReleaseRow:(NSString *)album in:(UICollectionViewCell *)cell;
 @end
 

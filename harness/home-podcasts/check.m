@@ -6,6 +6,8 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRMotionBudget.h"
+#import "Settings/SGPageTheme.h"
+#import "Shared/AppBackground/SGAppBackgroundStore.h"
 #import "Home.h"
 
 #import "../reduce-motion-fixture.h"
@@ -31,6 +33,27 @@ static NSUInteger sg_checks;
 #define CHECK(condition) do { sg_checks++; HARNESS_CHECK(condition); } while (0)
 
 static NSUserDefaults *defaults(void) { return NSUserDefaults.standardUserDefaults; }
+
+NSNotificationName const SGAppBackgroundChanged = @"fixture.background";
+NSNotificationName const SGRAccentDidChangeNotification = @"fixture.accent";
+
+@interface SGRHomeShortcutTileButton : UIControl
+- (instancetype)initWithShortcut:(NSDictionary *)shortcut compact:(BOOL)compact;
+- (void)applyPalette;
+- (CGFloat)preferredPillWidth;
+@end
+@implementation SGRHomeShortcutTileButton
+- (instancetype)initWithShortcut:(NSDictionary *)shortcut compact:(BOOL)compact {
+    if (!(self = [super initWithFrame:CGRectZero])) return nil;
+    self.accessibilityLabel = shortcut[@"title"];
+    // A concurrent edit must not give the mounted buttons a different height or visibility.
+    [defaults() removeObjectForKey:SGRKeyHomeCustomShortcuts];
+    return self;
+}
+- (void)applyPalette {}
+- (CGFloat)preferredPillWidth { return 100; }
+@end
+#include "strip.inc"
 
 static void until(NSString *what, BOOL (^ready)(void)) {
     double deadline = NSProcessInfo.processInfo.systemUptime + 45;
@@ -100,6 +123,38 @@ static void checkMenu(void) {
     CHECK([menuTitles() isEqualToArray:all]);
 }
 
+static void checkStrip(void) {
+    UIView *root = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 400, 640)];
+    root.traitOverrides.displayScale = 2;
+    [[(id)UIApplication.sharedApplication.delegate window] addSubview:root];
+    UIStackView *stack = chipStack();
+    [root addSubview:stack];
+    UICollectionView *list = [[UICollectionView alloc] initWithFrame:root.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+    [root addSubview:list];
+    UIControl *all = stack.arrangedSubviews[0], *music = stack.arrangedSubviews[1];
+    all.selected = YES;
+    NSArray *snapshot = chips(stack);
+    [music removeFromSuperview];
+    UIControl *replacement = makeChip(@"home-feed-music-chip", @"Music", NULL);
+    replacement.selected = YES;
+    [stack insertArrangedSubview:replacement atIndex:1];
+    [all removeFromSuperview];
+    NSArray *entries = @[@{@"id":@"test", @"title":@"Songs", @"target":@"spotify:collection:tracks", @"symbol":@"music.note"}];
+    id saved = [defaults() objectForKey:SGRKeyHomeCustomShortcuts];
+    [defaults() setObject:entries forKey:SGRKeyHomeCustomShortcuts];
+    publishFilter(root, stack, snapshot, list);
+    UIView *strip = objc_getAssociatedObject(list, sel_registerName("sgr_customShortcutsStrip"));
+    CHECK(strip.superview == list && strip.bounds.size.height > 0 && strip.frame.origin.y == -strip.bounds.size.height);
+    CHECK(SGFirstView(strip, ^BOOL(UIView *view) { return [view.accessibilityLabel isEqual:@"Songs"]; }) != nil);
+    [defaults() setObject:entries forKey:SGRKeyHomeCustomShortcuts];
+    publishFilter(root, stack, chips(stack), list);
+    CHECK(!strip.superview && !objc_getAssociatedObject(list, sel_registerName("sgr_customShortcutsStrip")));
+    CHECK([[defaults() objectForKey:SGRKeyHomeCustomShortcuts] isEqual:entries]);
+    if (saved) [defaults() setObject:saved forKey:SGRKeyHomeCustomShortcuts];
+    else [defaults() removeObjectForKey:SGRKeyHomeCustomShortcuts];
+    [root removeFromSuperview];
+}
+
 static void checkLeaving(void) {
     UIStackView *stack = chipStack();
     UIControl *defaultChip = stack.arrangedSubviews[0], *music = stack.arrangedSubviews[1], *podcasts = stack.arrangedSubviews[2];
@@ -107,18 +162,18 @@ static void checkLeaving(void) {
     // Shown: a chosen Podcasts chip is left alone.
     defaultChip.selected = NO;
     podcasts.selected = YES;
-    syncPodcastChips(stack);
+    syncPodcastChips(stack, chips(stack));
     drainChips();
     CHECK(sg_defaultFired == 0);
 
     // Hidden, and chosen: back to the default chip on the next turn, not this one, and once.
     [defaults() setBool:YES forKey:SGRKeyHomeHidePodcasts];
     SGPrefsChanged();
-    syncPodcastChips(stack);
+    syncPodcastChips(stack, chips(stack));
     CHECK(sg_defaultFired == 0);
     until(@"default chip action", ^BOOL { return sg_defaultFired > 0; });
     CHECK(sg_defaultFired == 1);
-    syncPodcastChips(stack);
+    syncPodcastChips(stack, chips(stack));
     drainChips();
     CHECK(sg_defaultFired == 1);
     CHECK(sg_musicFired == 0 && sg_podcastsFired == 0);
@@ -127,14 +182,14 @@ static void checkLeaving(void) {
     podcasts.selected = NO;
     defaultChip.selected = NO;
     music.selected = YES;
-    syncPodcastChips(stack);
+    syncPodcastChips(stack, chips(stack));
     drainChips();
     CHECK(sg_defaultFired == 1);
 
     // Chosen again later, the way back is asked again.
     music.selected = NO;
     podcasts.selected = YES;
-    syncPodcastChips(stack);
+    syncPodcastChips(stack, chips(stack));
     until(@"default chip reselected", ^BOOL { return sg_defaultFired >= 2; });
     CHECK(sg_defaultFired == 2);
     podcasts.selected = NO;
@@ -182,13 +237,17 @@ static void switchReduceMotion(BOOL on) {
     [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
 }
 
-// The pill's ring: only on a Friday, one turn in 6 s at no more than 30 frames a second, at the title's opacity as the
-// title row scrolls, still while gone, and stopped and resumed by Reduce Motion as it is switched.
+// The pill's ring: only on a Friday, one 3 s greeting turn by default or endless 6 s turns with SGRKeyHomeFridayRing
+// on, at no more than 30 frames a second, at the title's opacity as the title row scrolls, still while gone, and
+// skipped under Reduce Motion unless endless turns can resume.
 static void checkFriday(void) {
     UIWindow *window = [(id)UIApplication.sharedApplication.delegate window];
     UIView *glass = [[SGRHomeGlassHolder alloc] initWithFrame:CGRectMake(200, 100, 100, 44)];
     [window addSubview:glass];
     CGSize size = glass.bounds.size;
+
+    [defaults() removeObjectForKey:SGRKeyHomeFridayRing];
+    SGPrefsChanged();
 
     answerWeekday(5);
     layoutFriday(glass, size);
@@ -204,15 +263,41 @@ static void checkFriday(void) {
           hostReducesMotion(), SGRReduceMotion(), ringTurn(ring) ? @"on" : @"off");
     CHECK(SGRReduceMotion() && !ringTurn(ring));
     switchReduceMotion(NO);
+    CHECK(!ringTurn(ring));
+
+    // After 30 minutes away a new greeting waits for the player to uncover Home.
+    extern __weak UIView *harnessSettledPlayerField;
+    UIView *cover = [[UIView alloc] initWithFrame:glass.frame];
+    [window addSubview:cover];
+    harnessSettledPlayerField = cover;
+    sg_fridayLeft = [NSDate dateWithTimeIntervalSinceNow:-(30 * 60)];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    CHECK(!ringTurn(ring));
+    harnessSettledPlayerField = nil;
+    [cover removeFromSuperview];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerVisibilityDidChangeNotification object:nil];
     CABasicAnimation *turn = (CABasicAnimation *)ringTurn(ring);
     NSLog(@"[harness] Friday ring: host/app state %ld/%ld, host/fixture Reduce Motion %d/%d, window %d, resigning %d, power %d, heat %ld, turn %@, duration %.1f max FPS %.0f",
           (long)UIApplication.sharedApplication.applicationState, (long)fixtureState, hostReducesMotion(), SGRReduceMotion(),
           glass.window != nil, ((SGRHomeGlassHolder *)glass).resigning, lowPower, (long)heat,
           turn ? @"on" : @"off", turn.duration, turn.preferredFrameRateRange.maximum);
-    CHECK(turn.duration == 6 && turn.preferredFrameRateRange.maximum == 30);
+    CHECK(turn.duration == 3 && turn.repeatCount == 0 && turn.preferredFrameRateRange.maximum == 30);
 
-    extern __weak UIView *harnessSettledPlayerField;
-    UIView *cover = [[UIView alloc] initWithFrame:glass.frame];
+    [window addSubview:cover];
+    harnessSettledPlayerField = cover;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerVisibilityDidChangeNotification object:nil];
+    CHECK(!ringTurn(ring));
+    harnessSettledPlayerField = nil;
+    [cover removeFromSuperview];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerVisibilityDidChangeNotification object:nil];
+    CHECK(!ringTurn(ring));
+
+    [defaults() setBool:YES forKey:SGRKeyHomeFridayRing];
+    SGPrefsChanged();
+    [NSNotificationCenter.defaultCenter postNotificationName:SGMotionChangedNotification object:nil];
+    turn = (CABasicAnimation *)ringTurn(ring);
+    CHECK(turn.duration == 6 && turn.repeatCount == HUGE_VALF && turn.preferredFrameRateRange.maximum == 30);
+
     [window addSubview:cover];
     harnessSettledPlayerField = cover;
     [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerVisibilityDidChangeNotification object:nil];
@@ -257,6 +342,18 @@ static void checkFriday(void) {
     switchReduceMotion(NO);
     CHECK(ringTurn(ring) != nil);
 
+    // Turning the endless ring switch back off stops it live.
+    [defaults() removeObjectForKey:SGRKeyHomeFridayRing];
+    SGPrefsChanged();
+    [NSNotificationCenter.defaultCenter postNotificationName:SGMotionChangedNotification object:nil];
+    CHECK(ringTurn(ring) == nil);
+
+    // Restore an active endless turn so Saturday's layout proves it stops an active ring.
+    [defaults() setBool:YES forKey:SGRKeyHomeFridayRing];
+    SGPrefsChanged();
+    [NSNotificationCenter.defaultCenter postNotificationName:SGMotionChangedNotification object:nil];
+    CHECK(ringTurn(ring) != nil);
+
     // Saturday's layout hides the ring, and the title faded away and back leaves it hidden and still.
     answerWeekday(7);
     layoutFriday(glass, size);
@@ -264,6 +361,8 @@ static void checkFriday(void) {
     fadeRing(glass, 0);
     fadeRing(glass, 1);
     CHECK(ring.hidden && ringTurn(ring) == nil);
+    [defaults() removeObjectForKey:SGRKeyHomeFridayRing];
+    SGPrefsChanged();
     answerWeekday(0);
     [glass removeFromSuperview];
     harnessMotion = useHostMotion;
@@ -271,6 +370,7 @@ static void checkFriday(void) {
 
 static void run(void) {
     checkMenu();
+    checkStrip();
     checkLeaving();
     checkLive();
     checkFriday();

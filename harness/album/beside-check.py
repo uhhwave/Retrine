@@ -78,6 +78,13 @@ def main():
                             if not image.is_file():
                                 raise RuntimeError("missing screenshot: " + str(image))
                         if kind == "playlist":
+                            for state in ([], ["liked"], ["liked", "portrait"]):
+                                scenario(device, bundle, common + ["tablet-playlist",
+                                         "-spotifyglass.redesign.library.likedStyle", "1", *state],
+                                         shots=options.screenshots)
+                            for shot in ("wide-entry", "liked-wide", "liked-rest", "liked-scroll"):
+                                if not (options.screenshots / f"playlist-{shot}.png").is_file():
+                                    raise RuntimeError(f"missing iPad playlist screenshot: {shot}")
                             scenario(device, bundle, common + [
                                 "tablet-entry", "-spotifyglass.redesign.playlist.fullCover", "NO"])
                             scenario(device, bundle, common + [

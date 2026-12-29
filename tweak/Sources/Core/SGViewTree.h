@@ -4,6 +4,9 @@
 void SGForEachView(UIView *view, void (^fn)(UIView *));
 // First depth-first match, including the root. No later sibling is visited.
 UIView *SGFirstView(UIView *root, BOOL (^match)(UIView *view));
+// Keeps `views`, all in `parent`, in front of what else is in it, the last one frontmost. Nothing is moved while they are,
+// so a layout pass can ask for it each time.
+void SGKeepInFront(UIView *parent, NSArray<UIView *> *views);
 // First table in depth-first order, testing the view before the cutoff. A limit of 5
 // descends from depths 0...5 and can therefore match a table at depth 6.
 UITableView *SGTableIn(UIView *view, NSInteger remainingDepth);

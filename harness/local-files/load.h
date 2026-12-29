@@ -1,7 +1,19 @@
 #import "Shared/LocalFiles/LocalFiles.h"
+#import "../harness-wait.h"
+
+static inline BOOL saveAndWait(NSString *uri, NSDictionary *names, NSData *cover, BOOL keepCover) {
+    __block BOOL done = NO, saved = NO;
+    SGLocalFileSaveEditAsync(uri, names, cover, keepCover, ^(BOOL success) {
+        HARNESS_CHECK(NSThread.isMainThread);
+        saved = success;
+        done = YES;
+    });
+    HARNESS_AWAIT(done);
+    return saved;
+}
 
 // Wait for worker reads while allowing main-thread publication to run.
-static UIImage *loadCoverAndWait(NSString *uri) {
+static inline UIImage *loadCoverAndWait(NSString *uri) {
     __block BOOL done = NO;
     __block UIImage *cover;
     SGLocalFileLoadCover(uri, ^(UIImage *image) {

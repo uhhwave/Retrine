@@ -143,6 +143,13 @@ static void checkDownloadMirrorAndGlyph(UIWindow *window) {
     HARNESS_CHECK(!ring.hidden && symbol.hidden);
     HARNESS_CHECK([[mirror valueForKey:@"downloadTimer"] isValid]);
 
+    for (NSNumber *terminal in @[@(SGRDownloadNone), @(SGRDownloadError)]) {
+        [glyph showState:terminal.integerValue progress:0 animated:YES];
+        HARNESS_CHECK(![arc animationForKey:@"sgr.spin"]);
+        [glyph showState:SGRDownloadWaiting progress:-1 animated:NO];
+        HARNESS_CHECK([arc animationForKey:@"sgr.spin"]);
+    }
+
     // A1 + A4: scene-only background stops spinner & timer; completion while hidden snaps on scene return.
     [NSNotificationCenter.defaultCenter postNotificationName:UISceneDidEnterBackgroundNotification object:scene];
     HARNESS_CHECK(![arc animationForKey:@"sgr.spin"]);

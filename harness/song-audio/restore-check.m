@@ -2,6 +2,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <pthread.h>
 static AudioComponent remoteComponent;
+BOOL SGRedesignedUI(void) { return YES; }
 static AudioUnit unreadableHardware;
 static OSStatus fixtureGetProperty(AudioUnit unit, AudioUnitPropertyID property, AudioUnitScope scope, AudioUnitElement bus,
                                    void *data, UInt32 *size) {
@@ -174,6 +175,9 @@ NSString *SGURIString(id value) { return value; }
 SPTPlayerState *SGPlayerState(void) { return state; }
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {}
 BOOL SGDSPSwitch(NSString *key) { return reverb != 0; }
+BOOL SGDSPFollowingPreset(void) { return NO; }
+void SGDSPLeaveTrackPreset(void) {}
+void SGDSPRestoreUnderlyingReverb(NSNumber *amount) {}
 void SGDSPSetSwitch(NSString *key, BOOL on) { if (!on) reverb = 0; }
 double SGDSPNumber(NSString *key) { return reverb; }
 void SGDSPSetNumber(NSString *key, double value) { reverb = value; }

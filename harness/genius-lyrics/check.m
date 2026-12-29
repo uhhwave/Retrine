@@ -64,6 +64,7 @@ static id (^sg_meaningReply)(NSURLRequest *, NSInteger *);
 @end
 @implementation SGLyricsQuery
 @end
+BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
 NSInteger SGInt(NSString *key, NSInteger fallback) { return [key isEqual:SGKeyLyricsMeanings] ? SGLyricsMeaningsAll : fallback; }
 NSString *SGL(NSString *key, NSString *english) { return english; }
 void SGLyricsSourceRequest(NSURL *url, NSDictionary *headers, NSData *body, void (^done)(NSData *, NSInteger)) { done(nil, 404); }

@@ -5,6 +5,17 @@
 #import "../harness-fail.h"
 
 static UIViewController *sg_info, *sg_duration, *sg_floating, *sg_header;
+static __weak UIView *sg_host;
+static BOOL sg_moving, sg_preparingFade, sg_touching, sg_flickedAlone;
+static NSUInteger sg_openGeneration;
+static NSTimer *sg_rest;
+static char kOverlayKey;
+@interface SGRPlayerLyricsOverlay : UIView
+@property (nonatomic) UIView *thumb;
+@property (nonatomic) UIView *stage, *cover;
+@end
+@implementation SGRPlayerLyricsOverlay
+@end
 static UIView *sg_titleElement;
 static char kColumnKey;
 static CGRect artworkArea, artworkCover;
@@ -182,6 +193,15 @@ static void deliverFades(NSUInteger count) {
         checkTurnStep(@"a fade's completion ran");
     }
 }
+
+static UIView *transcriptIn(UIView *host) { return nil; }
+static void setAlone(BOOL alone, BOOL animated) { sg_alone = alone; }
+static void forgetPreview(void) {}
+static void leaveWide(UIView *host) {}
+static void SGRPlayerCancelTrackMotion(void) {}
+static void SGRPlayerLyricsChanged(void) {}
+static void replaceCoverList(BOOL replaced) {}
+static void fadeFloating(BOOL faded) {}
 
 #include "lyrics-layout-production.inc"
 
@@ -526,6 +546,50 @@ static void checkPausedPanels(UIView *host) {
     NSLog(@"PASS paused panel round trip: sleeve corners, collapsed frame, title origin and clearance over duration");
 }
 
+static void checkReusedQueueRow(UIView *host) {
+    sg_host = host;
+    SGRPlayerLyricsOverlay *overlay = [SGRPlayerLyricsOverlay new];
+    overlay.thumb = [UIView new];
+    [host addSubview:overlay];
+    objc_setAssociatedObject(host, &kOverlayKey, overlay, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    sg_open = sg_queuePage = YES;
+    sg_pageLayout = layoutIn(host, NO);
+    sg_pageShift = 80;
+    ridePage();
+    UIViewController *original = sg_info;
+    UIView *title = sg_titleElement;
+    HARNESS_CHECK(original.view.alpha == 0 && original.view.transform.ty < 0 && title.transform.tx > 0);
+    [original.view.layer addAnimation:[CABasicAnimation animationWithKeyPath:@"opacity"] forKey:@"opacity"];
+    sg_info = [UIViewController new];
+    sg_info.view = [[UIView alloc] initWithFrame:original.view.bounds];
+    sg_titleElement = [UIView new];
+    [sg_info.view addSubview:sg_titleElement];
+    ridePage();
+    HARNESS_CHECK(original.view.alpha == 1 && ![original.view.layer animationForKey:@"opacity"] &&
+                  CGAffineTransformIsIdentity(original.view.transform) && CGAffineTransformIsIdentity(title.transform));
+    HARNESS_CHECK(sg_info.view.alpha == 0 && sg_info.view.transform.ty < 0);
+    UIView *next = [UIView new];
+    adoptLyricsHost(next);
+    HARNESS_CHECK(sg_host == next && !sg_open && !sg_queuePage && !overlay.superview &&
+                  sg_info.view.alpha == 1 && CGAffineTransformIsIdentity(sg_info.view.transform) &&
+                  CGAffineTransformIsIdentity(sg_titleElement.transform));
+    sg_info = original;
+    sg_titleElement = title;
+    objc_setAssociatedObject(host, &kOverlayKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    @autoreleasepool {
+        UIView *lost = [UIView new];
+        adoptLyricsHost(lost);
+        sg_open = sg_alone = sg_moving = YES;
+        placeTitleRow(sg_pageLayout);
+        HARNESS_CHECK(original.view.transform.ty < 0);
+    }
+    HARNESS_CHECK(!sg_host);
+    adoptLyricsHost(host);
+    HARNESS_CHECK(!sg_open && !sg_alone && !sg_moving && CGAffineTransformIsIdentity(original.view.transform) &&
+                  CGAffineTransformIsIdentity(title.transform));
+    sg_host = nil;
+}
+
 int main(void) {
     @autoreleasepool {
         UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 393, 852)];
@@ -552,6 +616,7 @@ int main(void) {
         }
         NSLog(@"PASS lyric viewport stays at {0,186,393,420} throughout cover paging");
         checkPausedPanels(host);
+        checkReusedQueueRow(host);
         // A newly laid-out row was not in the original fade set; it must stay hidden and wake only if it fits.
         UIView *volume = [UIView new];
         sg_alone = YES;

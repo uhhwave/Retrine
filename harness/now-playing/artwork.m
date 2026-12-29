@@ -643,6 +643,12 @@ static void finishCover(NSString *key, UIImage *image) {
     if (!await(^BOOL { return [coverCompletions[url] unsignedIntegerValue] > before; }))
         HARNESS_FAIL(@"URLSession did not finish delivering cover %@", key);
 }
+void harnessActivityCover(NSString *key, UIImage *image) {
+    SPTPlayerState *snapshot = harnessState([@"spotify:track:" stringByAppendingString:key], @"Artwork Song D");
+    harnessMetadata(@{@"image_xlarge_url": coverURL(key)});
+    harnessReportState(SGPlayerInstance(), snapshot);
+    finishCover(key, image);
+}
 static UIImage *preview(id art) {
     Preview block = objc_getAssociatedObject(art, &previewKey);
     __block UIImage *result;
@@ -726,8 +732,10 @@ static void movingPreviewChecks(NSURL *file) {
     [prefs setVolatileDomain:@{SGKeyLockScreenKeepWidgetCover: @YES} forName:NSArgumentDomain];
     harnessPlaying = YES;
     harnessExtrasNow += 30;
+    SGKaraokeLine *advanceLine = lineOf(@"Advance", 10000, 16000);
+    advanceLine.backing = lineOf(@"Backing", 15000, 19000);
     track(@"motion-widget", SGLockArtworkMotionLyrics, file,
-          @[lineOf(@"Start", 0, 9000), lineOf(@"Advance", 10000, 19000), lineOf(@"Following", 50000, 59000),
+          @[lineOf(@"Start", 0, 9000), advanceLine, lineOf(@"Following", 50000, 59000),
             lineOf(@"Skipped", 60000, 69000), lineOf(@"Held seek", 70000, 79000), lineOf(@"Latest", 80000, 89000)]);
     HARNESS_AWAIT([name(artwork()) containsString:file.lastPathComponent]);
     harnessEvictPreviews();
@@ -748,6 +756,9 @@ static void movingPreviewChecks(NSURL *file) {
           @"the next line answers synchronously after eviction without changing the widget cover");
     harnessEvictPreviews();
     id advance = artwork();
+    position = 21500;
+    report();
+    check(artwork() == advance, @"motion keeps the lead through its backing grace interval");
     position = 24000;
     report();
     check(artwork() != advance && synchronousMotionPreview() && harnessSystem()[MPMediaItemPropertyArtwork] == native,
@@ -2796,6 +2807,32 @@ void artworkChecks(void) {
     check(metadataReadsDuring(^{ SGLyricsArtworkSetMotion(nil, nil); }) == 0,
           @"clearing moving lyrics artwork reads no track metadata");
     HARNESS_AWAIT(artwork() && ![name(artwork()) containsString:file.lastPathComponent]);
+
+    NSMutableArray *budgetLines = [NSMutableArray array];
+    for (NSInteger i = 0; i < 12; i++) [budgetLines addObject:lineOf(@(i).stringValue, i * 1000, i * 1000 + 900)];
+    track(@"movie-budget", SGLockArtworkLyrics, nil, budgetLines);
+    NSURL *firstMovie = video(artwork());
+    NSURL *movies = firstMovie.URLByDeletingLastPathComponent;
+    NSURL *latest = nil;
+    for (NSInteger i = 1; i < 11; i++) {
+        position = i * 1000;
+        report();
+        latest = video(artwork());
+    }
+    NSFileManager *movieManager = NSFileManager.defaultManager;
+    position = 11000;
+    report();
+    check(video(artwork()) && ![movieManager fileExistsAtPath:firstMovie.path] &&
+          [movieManager fileExistsAtPath:latest.path], @"same-track movies retire old lines and retain recent ones");
+    NSURL *oversized = [movies URLByAppendingPathComponent:@"obsolete.mp4"];
+    HARNESS_CHECK([movieManager createFileAtPath:oversized.path contents:nil attributes:nil]);
+    NSFileHandle *large = [NSFileHandle fileHandleForWritingToURL:oversized error:nil];
+    HARNESS_CHECK([large truncateAtOffset:31000000 error:nil] && [large closeAndReturnError:nil]);
+    position = 0;
+    report();
+    NSURL *repeated = video(artwork());
+    check([repeated isEqual:firstMovie] && [NSData dataWithContentsOfURL:repeated].length &&
+          ![movieManager fileExistsAtPath:oversized.path], @"byte pressure trims obsolete variants without losing the current handoff");
 
     NSArray *seekLines = @[lineOf(@"Held", 0, 900), lineOf(@"Passed", 1000, 1900),
         lineOf(@"Obsolete", 2000, 2900), lineOf(@"Demand", 3000, 3900), lineOf(@"Wanted", 4000, 4900)];

@@ -30,9 +30,29 @@ static NSURL *cacheFolder(void) {
 
 static SGSingSong *openSong(NSString *track, int stems) {
     __block SGSingSong *song;
-    SGSingCacheOpen(track, @"model", stems, ^(SGSingSong *opened) { song = opened; });
+    SGSingCacheOpen(track, @"model", stems, nil, ^(SGSingSong *opened) { song = opened; });
     HARNESS_CHECK(waitFor(5, ^bool { return song != nil; }));
     return song;
+}
+
+// Combined's two files of a song: from the voice model alone, and with the drums and the bass.
+static SGSingSong *openAlone(NSString *track) {
+    __block SGSingSong *song;
+    SGSingCacheOpen(track, @"voice", 1, @"model", ^(SGSingSong *opened) { song = opened; });
+    HARNESS_CHECK(waitFor(5, ^bool { return song != nil; }));
+    return song;
+}
+
+static bool vocalsReadBack(SGSingSong *song, SGSingSong *full, int segment, int fullSegment, int count) {
+    for (int k = 0; k < count; k++) {
+        const uint8_t *bytes = [song masksOf:segment frame:k];
+        if (!bytes) return false;
+        uint8_t held[kSGSingMaskBands * 2];
+        memcpy(held, bytes, sizeof held);
+        const uint8_t *whole = [full masksOf:fullSegment frame:k];
+        if (!whole || memcmp(held, whole, sizeof held)) return false;
+    }
+    return true;
 }
 
 static void fillSong(SGSingSong *song, int segment, int first, int count) {
@@ -61,7 +81,10 @@ static bool readsBack(SGSingSong *song, int segment, int first, int count) {
 }
 
 static NSArray<NSURL *> *cacheFiles(NSURL *folder) {
-    return [NSFileManager.defaultManager contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil options:0 error:nil];
+    NSArray<NSURL *> *all = [NSFileManager.defaultManager contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil options:0 error:nil];
+    return [all filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSURL *file, NSDictionary *b) {
+        return [file.pathExtension isEqualToString:@"sing"];
+    }]];
 }
 
 static void checkStore(void) {
@@ -137,6 +160,41 @@ static void checkStore(void) {
     SGSingCacheDelete();
     SGSingCacheWait();
     CHECK(waitFor(5, ^bool { return !SGSingCacheSummary(); }), "delete clears the summary");
+}
+
+static void checkStoreParts(void) {
+    NSURL *folder = cacheFolder();
+    static const double second = (double)kSGSingRate / kSGSingMaskHop;
+    // As every version so far kept Combined's songs.
+    @autoreleasepool { SGSingSong *full = openSong(@"a", 3); fillSong(full, [full addSegmentAt:10], 0, 1000); [full flush]; }
+    SGSingCacheWait();
+    NSURL *file = cacheFiles(folder).firstObject;
+    NSData *was = [NSData dataWithContentsOfURL:file];
+    @autoreleasepool {
+        SGSingSong *song = openAlone(@"a"), *full = openSong(@"a", 3);
+        CHECK(song.stems == 1 && fabs(song.savedSeconds - 1000 / second) < 0.1 && fabs([song gapAfter:11] - (10 + 1000 / second)) < 0.01, "a song kept with the drums and the bass is kept for the voice alone too, %.1f s", song.savedSeconds);
+        CHECK(vocalsReadBack(song, full, song.segmentCount - 1, 0, 1000), "its vocals read as they are there");
+        CHECK(![song takes:song.segmentCount - 1], "and that stretch takes nothing more");
+        int own = [song addSegmentAt:50];
+        fillSong(song, own, 0, 500);
+        CHECK([song takes:own] && readsBack(song, own, 0, 500), "a new one does");
+        [song flush];
+    }
+    SGSingCacheWait();
+    CHECK(cacheFiles(folder).count == 2 && [[NSData dataWithContentsOfURL:file] isEqualToData:was], "in a file of its own, the other as it was");
+    @autoreleasepool {
+        SGSingSong *song = openAlone(@"a"), *full = openSong(@"a", 3);
+        CHECK(readsBack(song, 0, 0, 500) && vocalsReadBack(song, full, song.segmentCount - 1, 0, 1000), "both read back from disk");
+        CHECK(fabs(full.savedSeconds - 1000 / second) < 0.1 && [full gapAfter:51] == 51, "with the drums and the bass wanted, only what has them counts");
+    }
+    NSMutableData *bad = [was mutableCopy];
+    ((uint8_t *)bad.mutableBytes)[bad.length / 2] ^= 0x55;
+    [bad writeToURL:file atomically:YES];
+    @autoreleasepool { CHECK(openAlone(@"a").savedSeconds > 1, "a damaged one gives what is before the damage"); }
+    SGSingCacheWait();
+    CHECK([[NSData dataWithContentsOfURL:file] isEqualToData:bad], "and is not touched for the voice alone");
+    SGSingCacheDelete();
+    SGSingCacheWait();
 }
 
 typedef struct { SGSingSong *song; double begins, off; } Part;
@@ -232,6 +290,166 @@ static void checkKept(void) {
         SGSingCacheDelete();
         SGSingCacheWait();
     }
+}
+
+// A song with a break in it, rested through as it is separated, then sung again without the model: from another place, so that
+// the windows fall elsewhere, and with the position told a little wrong.
+static void checkKeptBreak(void) {
+    cacheFolder();
+    const double from = 5, to = 12;
+    double plays[2][2] = {{0.7, -0.3}, {0.9, 0.2}};
+    const char *own = getenv("SING_BREAK");
+    double rate = kSGSingRate;
+    int count = own && sscanf(own, "%lf %lf %lf", &plays[0][0], &plays[0][1], &rate) >= 2 ? 1 : 2;
+    Audio song = melody(24, rate, 31);
+    size_t (^frameAt)(double) = ^(double seconds) { return (size_t)(seconds * rate); };
+    void (^tell)(SGSingEngine *, Source *, double) = ^(SGSingEngine *engine, Source *source, double off) {
+        double heard = (double)source->pulled / rate - SGSingEngineLead(engine) + off;
+        SGSingEngineSetBreak(engine, from - heard, to - heard);
+    };
+    @autoreleasepool {
+        SGSingSong *kept = openSong(@"a", 1);
+        Playback first = sing(song, 0, 17, bandSeparator(false), rate, (Part[]){{kept, 0, 0}}, 1, ^(SGSingEngine *engine, Source *source, double at) { tell(engine, source, 0); });
+        double gap = [kept gapAfter:0];
+        CHECK(first.stats.rested >= 3 && gap > from && gap < from + 2, "a break of %.0f s: %llu windows rested, %llu separated, and what is kept ends at %.1f s", to - from, first.stats.rested, first.stats.windows, gap);
+        for (int i = 0; i < count; i++) {
+            double offset = plays[i][0], off = plays[i][1];
+            Playback again = sing(song, offset, 16 - offset, nil, rate, (Part[]){{kept, 0, off}}, 1, ^(SGSingEngine *engine, Source *source, double at) {
+                tell(engine, source, off);
+            });
+            Audio same = {first.audio.left + frameAt(offset), first.audio.right + frameAt(offset), first.audio.frames - frameAt(offset)};
+            Audio dry = {song.left + frameAt(offset), song.right + frameAt(offset), song.frames - frameAt(offset)};
+            double before = snr(same, again.audio, frameAt(fmax(3 - offset, 1.5)), frameAt(from - 0.1 - offset));
+            double within = snr(dry, again.audio, frameAt(8 - offset), frameAt(9.5 - offset));
+            double after = snr(same, again.audio, frameAt(to + 0.6 - offset), frameAt(15.9 - offset));
+            CHECK(!again.wanted && !again.stats.windows && again.stats.rested >= 3, "again from %.1f s, told %+.1f s wrong, without the model: it is not asked for, and %llu windows rest", offset, off, again.stats.rested);
+            CHECK(before > 22 && after > 22 && within > 60, "what plays is what played the first time before the break (%.1f dB) and after it (%.1f dB), and the song in it (%.0f dB)", before, after, within);
+            discard(again.audio);
+        }
+        Playback revoked = sing(song, 1, 9, nil, rate, (Part[]){{kept, 0, 0}}, 1, ^(SGSingEngine *engine, Source *source, double at) {
+            if (at < 4) tell(engine, source, 0);
+            else SGSingEngineSetBreak(engine, 0, 0);
+        });
+        CHECK(revoked.wanted, "the break taken back while it nears: the model is asked for");
+        discard(revoked.audio);
+        discard(first.audio);
+    }
+    discard(song);
+    SGSingCacheDelete();
+    SGSingCacheWait();
+}
+
+// A song kept both ways, played with no model: the vocals alone, then the page opens (the full song told), then it goes.
+static void checkKeptPartsAt(double rate) {
+    cacheFolder();
+    Audio source = melody(26, rate, 11);
+    SGSingSong *full = openSong(@"b", 3);
+    Part part = {full, 0, 0};
+    discard(sing(source, 0, 20, bandSeparator(true), rate, &part, 1, nil).audio);
+    double kept = full.savedSeconds;
+    [full flush];
+    SGSingCacheWait();
+    CHECK(kept > 15, "%.1f s kept with the drums and the bass", kept);
+    SGSingSong *alone = openAlone(@"b");
+    SGSingEngine *engine = SGSingEngineCreate();
+    SGSingEngineChangeOutput(engine, rate);
+    SGSingEngineSetLevel(engine, 0);
+    SGSingEngineSetOn(engine, true);
+    Source pulled = {source, 0};
+    Source *reader = &pulled;
+    __block int told = -1;
+    __block double apart = -1;
+    __block unsigned long long dry = 0;
+    __block bool aloneBefore = false, wants = false;
+    discard(play(engine, source, &pulled, 1024, 14, ^(double played) {
+        double at = played, heard = reader->pulled / rate - SGSingEngineLead(engine);
+        bool page = at >= 6;
+        if ((int)(at * 5) != told) {
+            told = (int)(at * 5);
+            SGSingPlace place = {page ? full : alone, heard, page ? 3 : 2};
+            SGSingEngineSetSongs(engine, &place, 1);
+        }
+        if (at >= 4 && at < 6) aloneBefore = SGSingEngineVocalsAlone(engine), dry = SGSingEngineReadStats(engine).dryFrames;
+        if (page && apart < 0 && !SGSingEngineVocalsAlone(engine)) apart = at - 6;
+        wants |= SGSingEngineWantsModel(engine);
+    }));
+    SGSingEngineStats stats = SGSingEngineReadStats(engine);
+    CHECK(aloneBefore && apart >= 0 && apart < 1.5, "at %.0f Hz with no model the vocals play, and with the full song told the drums and the bass come from it %.2f s on", rate, apart);
+    CHECK(!stats.windows && !wants && stats.dryFrames == dry, "no model asked for, none of it dry");
+    SGSingEngineDestroy(engine);
+
+    // The vocals alone of one kept only so, the full song told, a voice model there: it goes on, and tries for the rest once a window.
+    engine = SGSingEngineCreate();
+    SGSingEngineChangeOutput(engine, rate);
+    SGSingEngineSetLevel(engine, 0);
+    SGSingEngineSetSeparator(engine, bandSeparator(false));
+    SGSingEngineSetOn(engine, true);
+    Source again = {source, 0};
+    SGSingSong *empty = openSong(@"c", 3);
+    discard(play(engine, source, &again, 1024, 8, ^(double played) {
+        SGSingPlace place = {empty, played, 5};
+        SGSingEngineSetSongs(engine, &place, 1);
+    }));
+    stats = SGSingEngineReadStats(engine);
+    CHECK(stats.windows >= 3 && stats.windows < 9 && SGSingEngineVocalsAlone(engine) && empty.savedSeconds == 0, "the voice model alone on a song told in full: %llu windows, and nothing kept there without the drums and the bass", stats.windows);
+    SGSingEngineDestroy(engine);
+
+    // A break rested through with the full song told: each window of it once, though it could have the drums and the bass.
+    engine = SGSingEngineCreate();
+    SGSingEngineChangeOutput(engine, rate);
+    SGSingEngineSetLevel(engine, 0);
+    SGSingEngineSetSeparator(engine, bandSeparator(false));
+    SGSingEngineSetOn(engine, true);
+    Source rest = {source, 0};
+    discard(play(engine, source, &rest, 1024, 14, ^(double played) {
+        double at = played;
+        SGSingPlace place = {full, at, 7};
+        SGSingEngineSetSongs(engine, &place, 1);
+        SGSingEngineSetBreak(engine, 2 - at, 18 - at);
+    }));
+    stats = SGSingEngineReadStats(engine);
+    CHECK(stats.rested >= 4 && stats.rested < 16, "a break in it: %llu windows rest", stats.rested);
+    SGSingEngineDestroy(engine);
+
+    // As Instruments comes in the full song is told first, with nothing kept yet, and the separator a moment later.
+    engine = SGSingEngineCreate();
+    SGSingEngineChangeOutput(engine, rate);
+    SGSingEngineSetLevel(engine, 0);
+    SGSingSeparator *voice = bandSeparator(false), *both = bandSeparator(true);
+    SGSingEngineSetSeparator(engine, voice);
+    SGSingEngineSetOn(engine, true);
+    Source last = {source, 0};
+    __block double in = -1;
+    discard(play(engine, source, &last, 1024, 14, ^(double played) {
+        double at = played;
+        SGSingPlace place = {at < 8 ? alone : empty, at, at < 8 ? 8 : 9};
+        SGSingEngineSetSongs(engine, &place, 1);
+        if (at >= 8.1) SGSingEngineSetSeparator(engine, both);
+        if (at >= 8.1 && in < 0 && !SGSingEngineVocalsAlone(engine)) in = at - 8.1;
+    }));
+    // A break with both models in, taken back as it is held.
+    SGSingEngineFlush(engine);
+    Source broken = {source, 0};
+    __block double base = -1, whole = -1;
+    __block bool rested = false;
+    discard(play(engine, source, &broken, 1024, 14, ^(double played) {
+        if (base < 0) base = played;
+        double at = played - base;
+        SGSingEngineSetSongs(engine, NULL, 0);
+        SGSingEngineSetBreak(engine, at < 8 ? 2 - at : 0, at < 8 ? 18 - at : 0);
+        if (at > 7 && at < 8) rested = SGSingEngineVocalsAlone(engine);
+        if (at > 8 && whole < 0 && !SGSingEngineVocalsAlone(engine)) whole = at - 8;
+    }));
+    CHECK(rested && whole >= 0 && whole < 1.5, "a break taken back with both models in: apart %.2f s after", whole);
+    CHECK(in >= 0 && in < 1.5, "the song told before the separator is there: apart %.2f s after it is", in);
+    SGSingEngineDestroy(engine);
+    discard(source);
+    SGSingCacheDelete();
+    SGSingCacheWait();
+}
+static void checkKeptParts(void) {
+    checkKeptPartsAt(kSGSingRate);
+    checkKeptPartsAt(48000);
 }
 
 static void checkKeptSeek(void) {

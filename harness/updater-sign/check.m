@@ -34,7 +34,50 @@ static BOOL evaluate(SecTrustRef trust, CFErrorRef *error) {
 #define temporaryDirectory fixtureDirectory
 #define SecTrustEvaluateWithError evaluate
 #import "../SGUpdaterCertificate.m"
+#import <CommonCrypto/CommonDigest.h>
+
+static NSProgress *cancelHash;
+static NSUInteger hashedBytes;
+static int hashChunk(CC_SHA256_CTX *context, const void *bytes, CC_LONG length) {
+    int result = CC_SHA256_Update(context, bytes, length);
+    if (cancelHash) {
+        hashedBytes += length;
+        if (hashedBytes >= 1 << 20) [cancelHash cancel];
+    }
+    return result;
+}
+#define CC_SHA256_Update hashChunk
 #import "SGUpdaterSigner.m"
+#undef CC_SHA256_Update
+
+static NSProgress *cancelImage;
+static NSUInteger imageBytes;
+static unsigned char *hashPage(const void *data, CC_LONG length, unsigned char *digest) {
+    unsigned char *result = CC_SHA256(data, length, digest);
+    if (cancelImage) {
+        imageBytes += length;
+        [cancelImage cancel];
+    }
+    return result;
+}
+#define CC_SHA256 hashPage
+#import "SGZMachO.m"
+#undef CC_SHA256
+
+static void cancelNativeImage(SGZSign *signer, NSURL *app) {
+    NSURL *folder = [app URLByAppendingPathComponent:@"Frameworks"];
+    NSURL *file = [folder URLByAppendingPathComponent:@"Helper.dylib"];
+    NSData *original = [NSData dataWithContentsOfURL:file];
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSSet *before = [NSSet setWithArray:[manager contentsOfDirectoryAtPath:folder.path error:nil]];
+    CHECK(signer && original.length > pageBytes && [before containsObject:file.lastPathComponent]);
+    cancelImage = [NSProgress progressWithTotalUnitCount:0];
+    CHECK(!SGZSignMachO(signer, file, file.lastPathComponent, nil, nil, nil, cancelImage));
+    CHECK(cancelImage.cancelled && imageBytes == pageBytes);
+    cancelImage = nil;
+    CHECK([original isEqual:[NSData dataWithContentsOfURL:file]]);
+    CHECK([before isEqualToSet:[NSSet setWithArray:[manager contentsOfDirectoryAtPath:folder.path error:nil]]]);
+}
 
 static NSData *Provision(EVP_PKEY *key, X509 *certificate, NSData *der, NSDictionary *grants, BOOL store) {
     NSMutableDictionary *profile = [@{@"Entitlements":grants, @"DeveloperCertificates":@[der],
@@ -141,7 +184,8 @@ int main(int argc, char **argv) {
             NID_pbe_WithSHA1And3_Key_TripleDES_CBC, NID_pbe_WithSHA1And3_Key_TripleDES_CBC, 0, 0, 0);
         CHECK(container);
         NSData *p12 = exportP12(container);
-        CHECK(!SGUpdaterSign(app, p12, password, profile, identifier, YES));
+        NSProgress *progress = [NSProgress progressWithTotalUnitCount:0];
+        CHECK(!SGUpdaterSign(app, p12, password, profile, identifier, YES, progress));
         anchor = SecCertificateCreateWithData(NULL, (__bridge CFDataRef)certificateData(root));
         CHECK(anchor);
         SGUpdaterImportError failure = SGUpdaterImportNone;
@@ -152,17 +196,34 @@ int main(int argc, char **argv) {
         X509_free(root);
         EVP_PKEY_free(rootKey);
         EVP_PKEY_free(issuerKey);
-        CHECK(SGUpdaterValidateIdentity(p12, password, profile, NULL, ^BOOL(__unused NSDictionary *info, __unused SecIdentityRef identity, NSArray *chain) {
+        CHECK(SGUpdaterValidateIdentity(p12, password, profile, NULL, ^BOOL(NSDictionary *info, SecIdentityRef identity, NSArray *chain) {
+            cancelNativeImage([[SGZSign alloc] initWithIdentity:identity certificates:chain
+                team:info[@"Entitlements"][@"com.apple.developer.team-identifier"]], app);
             return chain.count == 3 && CFEqual((__bridge CFTypeRef)chain[1], issuer) && CFEqual((__bridge CFTypeRef)chain.lastObject, anchor);
         }));
-        CHECK(!SGUpdaterSign(app, p12, NSUUID.UUID.UUIDString, profile, identifier, YES));
-        CHECK(!SGUpdaterSign(app, p12, password, profile, @"app.other.music", YES));
-        CHECK(!SGUpdaterSign(app, p12, password, other, identifier, YES));
-        CHECK(!SGUpdaterSign(app, p12, password, store, identifier, NO));
-        CHECK(!SGUpdaterSign(app, p12, password, ambiguous, identifier, YES));
-        CHECK(!SGUpdaterSign(app, p12, password, groupLess, identifier, YES));
+        CHECK(!SGUpdaterSign(app, p12, NSUUID.UUID.UUIDString, profile, identifier, YES, progress));
+        CHECK(!SGUpdaterSign(app, p12, password, profile, @"app.other.music", YES, progress));
+        CHECK(!SGUpdaterSign(app, p12, password, other, identifier, YES, progress));
+        CHECK(!SGUpdaterSign(app, p12, password, store, identifier, NO, progress));
+        CHECK(!SGUpdaterSign(app, p12, password, ambiguous, identifier, YES, progress));
+        CHECK(!SGUpdaterSign(app, p12, password, groupLess, identifier, YES, progress));
         NSURL *existingSeal = [app URLByAppendingPathComponent:@"Frameworks/Library.framework/_CodeSignature/CodeResources"];
         CHECK([[NSString stringWithContentsOfURL:existingSeal encoding:NSUTF8StringEncoding error:nil] isEqual:@"stale\n"]);
+        NSURL *cancelWork = [SGUpdaterWorkRoot() URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        NSURL *cancelPayload = [cancelWork URLByAppendingPathComponent:@"Payload"];
+        NSURL *cancelApp = [cancelPayload URLByAppendingPathComponent:@"Spotify.app"];
+        NSURL *plugin = [cancelApp URLByAppendingPathComponent:@"PlugIns/OpenInRetrine.appex"];
+        CHECK([NSFileManager.defaultManager createDirectoryAtURL:cancelPayload withIntermediateDirectories:YES attributes:nil error:nil]);
+        CHECK([NSFileManager.defaultManager copyItemAtURL:plain toURL:cancelApp error:nil]);
+        NSData *large = [NSMutableData dataWithLength:4 << 20];
+        CHECK([large writeToURL:[plugin URLByAppendingPathComponent:@"resource"] atomically:YES]);
+        cancelHash = [NSProgress progressWithTotalUnitCount:0];
+        CHECK(!SGUpdaterSign(cancelApp, p12, password, groupLess, identifier, YES, cancelHash));
+        CHECK(cancelHash.cancelled && hashedBytes < large.length);
+        cancelHash = nil;
+        CHECK(![NSFileManager.defaultManager fileExistsAtPath:[plugin URLByAppendingPathComponent:@"_CodeSignature/CodeResources"].path]);
+        CHECK(![NSFileManager.defaultManager fileExistsAtPath:[cancelApp URLByAppendingPathComponent:@"embedded.mobileprovision"].path]);
+        CHECK([NSFileManager.defaultManager removeItemAtURL:cancelWork error:nil]);
         for (OmittedParameters omit = CertificatePRF; omit <= BothPRFs; omit++) {
             NSData *variant = exportP12(omittedP12(key, certificate, password, omit, EVP_sha256()));
             NSURL *work = [SGUpdaterWorkRoot() URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
@@ -170,12 +231,12 @@ int main(int argc, char **argv) {
             NSURL *copy = [payload URLByAppendingPathComponent:@"Spotify.app"];
             CHECK([NSFileManager.defaultManager createDirectoryAtURL:payload withIntermediateDirectories:YES attributes:nil error:nil]);
             CHECK([NSFileManager.defaultManager copyItemAtURL:plain toURL:copy error:nil]);
-            CHECK(SGUpdaterSign(copy, variant, password, groupLess, identifier, YES));
+            CHECK(SGUpdaterSign(copy, variant, password, groupLess, identifier, YES, progress));
         }
         X509_free(certificate);
         EVP_PKEY_free(key);
-        CHECK(SGUpdaterSign(app, p12, password, profile, identifier, YES));
-        CHECK(SGUpdaterSign(plain, berP12(p12), password, groupLess, identifier, YES));
+        CHECK(SGUpdaterSign(app, p12, password, profile, identifier, YES, progress));
+        CHECK(SGUpdaterSign(plain, berP12(p12), password, groupLess, identifier, YES, progress));
         CHECK([profile isEqual:[NSData dataWithContentsOfURL:[ext URLByAppendingPathComponent:@"embedded.mobileprovision"]]]);
         CFRelease(anchor);
         CFRelease(issuer);

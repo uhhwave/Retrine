@@ -82,6 +82,8 @@ CALayer *SGBackgroundSceneIn(UIView *container) { return nil; }
 #import "Redesigned/Player/PlayerLandscape.h"
 #import "Redesigned/Theme/PlayerSkin.h"
 extern BOOL HarnessLyricsMoving(void);
+extern void SGRHarnessLooking(BOOL looking);
+extern void SGRHarnessLookupFailed(void);
 #import "Redesigned/Player/PlayerBackgroundSheet.h"
 #import "Core/SGDataRoot.h"
 #import <PhotosUI/PhotosUI.h>
@@ -993,7 +995,8 @@ static void configureMixBitmap(UICollectionViewCell *cell, NSInteger index) {
 // The progress bar's slider (01.txt:224), tracking without a touch so the harness can scrub it in code.
 @interface _TtCO17NowPlaying_ECMKit11ProgressBar6Slider : UISlider {
 @public
-    struct { float speed; uint8_t absent; } animationSpeed;
+    // 921003040: Float? at +48, model at +112, seekHandler at +176 (before Swift ivar sliding).
+    struct { float speed; uint8_t absent; uint8_t interveningFields[59]; } animationSpeed;
     uint8_t model[64];
     void *seekHandler;
 }
@@ -2262,6 +2265,83 @@ static void checkPreviewFade(UIView *host, UIView *tilt, UIImageView *bitmap) {
             [self expectFooterRowWithQueueStandIn:YES];
             HARNESS_CHECK(!self->_failures);
             NSLog(@"[harness] late-wide passed"); exit(0);
+        });
+        return YES;
+    }
+    if ([scenario() isEqual:@"late"]) {
+        NSArray<SGKaraokeLine *> *lines = SGKaraokeLinesForTrack(@"harness");
+        void (^tell)(void) = ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:SGKaraokeLinesKeptNotification object:SGKaraokePlayingTrack()];
+        };
+        UILabel *(^waitingLabel)(void) = ^UILabel *{
+            SGRKaraokeView *view = (SGRKaraokeView *)firstOfClass(self.window, @"SGRKaraokeView");
+            for (UIView *box in view.superview.subviews) {
+                UILabel *label = box == view ? nil : box.subviews.firstObject;
+                if ([label isKindOfClass:UILabel.class]) return label;
+            }
+            return nil;
+        };
+        CGFloat (^seen)(void) = ^CGFloat {
+            UILabel *label = waitingLabel();
+            return (label.layer.presentationLayer ?: label.layer).opacity * label.superview.alpha;
+        };
+        SGKaraokeKeepLines(@"harness", nil);
+        after(1, ^{
+            SGRHarnessSetTrack(@"spotify:track:one", nil, NO);
+            [self expect:!SGRPlayerLyricsGlyphInWindow(self.window).enabled step:@"no lines and no look for any" detail:@"the button is off"];
+            SGRPlayerToggleLyrics();
+            [self expect:!SGRPlayerLyricsOpen() step:@"no lines and no look for any" detail:@"the page stays closed"];
+            SGRHarnessLooking(YES);
+            SGRHarnessSetTrack(@"spotify:track:two", nil, NO);
+            after(0.1, ^{
+                [self expect:SGRPlayerLyricsGlyphInWindow(self.window).enabled step:@"a look begun" detail:@"the button works"];
+                SGRPlayerToggleLyrics();
+                [self expect:SGRPlayerLyricsOpen() step:@"a look begun" detail:@"the page opens"];
+            });
+            after(0.3, ^{ [self expect:seen() < 0.05 step:@"at first" detail:[NSString stringWithFormat:@"nothing is said yet (%.2f)", seen()]]; });
+            after(1.5, ^{
+                [self expect:seen() > 0.95 step:@"a moment later" detail:[NSString stringWithFormat:@"the page says that it looks (%.2f)", seen()]];
+                SGRHarnessLookupFailed();
+                tell();
+                UIView *view = firstOfClass(self.window, @"SGRKaraokeView");
+                UIButton *retry = [view valueForKey:@"loadFailure"];
+                CALayer *label = waitingLabel().layer;
+                afterState(PLAYER_GATE(!view.hidden && !retry.hidden && retry.enabled && (label.presentationLayer ?: label).opacity == 0), ^{
+                    [retry sendActionsForControlEvents:UIControlEventTouchUpInside];
+                    after(0.2, ^{
+                        [self expect:SGKaraokeLooking(@"two") && seen() < 0.05 step:@"same-track retry" detail:@"the delay starts again"];
+                    });
+                });
+            });
+            after(6.5, ^{
+                [self expect:[SGKaraokePlayingTrack() isEqual:@"two"] && SGKaraokeLooking(@"two") && seen() > 0.95
+                      step:@"retry loading" detail:@"the same song shows the delayed label"];
+                [self expect:SGRPlayerLyricsOpen() && ![[firstOfClass(self.window, @"SGRKaraokeView") valueForKey:@"extrasHidden"] boolValue]
+                      step:@"past the rest" detail:@"the page waits with its controls"];
+                SGRHarnessLooking(NO);
+                SGKaraokeKeepLines(@"harness", lines);
+                tell();
+            });
+            after(7.5, ^{
+                SGRKaraokeView *view = (SGRKaraokeView *)firstOfClass(self.window, @"SGRKaraokeView");
+                [self expect:seen() < 0.05 && !view.hidden && [[view valueForKey:@"shown"] count] step:@"the lines came"
+                      detail:[NSString stringWithFormat:@"they are up, the words gone (%.2f)", seen()]];
+                SGKaraokeKeepLines(@"harness", nil);
+                SGRHarnessLooking(YES);
+                SGRHarnessSetTrack(@"spotify:track:three", nil, NO);
+            });
+            after(12, ^{
+                [self expect:SGRPlayerLyricsOpen() && seen() > 0.95 step:@"a next song without lines yet"
+                      detail:[NSString stringWithFormat:@"the page says so again (%.2f)", seen()]];
+                SGRHarnessLooking(NO);
+                tell();
+            });
+            after(13, ^{
+                [self expect:!SGRPlayerLyricsOpen() && !SGRPlayerLyricsGlyphInWindow(self.window).enabled step:@"none found" detail:@"the page is closed, the button off"];
+                NSLog(@"[harness] late checks: %lu of %lu right -- %@", (unsigned long)(self->_checks - self->_failures),
+                      (unsigned long)self->_checks, self->_failures ? @"FAIL" : @"PASS");
+                exit(self->_failures ? 1 : 0);
+            });
         });
         return YES;
     }
@@ -5615,6 +5695,12 @@ static void installSettingsWorkProbes(void) {
         [page().view setNeedsLayout];
         [page().view layoutIfNeeded];
         [table() layoutIfNeeded];
+        rowFrame = [table() rectForRowAtIndexPath:markerPath];
+        belowPreview = CGRectGetMaxY(card().superview.frame) - table().bounds.origin.y + 40;
+        [table() setContentOffset:CGPointMake(0, CGRectGetMidY(rowFrame) - belowPreview) animated:NO];
+        [page().view setNeedsLayout];
+        [page().view layoutIfNeeded];
+        [table() layoutIfNeeded];
         // cellOf scrolls to the bottom; resolve the cell at the measurement offset instead.
         UITableViewCell *cell = [table() cellForRowAtIndexPath:markerPath];
         HARNESS_CHECK(cell.window);
@@ -7514,7 +7600,7 @@ static id recordGlassStyle(id self, SEL _cmd, NSInteger style) {
     CGFloat track = CGRectGetMaxY([unit convertRect:[slider trackRectForBounds:slider.bounds] fromView:slider]);
     CGFloat baseline = uikitBaseline(elapsed, unit);
     CGFloat (^badgeBaseline)(void) = ^CGFloat {
-        UIFont *font = [badge valueForKey:@"font"];
+        UIFont *font = [badge valueForKey:@"badgeFont"];
         return CGRectGetMinY(badge.frame) + badge.bounds.size.height / 2 - font.lineHeight / 2 + font.ascender;
     };
     [self expect:badge != nil step:@"the badge shows" detail:badge ? NSStringFromCGRect(badge.frame) : @"none"];

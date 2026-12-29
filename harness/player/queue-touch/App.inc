@@ -3,6 +3,10 @@
 @end
 
 @implementation TouchPlayer
+- (id)addToQueue:(SPTPlayerTrack *)track {
+    self.header.text = [@"Added " stringByAppendingString:SGURIString(track.URI)];
+    return nil;
+}
 - (id)skipToNextTrackWithOptions:(id)options track:(SPTPlayerTrack *)track {
     id result = [super skipToNextTrackWithOptions:options track:track];
     self.header.text = self.currentQueue.track.trackTitle;
@@ -13,7 +17,7 @@
     NSUInteger slot = [queue.nextTracks indexOfObjectPassingTest:^BOOL(SPTPlayerTrack *track, NSUInteger idx, BOOL *stop) {
         return [track.trackTitle isEqual:@"Song 2"];
     }];
-    self.header.text = [NSString stringWithFormat:@"Song 2 at %tu", slot];
+    self.header.text = slot == NSNotFound ? @"Removed Song 2" : [NSString stringWithFormat:@"Song 2 at %tu", slot];
     return nil;
 }
 @end
@@ -93,6 +97,7 @@
 
     TouchPlayer *service = [TouchPlayer new];
     player = service;
+    player.readOnlyQueue = [NSProcessInfo.processInfo.arguments containsObject:@"-readOnlyQueue"];
     player.currentQueue = [QueueSnapshot new];
     NSMutableArray *next = [NSMutableArray array];
     NSUInteger count = [NSProcessInfo.processInfo.arguments containsObject:@"-shortQueue"] ? 1 : 50;

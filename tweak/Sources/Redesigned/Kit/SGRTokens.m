@@ -43,6 +43,12 @@ const NSTimeInterval SGRCrossfade = 0.35;
 CGFloat SGRSquareCoverSide(CGFloat width) { return MIN(width - 136, 304); }
 CGFloat SGRSquareCoverTop(CGFloat width) { return (width - SGRSquareCoverSide(width)) / 2 > 112 ? 68 : 114; }
 CGFloat SGRSpotifyCoverSide(CGFloat width) { return MIN(width - 160, 287); }
+void SGRSquareCoverShadow(CALayer *layer) {
+    layer.shadowColor = UIColor.blackColor.CGColor;
+    layer.shadowOpacity = 0.45;
+    layer.shadowRadius = 10;
+    layer.shadowOffset = CGSizeMake(0, 4);
+}
 
 // A layout spring settles in about this long without overshooting; a press gives a little back.
 static const NSTimeInterval kLayoutDuration = 0.45, kPressDuration = 0.32;

@@ -27,6 +27,7 @@ extern const CGFloat SGRActionSpacing;
 CGFloat SGRSquareCoverSide(CGFloat width);
 CGFloat SGRSquareCoverTop(CGFloat width);
 CGFloat SGRSpotifyCoverSide(CGFloat width);
+void SGRSquareCoverShadow(CALayer *layer);
 extern const NSTimeInterval SGRCrossfade;   // 0.35, a new image or field color fading in
 
 UIColor *SGRPrimary(void);      // white

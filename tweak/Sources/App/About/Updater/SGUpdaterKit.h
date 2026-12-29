@@ -11,7 +11,8 @@ static inline NSURL *SGUpdaterWorkRoot(void) {
 
 // Synchronous, off main. The caller owns the private work directory and localIPA access.
 // On failure, progress.localizedAdditionalDescription identifies the rejected step.
-NSURL *SGUpdaterStage(NSString *version, NSURL *localIPA, NSString *bundleID, BOOL keepExtensions, BOOL keepWidgets,
+NSURL *SGUpdaterStage(NSString *version, NSURL *localIPA, NSString *expectedSpotifyVersion,
+                      NSString *bundleID, BOOL keepExtensions, BOOL keepWidgets,
                       NSURL *work, NSProgress *progress);
 NSURL *SGUpdaterPackage(NSURL *app, NSURL *work, NSProgress *progress);
-NSString *SGUpdaterIPAVersion(NSURL *ipa);
+NSString *SGUpdaterIPAVersion(NSURL *ipa, NSProgress *progress);

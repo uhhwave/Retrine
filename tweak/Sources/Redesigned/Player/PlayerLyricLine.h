@@ -9,6 +9,11 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Lyrics/KaraokeTiming.h"
 
+typedef void (*SGRLyricsUnitMoved)(UIViewController *unit, BOOL floating);
+void SGRPlayerWatchLyricsUnit(UIViewController *unit, BOOL floating, SGRLyricsUnitMoved moved);
+void SGRPlayerClearLyricsUnit(UIView *view, UIViewController *unit);
+UIViewController *SGRPlayerAttachedUnitIn(UIView *host, Class unitClass);
+
 // The translation shown under `line`: its own, trimmed, while translations are shown; nil with them off, without
 // one, or for one that only repeats the line (SGLyricsShownTranslation).
 static inline NSString *SGRPlayerLineTranslation(SGKaraokeLine *line, BOOL translationsShown) {

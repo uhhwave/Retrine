@@ -52,5 +52,8 @@ BOOL SGLogFirst(NSMutableSet<NSString *> *__strong *logged, NSString *key);
     NSString *sg_once_key_ = (key); \
     if (SGLogFirst((logged), sg_once_key_)) SGLog(fmt, sg_once_key_); \
 } while (0)
-// Logs every class of the list that this Spotify does not have; a feature calls it from its %ctor.
+// NSClassFromString that asks once for a name Spotify does not have: Swift looks through every type for one, about 2 ms
+// each time. Used for a class that only some versions have and that is looked up more than once at launch. Main thread.
+Class SGFindClass(NSString *name);
+// Logs every class of the list that this Spotify does not have; a feature calls it from its %ctor. Main thread.
 void SGRequireClasses(NSArray<NSString *> *names);

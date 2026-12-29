@@ -2,7 +2,7 @@
 // UIKit owns the live surfaces. The same renderer, without a view or display link, writes the
 // Lock Screen movie in SGShaderPortClip.m. All view and library access stays on main.
 #import "SGPortHost.h"
-#import "SGPortPerformance.h"
+#import "SGPortRenderPolicy.h"
 #import "SGPortDebugHUD.h"
 #import "SGPortBarBeats.h"
 #import "SGPortBarLighting.h"
@@ -91,17 +91,10 @@ static void refreshPlayers(void) {
     }
 }
 
-static BOOL shaderVisible(UIView *view) {
-    for (UIView *host = view; host; host = host.superview) {
-        if (host.hidden || host.alpha < .01) return NO;
-    }
-    return YES;
-}
-
 static BOOL lyricsCoverPlayer(UIWindow *window) {
     for (UIView *lyrics in activeLyrics) {
         UIWindow *other = lyrics.window;
-        if (!other || !shaderVisible(lyrics)) continue;
+        if (!other || !SGPortVisible(lyrics)) continue;
         if (other == window || (other.windowScene && other.windowScene == window.windowScene &&
                                 other.windowLevel > window.windowLevel)) return YES;
     }
@@ -153,7 +146,8 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     CAMetalLayer *_backdrop, *_split;
     BOOL _hdr, _extended, _edrUnavailable;
     BOOL _noDrawable, _reading;
-    BOOL _ownsField, _inactive, _sceneInactive, _stillQueued, _needsStill, _waitingForPermit;
+    SGPortRenderState _renderState;
+    BOOL _ownsField, _stillQueued, _needsStill, _waitingForPermit;
     BOOL _suppressed;
     NSUInteger _attempt;
     SGKaraokeLine *_line;
@@ -182,13 +176,9 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     if (shader.usesSceneVideo)
         [center addObserver:self selector:@selector(sceneVideoChanged:) name:SGPortSceneVideoChanged object:nil];
-    for (NSString *name in @[UIApplicationDidBecomeActiveNotification, UIApplicationWillResignActiveNotification,
-                             UIApplicationDidEnterBackgroundNotification, UIApplicationDidReceiveMemoryWarningNotification,
-                             NSProcessInfoPowerStateDidChangeNotification,
-                             NSProcessInfoThermalStateDidChangeNotification, SGPerformanceChanged, UIScreenBrightnessDidChangeNotification,
+    SGPortObserveRenderState(self, @selector(stateChanged:));
+    for (NSString *name in @[UIApplicationDidReceiveMemoryWarningNotification, SGPerformanceChanged, UIScreenBrightnessDidChangeNotification,
                              UIAccessibilityReduceMotionStatusDidChangeNotification, UIAccessibilityReduceTransparencyStatusDidChangeNotification,
-                             UISceneDidActivateNotification, UISceneWillDeactivateNotification, UISceneDidEnterBackgroundNotification,
-                             UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification,
                              SGRPlayerVisibilityDidChangeNotification, SGShaderPortPaletteReadyNotification,
                              SGKaraokeLinesKeptNotification, SGShaderPortDidChangeNotification])
         [center addObserver:self selector:@selector(stateChanged:) name:name object:nil];
@@ -323,17 +313,9 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
         [_renderer purgeLiveTextures];
         return;
     }
-    if ([name isEqual:UIApplicationWillResignActiveNotification] || [name isEqual:UIApplicationDidEnterBackgroundNotification]) _inactive = YES;
-    if ([name isEqual:UIApplicationDidBecomeActiveNotification]) {
-        if (_inactive) _suppressed = NO;
-        _inactive = NO;
-    }
-    if ([name isEqual:UISceneWillDeactivateNotification] || [name isEqual:UISceneDidEnterBackgroundNotification] ||
-        [name isEqual:UISceneDidActivateNotification]) {
-        if (note.object != self.window.windowScene) return;
-        if (_sceneInactive && [name isEqual:UISceneDidActivateNotification]) _suppressed = NO;
-        _sceneInactive = ![name isEqual:UISceneDidActivateNotification];
-    }
+    SGPortRenderState previous = _renderState;
+    if (!SGPortUpdateRenderState(&_renderState, self.window, note)) return;
+    if ((previous.inactive && !_renderState.inactive) || (previous.sceneInactive && !_renderState.sceneInactive)) _suppressed = NO;
     if ([name isEqual:SGShaderPortDidChangeNotification] && note.object && ![note.object isEqual:@(_shader.spot)]) return;
     if ([name isEqual:SGShaderPortPaletteReadyNotification] && (_shader.builtInPrism || _renderer.wantsClip)) return;
     if ([name isEqual:SGKaraokeLinesKeptNotification] && !_renderer.wantsLyrics && _shader.spot != SGShaderPortSpotLyrics) return;
@@ -495,9 +477,7 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     if (_shader.spot == SGShaderPortSpotTabBar &&
         (UIAccessibilityIsReduceMotionEnabled() || UIAccessibilityIsReduceTransparencyEnabled())) return NO;
     return !_shader.problem && window && !CGRectIsEmpty(self.bounds) &&
-        !_inactive && !_sceneInactive && UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
-        (!window.windowScene || window.windowScene.activationState == UISceneActivationStateForegroundActive) &&
-        !SGCloverPaused() && shaderVisible(self.superview) &&
+        SGPortRenderAllowed(_renderState, window) && SGPortVisible(self.superview) &&
         CGRectIntersectsRect(self.bounds, [self convertRect:window.bounds fromView:window]) &&
         SGRShaderHostVisible(self.superview, _shader.spot) && (_shader.spot != SGShaderPortSpotPlayer || !lyricsCoverPlayer(window));
 }
@@ -619,7 +599,7 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    _sceneInactive = NO;
+    _renderState.sceneInactive = NO;
     if (_shader.backgroundPass && self.window) [self.superview setNeedsLayout];
     [self setNeedsLayout];
     [self updateMotion];
@@ -749,7 +729,7 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
 - (id<CAMetalDrawable>)projectGlass:(UIView *)glass split:(BOOL)split frame:(SGPortFrame *)frame opacity:(float)opacity {
     CAMetalLayer *layer = split ? _split : _backdrop;
     CGRect rect = CGRectZero;
-    if (glass && glass.window == self.window && shaderVisible(glass)) {
+    if (glass && glass.window == self.window && SGPortVisible(glass)) {
         CALayer *shown = glass.layer.presentationLayer, *canvas = self.layer.presentationLayer;
         rect = shown && canvas ? [shown convertRect:shown.bounds toLayer:canvas]
                               : [self convertRect:glass.bounds fromView:glass];

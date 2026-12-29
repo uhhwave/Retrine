@@ -24,6 +24,7 @@
 #import "Core/SGOptionalWork.h"
 #import "AnimatedArtwork.h"
 #import "SGLockArtworkStart.h"
+#import "SGNowPlayingIdentity.h"
 #import "SGFluidClip.h"
 #import "SGMotionClip.h"
 #import "SGAlbumCovers.h"
@@ -221,8 +222,8 @@ static MPMediaItemArtwork *attachStill(id owner, UIImage *image) {
 
 static BOOL matchesInfo(SGShownTrack *track, NSDictionary *info) {
     if (![track.title isEqual:info[MPMediaItemPropertyTitle]]) return NO;
-    NSString *uri = info[MPNowPlayingInfoPropertyExternalContentIdentifier];
-    return ![uri isKindOfClass:NSString.class] || ![uri hasPrefix:@"spotify:"] || [track.uri isEqual:uri];
+    NSString *uri = SGNowPlayingSpotifyURI(info);
+    return !uri || [track.uri isEqual:uri];
 }
 
 static MPMediaItemArtwork *standaloneStill(NSDictionary *info) {

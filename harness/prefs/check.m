@@ -8,6 +8,12 @@
 
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #cond); exit(1); } } while (0)
 
+static NSUInteger asked;
+static BOOL anyOn(void) {
+    asked++;
+    return SGHidden(@"spotifyglass.test.flag") || SGHidden(@"spotifyglass.test.other");
+}
+
 static void runOnOtherThread(dispatch_block_t block) {
     pthread_t caller = pthread_self();
     __block BOOL offThread = NO;
@@ -126,6 +132,51 @@ int main(void) {
             HARNESS_FAIL(@"Malformed preference raised %@", exception.reason);
         }
         [store removeObjectForKey:SGKeyStock];
+
+        // An answer over several switches is worked out once, and again after any change: through the accessors,
+        // straight to the store or from another thread. A tagged unmemoized write leaves it alone.
+        NSString *other = @"spotifyglass.test.other", *counter = @"spotifyglass.test.counter";
+        [store removeObjectForKey:flag];
+        [store removeObjectForKey:other];
+        [store removeObjectForKey:counter];
+        asked = 0;
+        SGPrefsAnswer any = {0};
+        CHECK(!SGPrefsAnswered(&any, anyOn) && !SGPrefsAnswered(&any, anyOn) && asked == 1);
+        SGSetEnabled(other, YES);
+        CHECK(SGPrefsAnswered(&any, anyOn) && SGPrefsAnswered(&any, anyOn) && asked == 2);
+        [store setBool:NO forKey:other];
+        CHECK(!SGPrefsAnswered(&any, anyOn) && asked == 3);
+        runOnOtherThread(^{ [store setBool:YES forKey:flag]; });
+        CHECK(SGPrefsAnswered(&any, anyOn) && asked == 4);
+        SGPrefsWriteUnmemoized(^{ [store setInteger:5 forKey:counter]; });
+        CHECK(SGPrefsAnswered(&any, anyOn) && asked == 4);
+        [store removeObjectForKey:flag];
+        [store removeObjectForKey:other];
+        CHECK(!SGPrefsAnswered(&any, anyOn));
+
+        // SGObservePrefs: told of every write with the new value readable, on the writing thread, and what is kept
+        // is dropped once however many ask; an unmemoized write keeps it.
+        __block int told = 0, first = 0;
+        __block NSThread *where = nil;
+        __block NSInteger seen = 0;
+        SGObservePrefs(^{ first++; });
+        SGObservePrefs(^{ told++; where = NSThread.currentThread; seen = SGInt(choice, 0); });
+        [store setInteger:42 forKey:choice];
+        CHECK(told == 1 && first == 1 && where == NSThread.currentThread && seen == 42);
+        asked = 0;
+        SGPrefsAnswer kept = {0};
+        SGPrefsAnswered(&kept, anyOn);
+        SGPrefsWriteUnmemoized(^{ [store setInteger:6 forKey:counter]; });
+        SGPrefsAnswered(&kept, anyOn);
+        CHECK(told == 2 && asked == 1);
+        __block NSThread *setter = nil;
+        runOnOtherThread(^{
+            setter = NSThread.currentThread;
+            [store setInteger:99 forKey:choice];
+        });
+        CHECK(told == 3 && where == setter && seen == 99);
+        [store removeObjectForKey:counter];
+        [store removeObjectForKey:choice];
 
         NSString *text = @"spotifyglass.harness.restart";
         // The restart count: settings that read otherwise than they did before their first write, one put back no longer.

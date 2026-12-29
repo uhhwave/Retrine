@@ -40,6 +40,8 @@ void SGVitrineDJShortcut(NSString *ask, NSMutableDictionary *reply);
 NSString *SGDJWriter(void);
 
 // For the player (DJLabels.x). Main queue.
+#define SGDJCachedGenreDidChange @"spotifyglass.dj.cachedGenreDidChange"
+NSString *SGDJCachedGenre(NSString *uri);
 NSString *SGVitrineDJReason(void);            // why the set that plays was picked, nil when that is not known
 NSArray<UIMenuElement *> *SGVitrineDJMenu(void);
 BOOL SGVitrineDJPlays(void);                  // whether the DJ plays

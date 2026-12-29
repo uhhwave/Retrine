@@ -128,6 +128,22 @@ static BOOL tap(UIMenuElement *element) {
     handler(action);
     return YES;
 }
+static BOOL confirmRemoval(UIMenuElement *element) {
+    sg_alert = nil;
+    if (!tap(element)) return NO;
+    HARNESS_AWAIT(sg_alert);
+    UIAlertController *alert = sg_alert;
+    sg_alert = nil;
+    if (![alert.title isEqual:@"Remove This Translation?"]) return NO;
+    for (UIAlertAction *action in alert.actions) {
+        if (action.style != UIAlertActionStyleDestructive || ![action.title isEqual:@"Remove"] || !action.enabled) continue;
+        void (^handler)(UIAlertAction *) = [action valueForKey:@"handler"];
+        if (!handler) return NO;
+        handler(action);
+        return YES;
+    }
+    return NO;
+}
 static BOOL again(SGRKaraokeView *view, NSString *translator) {
     UIMenuElement *menu = item(view, @"Translate Again");
     return [menu isKindOfClass:UIMenu.class] && tap(itemIn((UIMenu *)menu, translator));
@@ -470,7 +486,7 @@ void SGHarnessRunTranslationCheck(UIWindow *window) {
     sg_alert = nil;
     check(again(player, @"Translate with Google"), @"Translate Again with Google is tapped");
     check([translations(lines) isEqualToString:before] && [saved() isEqualToDictionary:savedBefore], @"a failure changes no line and nothing saved");
-    check([sg_alert.title isEqualToString:@"No translation"] && [sg_alert.message containsString:@"keep their previous translation"], @"its alert says the lines keep their translation");
+    check([sg_alert.title isEqualToString:@"No Translation"] && [sg_alert.message containsString:@"keep their previous translation"], @"its alert says the lines keep their translation");
     check(SGHarnessTranslationJobs() == 0 && !spinning(player) && !spinning(page), @"the job ended and nothing spins");
 
     // A partial answer replaces only the lines it has.
@@ -478,7 +494,7 @@ void SGHarnessRunTranslationCheck(UIWindow *window) {
     sg_alert = nil;
     again(player, @"Translate with Google");
     check([translations(lines) isEqualToString:@"one two | G2: tres cuatro* | Gemini: cinco seis* | Gemini: siete ocho*"], translations(lines));
-    check([sg_alert.title isEqualToString:@"Partly translated"] && [sg_alert.message containsString:@"keep their previous translation"], @"its alert says it is partly translated");
+    check([sg_alert.title isEqualToString:@"Partly Translated"] && [sg_alert.message containsString:@"keep their previous translation"], @"its alert says it is partly translated");
 
     // While a job works: both spin, no translator is offered, Remove is; hiding it then stands through the answer.
     googleHolds();
@@ -499,7 +515,7 @@ void SGHarnessRunTranslationCheck(UIWindow *window) {
     // Asking switches the translation on; Remove while it works stops it, and its answer is dropped.
     again(player, @"Translate with Google");
     check(shown(), @"asking switches the translation back on");
-    tap(item(page, @"Remove Translation"));
+    check(confirmRemoval(item(page, @"Remove Translation")), @"confirm removal while a translation is running");
     check([translations(lines) isEqualToString:@"one two | - | - | -"], translations(lines));
     check([translations(copies) isEqualToString:translations(lines)], @"in both views' lines");
     check(!saved() && SGHarnessTranslationJobs() == 0, @"its saved translation and its job are gone");
@@ -557,7 +573,7 @@ void SGHarnessRunTranslationCheck(UIWindow *window) {
     __block BOOL sent = NO;
     SGHarnessGoogle = ^(NSArray<SGKaraokeLine *> *sentLines, SGHarnessDone done) { sent = YES; };
     check(tap(oldAgain) && !sent && SGHarnessTranslationJobs() == 0, @"an old Translate Again sends nothing for the new song");
-    check(tap(oldRemove) && !saved() && [SGHarnessSavedTranslations[@"other|en"] isEqualToDictionary:@{@"x": @"y"}],
+    check(confirmRemoval(oldRemove) && !saved() && [SGHarnessSavedTranslations[@"other|en"] isEqualToDictionary:@{@"x": @"y"}],
           @"an old Remove deletes the song it was offered for, not the new one");
     check([translations(copies) isEqualToString:@"one two | - | - | -"], @"and the view still on that song goes back to its lyrics");
 

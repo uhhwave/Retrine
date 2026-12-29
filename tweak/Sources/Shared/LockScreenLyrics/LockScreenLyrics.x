@@ -10,7 +10,7 @@
 #if SG_CLOVER
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #endif
-#import "Shared/Lyrics/KaraokeTiming.h"
+#import "SGLyricsRest.h"
 #import "Shared/Player/NowPlayingExtras.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/PlayerVoice.h"
@@ -98,19 +98,6 @@ NSString *SGLyricsShownLineTag(void) {
     if (shown == SGRLyricsReadingNone) return @"";
     return [NSString stringWithFormat:@"p%ld%d%d%d", (long)shown, leads, SGFlag(SGKeyLyricsPronunciationHangul, NO),
             SGFlag(SGKeyLyricsJapaneseKana, NO)];
-}
-
-// The successor must have started AND the lead's backing must have finished.
-static NSInteger nextBoundary(NSArray<SGKaraokeLine *> *lines, NSInteger index, NSInteger position) {
-    SGKaraokeLine *next = index + 1 < (NSInteger)lines.count ? lines[index + 1] : nil;
-    if (index < 0) return next ? next.start - position : -1;
-    SGKaraokeLine *line = lines[index];
-    NSInteger boundary = next ? MAX(next.start, SGKaraokeSungEnd(line)) : NSIntegerMax;
-    NSInteger rest = line.end + SGKaraokeBreakMs + 1;
-    NSInteger returnAt = next ? next.start - SGKaraokeBreakMs : NSIntegerMax;
-    if (rest < returnAt && position < returnAt)
-        boundary = MIN(boundary, position < rest ? rest : returnAt);
-    return boundary == NSIntegerMax ? -1 : boundary - position;
 }
 
 extern NSNotificationName const SGKaraokeLookupReadyNotification;
@@ -211,6 +198,7 @@ static NSString *lineFor(NSDictionary *info, double elapsed, NSTimeInterval *wai
     if (SGKaraokePublishedTiming(lines) == SGKaraokeTimingNone) return nil;
     NSInteger position = (NSInteger)(elapsed * 1000) - SGKaraokeDelayMs();
     NSInteger index = SGKaraokeLeadLine(lines, position);
+    SGLyricsRest rest = SGLyricsRestAt(lines, index, position);
     NSInteger low = NSIntegerMin, high = NSIntegerMax;
     if (index < 0) {
         if (lines.count) high = lines[0].start;
@@ -225,24 +213,16 @@ static NSString *lineFor(NSDictionary *info, double elapsed, NSTimeInterval *wai
             if (prevEnd > low) low = prevEnd;
         }
         if (nextLine) high = MAX(nextLine.start, SGKaraokeSungEnd(line));
-        NSInteger rest = line.end + SGKaraokeBreakMs + 1;
-        NSInteger returnAt = nextLine ? nextLine.start - SGKaraokeBreakMs : NSIntegerMax;
-        if (rest < returnAt) {
-            if (position < rest) high = MIN(high, rest);
-            else if (position < returnAt) { low = MAX(low, rest); high = MIN(high, returnAt); }
-            else low = MAX(low, returnAt);
+        if (rest.start < rest.end) {
+            if (position < rest.start) high = MIN(high, rest.start);
+            else if (rest.resting) { low = MAX(low, rest.start); high = MIN(high, rest.end); }
+            else low = MAX(low, rest.end);
         }
     }
-    NSInteger ms = nextBoundary(lines, index, position);
+    NSInteger ms = high == NSIntegerMax ? -1 : high - position;
     // A ms on, past the truncation of `position` above.
     if (ms > 0) *wait = (ms + 1) / 1000.0;
-    if (index < 0) {
-        if (intervalStartMs) *intervalStartMs = low;
-        if (intervalEndMs) *intervalEndMs = high;
-        return nil;
-    }
-    BOOL nextFarOff = index + 1 == (NSInteger)lines.count || lines[index + 1].start - position > SGKaraokeBreakMs;
-    if (position > lines[index].end + SGKaraokeBreakMs && nextFarOff) {
+    if (rest.resting) {
         if (intervalStartMs) *intervalStartMs = low;
         if (intervalEndMs) *intervalEndMs = high;
         return nil;
@@ -580,9 +560,7 @@ static void lookNow(void) {
     // So does the lyrics' choice of pronunciation (SGLyricsShownLine), paused or not.
     static NSString *shownTag;
     shownTag = SGLyricsShownLineTag();
-    [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
-                                                usingBlock:^(NSNotification *note) {
-        SGPrefsChanged();
+    SGObservePrefs(^{
         NSString *tag = SGLyricsShownLineTag();
         BOOL retagged;
         @synchronized (sg_lock) {
@@ -594,7 +572,7 @@ static void lookNow(void) {
         NSInteger mode = SGInt(SGKeyLockScreenLyricsLine, SGLockScreenLyricsLineOriginal);
         if (atomic_exchange(&rowMode, mode) != mode || retagged) dispatch_async(dispatch_get_main_queue(), ^{ tick(NO); });
         else if (moved) dispatch_async(dispatch_get_main_queue(), ^{ lookNow(); });
-    }];
+    });
     // The timer waits for Spotify to report a playing track; nothing before that has a line to show.
     SGLog(@"lock screen lyrics: on");
 }

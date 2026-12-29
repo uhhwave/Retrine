@@ -28,9 +28,19 @@ static void count(NSUInteger *counter) {
 void SGPortSkipPreparation(void) { count(&metrics.skipped); }
 
 void SGPortCancelPreparation(NSProgress *job) {
-    if (!job || job.cancelled) return;
-    [job cancel];
-    count(&metrics.cancelled);
+    @synchronized (job) {
+        if (!job || job.cancelled) return;
+        [job cancel];
+        count(&metrics.cancelled);
+    }
+}
+
+BOOL SGPortCommitPreparedCommand(id<MTLCommandBuffer> command, NSProgress *job) {
+    @synchronized (job) {
+        if (job.cancelled) return NO;
+        [command commit];
+        return YES;
+    }
 }
 
 static void recordCost(NSUInteger *counter, uint64_t *total, uint64_t start) {
@@ -137,14 +147,21 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
         if (cached) { count(&metrics.hits); return cached; }
         SGPortProgram *program = [[self alloc] initWithShader:shader source:source device:device job:job];
         if (job.cancelled) return nil;
-        if (!program->_problem) [programs setObject:program forKey:key];
+        if (!program->_retryable) {
+            if (program->_problem) {
+                NSString *problem = program->_problem;
+                program = [self new];
+                program->_problem = problem;
+            }
+            [programs setObject:program forKey:key];
+        }
         return program;
     }
 }
 
 - (void)creationFailed:(NSError *)error message:(NSString *)message {
-    _retryable = ([error.domain isEqual:MTLLibraryErrorDomain] && error.code == MTLLibraryErrorInternal) ||
-        SGPortCommandFailure(error) == SGPortFailureRetryable;
+    _retryable = !error || ([error.domain isEqual:MTLLibraryErrorDomain] && error.code == MTLLibraryErrorInternal) ||
+        SGPortCommandFailure(error) != SGPortFailurePermanent;
     _problem = error.localizedDescription ?: message;
 }
 
@@ -295,8 +312,10 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
         if (!d.vertexFunction || !d.fragmentFunction) { _problem = SGL(@"clover.metal.stage", @"Missing lyrics background stage."); return; }
         MTLRenderPipelineReflection *back = nil;
         _backPass = compilePipeline(library.device, d, &back, &error, job);
-        if (!_backPass || ![self checkLines:back background:YES]) {
-            [self creationFailed:_backPass ? nil : error message:SGL(@"clover.metal.background", @"Unsupported lyrics background bindings.")];
+        if (!_backPass || !back || ![self checkLines:back background:YES]) {
+            NSString *problem = SGL(@"clover.metal.background", @"Unsupported lyrics background bindings.");
+            if (_backPass && back) _problem = problem;
+            else [self creationFailed:_backPass ? nil : error message:problem];
             return;
         }
         d.vertexFunction = [library newFunctionWithName:@"sgFullscreen"];
@@ -332,6 +351,23 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
     return SGPortFailurePermanent;
 }
 
+// Metal releases the handler without invoking it when an unsubmitted command is discarded.
+@interface SGPortFramePermit : NSObject
+@property (nonatomic, strong) dispatch_semaphore_t semaphore;
+- (void)finish;
+@end
+
+@implementation SGPortFramePermit
+- (void)finish {
+    if (!_semaphore) return;
+    dispatch_semaphore_signal(_semaphore);
+    _semaphore = nil;
+}
+- (void)dealloc {
+    [self finish];
+}
+@end
+
 @implementation SGPortRenderer {
     id<MTLCommandQueue> _queue;
     SGPortProgram *_program;
@@ -366,9 +402,13 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
 }
 
 - (instancetype)initWithShader:(SGPortShader *)shader job:(NSProgress *)job {
+    return [self initWithShader:shader job:job previewMaxPixelSize:0];
+}
+
+- (instancetype)initWithShader:(SGPortShader *)shader job:(NSProgress *)job previewMaxPixelSize:(NSUInteger)maxPixels {
     if (!(self = [super init]) || job.cancelled) return nil;
     uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    [self prepare:shader job:job];
+    [self prepare:shader job:job previewMaxPixelSize:maxPixels];
     recordCost(&metrics.preparations, &metrics.prepareNS, start);
 #if SG_DRIVER
     SGPortCompileMetrics m = SGPortCompilation();
@@ -385,7 +425,7 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
     _problem = message;
 }
 
-- (void)prepare:(SGPortShader *)shader job:(NSProgress *)job {
+- (void)prepare:(SGPortShader *)shader job:(NSProgress *)job previewMaxPixelSize:(NSUInteger)maxPixels {
     _device = MTLCreateSystemDefaultDevice();
     _queue = [_device newCommandQueue];
     if (!_queue) {
@@ -431,7 +471,12 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
         NSUInteger i = slot.unsignedIntegerValue;
         if (i >= 4) continue;
         CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url,NULL);
-        CGImageRef image = src ? CGImageSourceCreateImageAtIndex(src,0,NULL) : NULL;
+        CGImageRef image = NULL;
+        if (src && maxPixels) {
+            NSDictionary *options = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                                      (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@(maxPixels)};
+            image = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)options);
+        } else if (src) image = CGImageSourceCreateImageAtIndex(src,0,NULL);
         if (src) CFRelease(src);
         if (!image || CGImageGetWidth(image) > 4096 || CGImageGetHeight(image) > 4096) {
             if (image) CGImageRelease(image);
@@ -439,7 +484,8 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
             _problem = [NSString stringWithFormat:SGL(@"clover.metal.decode", @"Cannot decode %@"), url.lastPathComponent];
             return;
         }
-        _images[i] = [self texture:image width:CGImageGetWidth(image) height:CGImageGetHeight(image) mipmaps:YES];
+        if (!job.cancelled)
+            _images[i] = [self texture:image width:CGImageGetWidth(image) height:CGImageGetHeight(image) mipmaps:!maxPixels job:job];
         CGImageRelease(image);
         if (!_images[i]) return;
         _imageReady[i] = 1;
@@ -454,6 +500,13 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
         _sampler = [_device newSamplerStateWithDescriptor:sampler];
         if (!_sampler) [self resourceFailure:SGL(@"clover.metal.sampler", @"Could not allocate a sampler.")];
     }
+}
+
+- (NSUInteger)previewTextureBytes {
+    NSUInteger bytes = _blank.allocatedSize + _previous.allocatedSize + _map.allocatedSize + _background.allocatedSize +
+        _state.allocatedSize + _nextState.allocatedSize;
+    for (NSUInteger i = 0; i < sizeof(_images) / sizeof(_images[0]); i++) bytes += _images[i].allocatedSize;
+    return bytes;
 }
 
 - (BOOL)beginFrame {
@@ -479,10 +532,10 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
 
 // Downsample the original CGImage once, independently of whether a host has its final bounds yet.
 - (id<MTLTexture>)texture:(CGImageRef)image width:(NSUInteger)width height:(NSUInteger)height {
-    return [self texture:image width:width height:height mipmaps:NO];
+    return [self texture:image width:width height:height mipmaps:NO job:nil];
 }
 
-- (id<MTLTexture>)texture:(CGImageRef)image width:(NSUInteger)width height:(NSUInteger)height mipmaps:(BOOL)mips {
+- (id<MTLTexture>)texture:(CGImageRef)image width:(NSUInteger)width height:(NSUInteger)height mipmaps:(BOOL)mips job:(NSProgress *)job {
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, 4 * width, space,
         kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
@@ -512,7 +565,7 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
         }
         [blit generateMipmapsForTexture:texture];
         [blit endEncoding];
-        [command commit];
+        if (!SGPortCommitPreparedCommand(command, job)) return nil;
     }
     return texture;
 }
@@ -1117,9 +1170,10 @@ static int elementAt(const simd_float4 *rects, float x, float y) {
         if (target && !_problem) [self resourceFailure:SGL(@"clover.metal.frame", @"Could not encode the Metal frame.")];
         return nil;
     }
-    dispatch_semaphore_t permit = _permits[_slot];
+    SGPortFramePermit *permit = [SGPortFramePermit new];
+    permit.semaphore = _permits[_slot];
     _slot = NSNotFound;
-    [command addCompletedHandler:^(id<MTLCommandBuffer> result) { dispatch_semaphore_signal(permit); }];
+    [command addCompletedHandler:^(id<MTLCommandBuffer> result) { [permit finish]; }];
     return command;
 }
 @end

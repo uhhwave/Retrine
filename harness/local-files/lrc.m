@@ -12,6 +12,7 @@
 #include <spawn.h>
 #include <stdatomic.h>
 #include <unistd.h>
+#include <sys/stat.h>
 extern char **environ;
 
 #import "../harness-fail.h"
@@ -752,6 +753,22 @@ static void asyncLibraryCheck(void) {
         CHECK(atomic_load(&cacheParses) == afterScan);
         before = afterScan;
     }
+    NSString *path = lyricsPath(@"cache-40.lrc");
+    struct stat initial, edited, replaced;
+    CHECK(!stat(path.fileSystemRepresentation, &initial));
+    CHECK([@"[00:01]In place" writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil]);
+    CHECK(!stat(path.fileSystemRepresentation, &edited) && initial.st_ino == edited.st_ino && initial.st_size != edited.st_size);
+    CHECK([asyncLyrics(selected, nil).texts.firstObject isEqual:@"In place"]);
+    NSDate *mtime = [NSDate dateWithTimeIntervalSince1970:1000000000];
+    CHECK([@"[00:01]Modified" writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil]);
+    CHECK([NSFileManager.defaultManager setAttributes:@{NSFileModificationDate:mtime} ofItemAtPath:path error:nil]);
+    CHECK(!stat(path.fileSystemRepresentation, &edited) && initial.st_ino == edited.st_ino);
+    CHECK([asyncLyrics(selected, nil).texts.firstObject isEqual:@"Modified"]);
+    CHECK([@"[00:01]Replaced" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    CHECK([NSFileManager.defaultManager setAttributes:@{NSFileModificationDate:mtime} ofItemAtPath:path error:nil]);
+    CHECK(!stat(path.fileSystemRepresentation, &replaced) && edited.st_ino != replaced.st_ino &&
+          edited.st_size == replaced.st_size && edited.st_mtime == replaced.st_mtime);
+    CHECK([asyncLyrics(selected, nil).texts.firstObject isEqual:@"Replaced"]);
     CHECK(deleteLRC(@"cache-40.lrc"));
     CHECK([importLRC(lrc(@"cache-40.lrc", @"[00:02]New selection"), selected, nil) isEqual:@"cache-40.lrc"]);
     CHECK([asyncLyrics(selected, nil).texts.firstObject isEqual:@"New selection"]);
@@ -930,6 +947,9 @@ int main(int argc, char *argv[]) {
         CHECK(!SGImportedLRCFor(@"spotify:track:x", @"HALO", @"beyonce"));
         SGLyricsResult *found = SGImportedLRCFor(@"spotify:local:::x:120", @"HALO", @"beyonce");
         CHECK(found.synced && found.karaokeLines.count == 4);
+        SGKaraokeLine *translated = [found.karaokeLines[2] copy];
+        translated.translation = @"Translated verse";
+        CHECK([SGImportedLRCFilename(@[translated]) isEqual:@"halo.lrc"]);
         NSArray<NSNumber *> *starts = [found.karaokeLines valueForKey:@"start"];
         CHECK([starts isEqualToArray:(@[@10000, @19750, @59750, @64623])]);
         CHECK([SGKaraokeLineText(found.karaokeLines[2]) isEqualToString:@"Remember"]);
@@ -939,7 +959,22 @@ int main(int argc, char *argv[]) {
 
         // A taken name is numbered.
         CHECK([importLRC(lrc(@"halo.lrc", sheet), nil, &error) isEqualToString:@"halo (2).lrc"]);
+        __block NSArray *removedNames;
+        id deletion = [NSNotificationCenter.defaultCenter addObserverForName:SGImportedLRCDidChangeNotification object:nil queue:nil
+            usingBlock:^(NSNotification *note) { if (![note.object count]) removedNames = note.userInfo[SGImportedLRCRemovedNamesKey]; }];
         CHECK(deleteLRC(@"halo (2).lrc"));
+        [NSNotificationCenter.defaultCenter removeObserver:deletion];
+        CHECK([removedNames isEqual:@[@"halo (2).lrc"]]);
+
+        NSString *halo = @"spotify:local:Beyonce::Halo:120";
+        __block BOOL (^wins)(NSString *, NSString *);
+        id addition = [NSNotificationCenter.defaultCenter addObserverForName:SGImportedLRCDidChangeNotification object:nil queue:nil
+            usingBlock:^(NSNotification *note) { wins = note.userInfo[SGImportedLRCWinsMatchKey]; }];
+        CHECK(importLRC(lrc(@"A.lrc", @"[ti:Halo]\n[ar:Beyoncé]\n[00:01]New words"), nil, &error));
+        [NSNotificationCenter.defaultCenter removeObserver:addition];
+        CHECK(wins && wins(halo, @"halo.lrc") && !wins(halo, @"0.lrc") && !wins(@"spotify:local:Someone::Halo:120", @"halo.lrc"));
+        CHECK([SGImportedLRCFor(halo, nil, nil).texts.firstObject isEqual:@"New words"]);
+        CHECK(deleteLRC(@"A.lrc"));
 
         // "Artist - Title" and "Title – Artist" with no tags: the sides come from the track.
         importLRC(lrc(@"Daft Punk - One More Time.lrc", @"[00:01.00]One more time"), nil, &error);

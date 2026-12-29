@@ -61,7 +61,7 @@ static OSStatus mixStage(UInt32 frames, AudioBufferList *data, UInt32 *sounding,
 }
 
 @implementation SGAutoMixDriver {
-    NSString *_key, *_source, *_destination;
+    NSString *_key, *_source, *_destination, *_sourceUID, *_destinationUID;
     SGAutoMixPlan _plan;
     BOOL _preview, _awaitingLanding, _skipped, _seeking, _announced;
     double _previewTarget, _previewIssuedAt;
@@ -72,7 +72,7 @@ static OSStatus mixStage(UInt32 frames, AudioBufferList *data, UInt32 *sounding,
 }
 
 - (void)reset {
-    _key = _source = _destination = nil;
+    _key = _source = _destination = _sourceUID = _destinationUID = nil;
     atomic_store(&previewOutput, NULL);
     _preview = _awaitingLanding = _skipped = _seeking = _announced = NO;
     _facts = nil;
@@ -84,9 +84,23 @@ static OSStatus mixStage(UInt32 frames, AudioBufferList *data, UInt32 *sounding,
     SGPlayerSetMixStage(NULL);
 }
 
+- (void)capturePair:(NSString *)key state:(SPTPlayerState *)state {
+    SPTPlayerTrack *next = SGTransitionNext(state);
+    _key = key;
+    _source = SGURIString(state.track.URI);
+    _sourceUID = SGTrackUID(state.track);
+    _destination = SGURIString(next.URI);
+    _destinationUID = SGTrackUID(next);
+}
+
+- (BOOL)matchesPair:(SPTPlayerState *)state key:(NSString *)key {
+    return [_key isEqual:key] && SGTransitionMatches(state.track, _source, _sourceUID) &&
+        SGTransitionMatches(SGTransitionNext(state), _destination, _destinationUID);
+}
+
 - (void)issue:(dispatch_block_t)command {
     issuing = YES;
-    if (_destination) SGSingPerformMixCommand(_destination, command);
+    if (_destination && !_awaitingLanding) SGSingPerformMixCommand(_destination, command);
     else command();
     _intent = SGTransitionLatestCommand();
     issuing = NO;
@@ -111,9 +125,10 @@ static OSStatus mixStage(UInt32 frames, AudioBufferList *data, UInt32 *sounding,
         [self reset];
         return;
     }
-    if (phase == SGAutoMixIdle && _destination) [self reset];
+    if (phase == SGAutoMixIdle && _destination && !_awaitingLanding) [self reset];
     if (phase == SGAutoMixDraining) return;
-    BOOL arriving = phase != SGAutoMixScheduled && [_destination isEqual:SGURIString(state.track.URI)];
+    BOOL arriving = !_awaitingLanding && phase != SGAutoMixScheduled &&
+        SGTransitionMatches(state.track, _destination, _destinationUID);
     if (!eligible(state, arriving)) {
         SGAutoMixAskStructure(nil, nil);
         if ((phase == SGAutoMixGathering || phase == SGAutoMixReady) && SGPlayerPlaybackIsLocal()) {
@@ -144,10 +159,10 @@ static OSStatus mixStage(UInt32 frames, AudioBufferList *data, UInt32 *sounding,
         return;
     }
     NSString *key = SGAutoMixPairKey(state);
-    if (_key && ![_key isEqual:key]) {
+    if (_key && ![self matchesPair:state key:key]) {
         if (phase == SGAutoMixScheduled && SGAutoMixEngineUnschedule()) phase = SGAutoMixIdle;
         if (phase != SGAutoMixIdle) {
-            SGAutoMixEngineCancel(![_source isEqual:SGURIString(state.track.URI)]);
+            SGAutoMixEngineCancel(!SGTransitionMatches(state.track, _source, _sourceUID));
             if (SGAutoMixEnginePhase() == SGAutoMixIdle) [self reset];
             return;
         }
@@ -155,8 +170,9 @@ static OSStatus mixStage(UInt32 frames, AudioBufferList *data, UInt32 *sounding,
     }
     if (phase == SGAutoMixReady) {
         if (!_skipped) {
-            if (![_key isEqual:SGAutoMixPairKey(player.state)]) {
-                SGAutoMixEngineCancel(false);
+            SPTPlayerState *live = player.state;
+            if (![self matchesPair:live key:SGAutoMixPairKey(live)]) {
+                SGAutoMixEngineCancel(!SGTransitionMatches(live.track, _source, _sourceUID));
                 return;
             }
             _skipped = YES;
@@ -174,7 +190,7 @@ static OSStatus mixStage(UInt32 frames, AudioBufferList *data, UInt32 *sounding,
             !SGTransitionSeekMatches(_previewTarget, sourcePosition, elapsed * state.playbackSpeed)) return;
         _awaitingLanding = NO;
     }
-    if (key) SGAutoMixAskStructure(SGURIString(state.track.URI), SGURIString(SGPlayerUpNextIn(state).URI));
+    if (key) SGAutoMixAskStructure(SGURIString(state.track.URI), SGURIString(SGTransitionNext(state).URI));
     SGAutoMixPlan plan = _plan;
     BOOL planned = key && (_preview || SGAutoMixPlanCurrent(state, NULL, &plan));
     double rate = outputRate();
@@ -192,12 +208,10 @@ static OSStatus mixStage(UInt32 frames, AudioBufferList *data, UInt32 *sounding,
     }
     _plan = plan;
     SGAutoMixSetLocalPlan(state, _plan.pair.exit, _plan.pair.entry, _plan.seconds);
-    _key = key;
-    _source = SGURIString(state.track.URI);
+    [self capturePair:key state:state];
     _rate = rate;
     _scheduledAt = stamp;
     _scheduledPosition = sourcePosition;
-    _destination = SGURIString(SGPlayerUpNextIn(state).URI);
     _facts = SGAutoMixCurrentTransition();
     if (phase != SGAutoMixScheduled && !_preview) {
         SGTransitionTrackLocalCommands(commandIssued);
@@ -225,7 +239,7 @@ static OSStatus mixStage(UInt32 frames, AudioBufferList *data, UInt32 *sounding,
         atomic_store(&previewRate, rate);
         atomic_store(&previewOutput, SGPlayerMusicOutput());
     }
-    _key = key;
+    [self capturePair:key state:state];
     SGTransitionTrackLocalCommands(commandIssued);
     id<SPTPlayer> player = SGPublishedPlayer();
     _awaitingLanding = YES;

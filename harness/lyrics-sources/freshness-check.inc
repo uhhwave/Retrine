@@ -159,6 +159,48 @@ static void checkCommunitySettlement(NSDate *now, NSMutableArray *replies, void 
     puts("community settlement: inline and held replies, exact ages after reload, renewal, provider and retirement");
 }
 
+static void checkTimedFallback(NSDate *now) {
+    RecoveryFixture *f = RecoveryFixture.new;
+    SGLyricsSetOrder(@[@"musixmatch", @"netease"]);
+    NSString *track = fixtureTrackID();
+    NSString *first = [track stringByAppendingString:@"musixmatch"];
+    for (NSInteger day = 0; day < 2; day++) {
+        fetchClock = [now dateByAddingTimeInterval:day * 86400];
+        SGKaraokeRequestLyrics(track);
+        pumpUntil(^BOOL { return f.held[first] != nil; });
+        [f reply:@"musixmatch" track:track result:nil failed:YES];
+        [f reply:@"netease" track:track result:madeUpLyrics(day ? @"Lesser" : @"Saved", day ? SGKaraokeTimingLine : SGKaraokeTimingWords) failed:NO];
+        NSDictionary *record = publishedRecord(track);
+        HARNESS_CHECK([record[@"askAgain"] isEqual:[fetchClock dateByAddingTimeInterval:86400]]);
+        HARNESS_CHECK([record[@"credit"] isEqual:@"Saved"]);
+        forgetKeeper(track); SGLyricsForgetAnswer(track);
+        fetchClock = [fetchClock dateByAddingTimeInterval:86399];
+        SGKaraokeRequestLyrics(track);
+        pumpUntil(^BOOL { return SGKaraokeLinesForTrack(track).count != 0; });
+        HARNESS_CHECK([SGLyricsCreditFor(track) isEqual:@"Saved"] && !f.held.count);
+        forgetKeeper(track); SGLyricsForgetAnswer(track);
+    }
+    fetchClock = [now dateByAddingTimeInterval:172800];
+    SGKaraokeRequestLyrics(track);
+    pumpUntil(^BOOL { return f.held[first] != nil; });
+    [f reply:@"musixmatch" track:track result:linkedReply(@"Recovered") failed:NO];
+    NSDictionary *winner = publishedRecord(track);
+    HARNESS_CHECK([winner[@"credit"] isEqual:@"Recovered"] && !winner[@"askAgain"]);
+    SGKaraokeForgetLyrics(track);
+    [f restore];
+    fetchClock = now;
+    for (NSNumber *timeout in @[@NO, @YES]) {
+        RefinementFixture *test = RefinementFixture.new;
+        [test launch:0 keys:@[@"musixmatch", @"netease"] retireOnDelivery:NO];
+        if (timeout.boolValue) advanceTimers(5);
+        else [test reply:@"musixmatch" track:test.track result:nil failed:YES];
+        [test reply:@"netease" track:test.track result:madeUpLyrics(@"Unsaved", timeout.boolValue ? SGKaraokeTimingLine : SGKaraokeTimingNone) failed:NO];
+        HARNESS_CHECK(test.deliveries == 1 && !recoveryDisk(test.track));
+        [test restore];
+    }
+    puts("Timed fallback: one-day reload, renewal, quality protection, recovery, plain and unanswered exclusions passed");
+}
+
 static void checkOfflineFreshness(void) {
     SGSetEnabled(SGKeyLyricsOffline, YES);
     SGSetInt(SGKeyLyricsAskMode, 0);
@@ -166,9 +208,14 @@ static void checkOfflineFreshness(void) {
     SGLyricsSetOrder(@[@"musixmatch"]);
     NSArray *standard = @[@[@"musixmatch"], @NO, @NO, @NO, @NO];
     NSDate *now = [NSDate dateWithTimeIntervalSince1970:1800000000];
-    fetchClock = now;
+    // A read between two recovery writes can see a wall clock earlier than the file's creation.
+    fetchClock = [NSDate.date dateByAddingTimeInterval:-86400];
     Method clock = class_getClassMethod(NSDate.class, @selector(date));
     IMP originalClock = method_setImplementation(clock, (IMP)fixedFetchClock);
+    checkRecoveryUpgradeAndMiss();
+    fetchClock = now;
+    checkTimedFallback(now);
+    SGSetEnabled(SGKeyLyricsOffline, YES);
     SGLyricsProvider *mm = SGLyricsProviderFor(@"musixmatch"), *ne = SGLyricsProviderFor(@"netease");
     SGLyricsAsk savedMM = mm.ask, savedNE = ne.ask;
     NSMutableArray *replies = [NSMutableArray array];
@@ -475,7 +522,7 @@ static void checkOfflineFreshness(void) {
     SGKaraokeRequestLyrics(track);
     pumpUntil(^BOOL { return replies.count != 0; });
     sg_linkedSong = track; sg_importedReplies = [NSMutableDictionary dictionary];
-    importsChanged(@[[@"spotify:track:" stringByAppendingString:track]]);
+    importsChanged(@[[@"spotify:track:" stringByAppendingString:track]], nil);
     SGKaraokeRequestLyrics(track);
     pumpUntil(^BOOL { return sg_importedReplies[track] != nil; });
     sg_importedReplies[track](linkedReply(@"LinkedImport"));
@@ -662,14 +709,16 @@ static void checkOfflineFreshness(void) {
     BOOL loadAhead = SGEnabled(SGKeyLoadAhead);
     SGSetEnabled(SGKeyLoadAhead, YES);
     SGKaraokeTrackWatcher *watcher = [SGKaraokeTrackWatcher new];
+    SGLyricsSetOrder(@[@"netease"]);
     for (NSString *edit in @[@"order ABA", @"before validation", @"clear Spicy", @"clear Deezer"]) {
         NSString *ahead = fixtureTrackID();
         sg_keyLoaded = sg_arlLoaded = YES;
         sg_key = [edit isEqual:@"clear Spicy"] ? @"dummy-staged-spicy" : nil;
         sg_arl = [edit isEqual:@"clear Deezer"] ? @"dummy-staged-arl" : nil;
-        seedOffline(ahead, 0, mismatch, now);
+        seedOffline(ahead, 0, standard, now);
         NSData *before = [NSData dataWithContentsOfURL:offlineURL(ahead)];
         SGLyricsPlaybackChanged(@"other-playing-track");
+        establishedPlayback(watcher, playback);
         [replies removeAllObjects];
         playback.future = @[admissionTrack(ahead)];
         [watcher playerUpNextDidChange:(id)playback];
@@ -678,8 +727,8 @@ static void checkOfflineFreshness(void) {
         dispatch_block_t mutate = ^{
             HARNESS_CHECK([NSData dataWithContentsOfFile:[sg_testStore stringByAppendingPathComponent:@".pending"]].length);
             if ([edit isEqual:@"order ABA"]) {
-                SGLyricsSetOrder(@[@"netease"]);
                 SGLyricsSetOrder(@[@"musixmatch"]);
+                SGLyricsSetOrder(@[@"netease"]);
             } else if ([edit isEqual:@"clear Spicy"]) {
                 HARNESS_CHECK(SGSpicyLyricsForgetKey() && !SGSpicyLyricsKeySet());
             } else if ([edit isEqual:@"clear Deezer"]) {
@@ -700,6 +749,7 @@ static void checkOfflineFreshness(void) {
     [watcher playerUpNextDidChange:(id)playback];
     [NSNotificationCenter.defaultCenter removeObserver:watcher];
     SGSetEnabled(SGKeyLoadAhead, loadAhead);
+    SGLyricsSetOrder(@[@"musixmatch"]);
     sg_fixtureState = previousState;
     SGLyricsPlaybackChanged(nil);
     puts("review 1: staged prefetch loses to order ABA, changed presence and both post-validation Keychain clears");

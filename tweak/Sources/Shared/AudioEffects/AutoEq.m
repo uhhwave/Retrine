@@ -10,6 +10,7 @@
 #import "Core/SGLocalize.h"
 #import "Core/SGLog.h"
 #import "Core/SGDataRoot.h"
+#import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
 #import "AudioEffects.h"
 #import "AudioEffectsApply.h"
 #import "AudioEffectsPresets.h"
@@ -269,8 +270,8 @@ void SGAutoEqTakeOff(void) {
 
 #pragma mark - a preset per output
 
-static NSDictionary *storedBaseline(void) {
-    id value = [NSUserDefaults.standardUserDefaults objectForKey:SGKeyDSPOutputBaseline];
+static NSDictionary *storedBaseline(NSString *key) {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:key];
     return [value isKindOfClass:NSDictionary.class] && [value[@"values"] isKindOfClass:NSDictionary.class]
            && [value[@"applied"] isKindOfClass:NSString.class] ? value : nil;
 }
@@ -309,7 +310,7 @@ static BOOL playsCorrectionFrom(NSString *uid) {
         && [entry[@"nodes"] isEqual:SGDSPString(SGKeyDSPGraphicEqNodes)];
 }
 
-static NSDictionary *presetValuesFor(id selection, NSDictionary *correction, NSDictionary *before) {
+static NSDictionary *presetValuesFor(id selection, NSDictionary *correction, NSDictionary *before, BOOL track) {
     NSDictionary *preset = [selection isKindOfClass:NSString.class] ? SGDSPUserPresetValues(selection)
         : [SGDSPFactoryPresetWithID(selection[@"factory"]) valuesKeepingGraphicEQFrom:before];
     NSMutableDictionary<NSString *, id> *values = [preset mutableCopy];
@@ -317,6 +318,10 @@ static NSDictionary *presetValuesFor(id selection, NSDictionary *correction, NSD
         values[SGKeyDSPGraphicEq] = @YES;
         values[SGKeyDSPGraphicEqNodes] = correction[@"nodes"];
         values[SGKeyDSPGraphicEqHeadphone] = correction[@"path"];
+    } else if (track && [before[SGKeyDSPGraphicEq] boolValue] && [before[SGKeyDSPGraphicEqHeadphone] length] &&
+               (![preset[SGKeyDSPGraphicEq] boolValue] || ![preset[SGKeyDSPGraphicEqNodes] length])) {
+        for (NSString *key in @[SGKeyDSPGraphicEq, SGKeyDSPGraphicEqNodes, SGKeyDSPGraphicEqHeadphone])
+            values[key] = before[key];
     }
     return values;
 }
@@ -325,40 +330,175 @@ static NSDictionary *presetValuesFor(id selection, NSDictionary *correction, NSD
 // in between finds both. Moving between outputs with a preset keeps the first baseline. The baseline names the
 // output the preset was applied for, so a relaunch on that output can tell it was never left, and is pending
 // until the apply is done, so a launch can tell values the apply left half-way from the user's own edits.
-static void applyPreset(id selection, NSDictionary *entry, NSDictionary *saved) {
+static void applyPreset(NSString *key, NSDictionary *done, NSDictionary *values, NSDictionary *correction) {
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
-    NSDictionary *before = saved[@"values"] ?: baselineValues();
-    NSDictionary *correction = rememberedCorrection(entry);
-    NSDictionary *values = presetValuesFor(selection, correction, before);
-    NSDictionary *done = @{@"values": before, @"applied": SGDSPValuesDigest(values), @"output": sg_outputUID, @"preset": selection};
     NSMutableDictionary *pending = [done mutableCopy];
     pending[@"pending"] = @YES;
-    [store setObject:pending forKey:SGKeyDSPOutputBaseline];
+    [store setObject:pending forKey:key];
     SGDSPApplyValues(values);
-    setFollowed(correction ? sg_outputUID : @"");
-    [store setObject:done forKey:SGKeyDSPOutputBaseline];
+    if ([key isEqual:SGKeyDSPOutputBaseline]) setFollowed(correction ? sg_outputUID : @"");
+    [store setObject:done forKey:key];
+}
+
+static BOOL unchangedPreset(NSDictionary *saved, NSDictionary *current) {
+    return [saved[@"pending"] boolValue] || [SGDSPValuesDigest(current) isEqualToString:saved[@"applied"]];
 }
 
 // The user's values come back when they are what the preset left (or an apply or an earlier restore was cut
 // short); otherwise they changed something and keep it. Either way the baseline goes, after the restore is
 // done. It is pending while the restore runs, so a launch that finds it half-done puts the values back again:
 // applying them is the same each time.
-static void leavePreset(NSDictionary *saved) {
+static void leavePreset(NSString *key, NSDictionary *saved) {
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
-    BOOL untouched = [saved[@"pending"] boolValue] || [SGDSPValuesDigest(SGDSPCurrentValues()) isEqualToString:saved[@"applied"]];
+    BOOL output = [key isEqual:SGKeyDSPOutputBaseline];
+    BOOL untouched = unchangedPreset(saved, SGDSPCurrentValues());
     if (untouched) {
         NSMutableDictionary *restoring = [saved mutableCopy];
         restoring[@"pending"] = @YES;
-        [store setObject:restoring forKey:SGKeyDSPOutputBaseline];
+        [store setObject:restoring forKey:key];
         SGDSPApplyValues(saved[@"values"]);
-        setFollowed(@"");
-    } else if (!followed().length && playsCorrectionFrom(saved[@"output"])) {
+        if (output) setFollowed(@"");
+    } else if (output && !followed().length && playsCorrectionFrom(saved[@"output"])) {
         // Older releases applied the remembered correction without recording its owner.
         setFollowed(saved[@"output"]);
     }
     SGLog(@"autoeq: left a preset, %@", untouched ? @"the earlier values are back" : @"the values changed meanwhile, kept");
-    [store removeObjectForKey:SGKeyDSPOutputBaseline];
+    [store removeObjectForKey:key];
 }
+
+#pragma mark - track and genre over the current output
+
+static NSDictionary *sg_track;
+static BOOL sg_followingPreset;
+
+BOOL SGDSPFollowingPreset(void) {
+    return sg_followingPreset;
+}
+
+NSDictionary *SGDSPPlayingTrack(void) {
+    return sg_track;
+}
+
+BOOL SGDSPAutoSwitch(void) {
+    NSNumber *enabled = [NSUserDefaults.standardUserDefaults objectForKey:SGKeyDSPAutoSwitch];
+    return !enabled || enabled.boolValue;
+}
+
+static id trackSelection(void) {
+    if (!sg_track || !SGDSPAutoSwitch()) return nil;
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSString *uri = sg_track[@"uri"];
+    id selection = resolvedPreset([store dictionaryForKey:SGKeyDSPTrackPresets][uri][@"preset"]);
+    if (selection) return selection;
+    NSDictionary *rules = [store dictionaryForKey:SGKeyDSPGenrePresets];
+    for (NSString *genre in sg_track[@"genres"]) {
+        selection = resolvedPreset(rules[genre]);
+        if (selection) return selection;
+    }
+    return nil;
+}
+
+static void followTrack(void) {
+    NSDictionary *saved = storedBaseline(SGKeyDSPTrackBaseline);
+    id preset = trackSelection();
+    if (!preset) {
+        if (saved) leavePreset(SGKeyDSPTrackBaseline, saved);
+        return;
+    }
+    NSString *uri = sg_track[@"uri"];
+    if ([saved[@"uri"] isEqual:uri] && [saved[@"preset"] isEqual:preset] && ![saved[@"pending"] boolValue]) return;
+    NSDictionary *current = SGDSPCurrentValues();
+    NSDictionary *before = saved && unchangedPreset(saved, current) ? saved[@"values"] : current;
+    NSString *uid = sg_outputUID ?: saved[@"output"] ?: @"";
+    NSDictionary *correction = rememberedCorrection(outputs()[uid]);
+    NSDictionary *values = presetValuesFor(preset, correction, before, YES);
+    NSDictionary *done = @{@"values": before, @"applied": SGDSPValuesDigest(values), @"output": uid,
+                           @"uri": uri, @"preset": preset};
+    applyPreset(SGKeyDSPTrackBaseline, done, values, correction);
+}
+
+void SGDSPReloadTrackPresets(void) {
+    sg_followingPreset = YES;
+    followTrack();
+    sg_followingPreset = NO;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGDSPTrackPresetsChangedNotification object:nil];
+}
+
+void SGDSPLeaveTrackPreset(void) {
+    NSDictionary *saved = storedBaseline(SGKeyDSPTrackBaseline);
+    if (!saved) return;
+    sg_followingPreset = YES;
+    leavePreset(SGKeyDSPTrackBaseline, saved);
+    sg_followingPreset = NO;
+}
+
+// Releasing a kept song changes what the track preset covers, not its audible settings or digest.
+void SGDSPRestoreUnderlyingReverb(NSNumber *amount) {
+    NSMutableDictionary *baseline = [storedBaseline(SGKeyDSPTrackBaseline) mutableCopy];
+    NSMutableDictionary *values = [baseline[@"values"] mutableCopy];
+    values[SGKeyDSPReverb] = @(amount.floatValue > 0);
+    if (amount.floatValue > 0) values[SGKeyDSPReverbAmount] = amount;
+    baseline[@"values"] = values;
+    [NSUserDefaults.standardUserDefaults setObject:baseline forKey:SGKeyDSPTrackBaseline];
+}
+
+void SGDSPSetAutoSwitch(BOOL enabled) {
+    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:SGKeyDSPAutoSwitch];
+    SGDSPReloadTrackPresets();
+}
+
+static BOOL setAssignment(NSString *key, NSString *identifier, id entry) {
+    if (!identifier) return NO;
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *map = [[store dictionaryForKey:key] mutableCopy] ?: [NSMutableDictionary dictionary];
+    map[identifier] = entry;
+    if (!SGDSPValidPresetMap(map, [key isEqual:SGKeyDSPTrackPresets], nil)) return NO;
+    [store setObject:map forKey:key];
+    SGDSPReloadTrackPresets();
+    return YES;
+}
+
+BOOL SGDSPSetTrackPreset(NSDictionary *track, id selection) {
+    if (selection && !resolvedPreset(selection)) return NO;
+    return setAssignment(SGKeyDSPTrackPresets, track[@"uri"], selection ?
+        @{@"title": track[@"title"], @"artist": track[@"artist"], @"preset": selection} : nil);
+}
+
+BOOL SGDSPSetGenrePreset(NSString *genre, id selection) {
+    if (selection && !resolvedPreset(selection)) return NO;
+    return setAssignment(SGKeyDSPGenrePresets, SGDSPGenreTag(genre), selection);
+}
+
+static void addGenres(NSMutableOrderedSet *tags, NSDictionary *metadata) {
+    if (![metadata isKindOfClass:NSDictionary.class]) return;
+    for (NSString *key in @[@"genre", @"genres", @"album_genre", @"album_genres", @"artist_genre", @"artist_genres"]) {
+        id raw = metadata[key];
+        if ([raw isKindOfClass:NSString.class])
+            raw = [raw componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@",;"]];
+        if (![raw isKindOfClass:NSArray.class]) continue;
+        for (id item in raw) {
+            NSString *tag = SGDSPGenreTag(item);
+            if (tag) [tags addObject:tag];
+        }
+    }
+}
+
+void SGDSPTrackChanged(NSString *uri, NSString *title, NSString *artist, NSDictionary *metadata, NSDictionary *context) {
+    NSDictionary *next = nil;
+    BOOL episode = SGSpotifyValidURI(uri, @"episode");
+    if (episode || SGSpotifyValidURI(uri, @"track")) {
+        NSMutableOrderedSet *genres = [NSMutableOrderedSet orderedSet];
+        if (episode) [genres addObject:@"podcast"];
+        addGenres(genres, metadata);
+        addGenres(genres, context);
+        next = @{@"uri": uri, @"title": title.length ? title : uri, @"artist": artist ?: @"", @"genres": genres.array};
+    }
+    if ([sg_track isEqual:next]) return;
+    sg_track = next;
+    SGDSPReloadTrackPresets();
+}
+
+#pragma mark - route changes
 
 // `launch`: the first output this process hears of, which may be the one the last launch was killed on.
 static void arriveAtOutput(BOOL launch) {
@@ -371,24 +511,25 @@ static void arriveAtOutput(BOOL launch) {
         entry = renamed;
     }
     id preset = resolvedPreset(entry[@"preset"]);
-    NSDictionary *saved = storedBaseline();
+    NSDictionary *saved = storedBaseline(SGKeyDSPOutputBaseline);
     if (preset) {
         // Still on the output the preset was applied for: entered already, so the user's edits since stay, and
         // the baseline with its digest, which they will differ from when this output is left.
         if (launch && [saved[@"output"] isEqual:uid] && ![saved[@"pending"] boolValue]
             && (saved[@"preset"] ? SGAutoEqSamePreset(saved[@"preset"], preset) : [preset isKindOfClass:NSString.class])) {
             SGLog(@"autoeq: same output at launch, preset stays as it is");
-            changed();
             return;
         }
-        applyPreset(preset, entry, saved);
+        NSDictionary *before = saved[@"values"] ?: baselineValues();
+        NSDictionary *correction = rememberedCorrection(entry);
+        NSDictionary *values = presetValuesFor(preset, correction, before, NO);
+        NSDictionary *done = @{@"values": before, @"applied": SGDSPValuesDigest(values), @"output": uid, @"preset": preset};
+        applyPreset(SGKeyDSPOutputBaseline, done, values, correction);
         SGLog(@"autoeq: remembered output connected, preset applied");
-        changed();
         return;
     }
-    if (saved) leavePreset(saved);
+    if (saved) leavePreset(SGKeyDSPOutputBaseline, saved);
     else if (launch && [followed() isEqual:uid] && rememberedCorrection(entry)) {
-        changed();
         return;
     }
     if (rememberedCorrection(entry)) {
@@ -410,6 +551,19 @@ static void arriveAtOutput(BOOL launch) {
         }
         setFollowed(@"");
     }
+}
+
+// Uncover the old output first. Never let a route snapshot the track's values as its own.
+static void followOutput(BOOL launch) {
+    NSDictionary *track = storedBaseline(SGKeyDSPTrackBaseline);
+    if (!(launch && [track[@"output"] isEqual:sg_outputUID] && ![track[@"pending"] boolValue] && SGDSPAutoSwitch() &&
+          SGAutoEqSamePreset(storedBaseline(SGKeyDSPOutputBaseline)[@"preset"], SGAutoEqOutputPreset(sg_outputUID)))) {
+        sg_followingPreset = YES;
+        if (track) leavePreset(SGKeyDSPTrackBaseline, track);
+        arriveAtOutput(launch);
+        if (sg_track) followTrack();
+        sg_followingPreset = NO;
+    }
     changed();
 }
 
@@ -421,7 +575,7 @@ void SGAutoEqOutputChanged(NSString *uid, NSString *name) {
     SGDSPUseOutputBalance(sg_outputUID);
     BOOL unchanged = sg_pickRevision == SGDSPGraphicEqRevision();
     NSUInteger pick = sg_pickGeneration;
-    arriveAtOutput(launch);
+    followOutput(launch);
     if (unchanged && pick == sg_pickGeneration) sg_pickRevision = SGDSPGraphicEqRevision();
 }
 
@@ -436,13 +590,26 @@ void SGAutoEqDetachUserPreset(NSString *name) {
         any = YES;
         playing = playing || [uid isEqualToString:sg_outputUID];
     }
-    if (!any) return;
-    [NSUserDefaults.standardUserDefaults setObject:all forKey:SGKeyDSPOutputs];
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    BOOL detached = NO;
+    for (NSString *key in @[SGKeyDSPTrackPresets, SGKeyDSPGenrePresets]) {
+        NSMutableDictionary *map = [[store dictionaryForKey:key] mutableCopy];
+        NSUInteger count = map.count;
+        for (NSString *identifier in map.allKeys) {
+            id selection = [key isEqual:SGKeyDSPTrackPresets] ? map[identifier][@"preset"] : map[identifier];
+            if ([selection isEqual:name]) [map removeObjectForKey:identifier];
+        }
+        if (map.count == count) continue;
+        [store setObject:map forKey:key];
+        detached = YES;
+    }
+    if (any) [store setObject:all forKey:SGKeyDSPOutputs];
     if (playing) {
         ++sg_pickGeneration;
-        arriveAtOutput(NO);
+        followOutput(NO);
     }
-    else changed();
+    else if (any) changed();
+    if (detached) SGDSPReloadTrackPresets();
 }
 
 void SGAutoEqSetOutputPreset(id selection) {
@@ -452,7 +619,7 @@ void SGAutoEqSetOutputPreset(id selection) {
     entry[@"preset"] = selection;
     setOutput(sg_outputUID, entry);
     ++sg_pickGeneration;
-    arriveAtOutput(NO);
+    followOutput(NO);
 }
 
 id SGAutoEqOutputPreset(NSString *uid) {
@@ -514,14 +681,15 @@ static BOOL applyPick(NSString *path, NSString *text, NSString *uid) {
         setOutput(uid, picked);
     } else {
         // A plain pick belongs under the destination's correction or preset, not over it.
-        NSMutableDictionary *baseline = [storedBaseline() mutableCopy];
+        NSString *key = storedBaseline(SGKeyDSPOutputBaseline) ? SGKeyDSPOutputBaseline : SGKeyDSPTrackBaseline;
+        NSMutableDictionary *baseline = [storedBaseline(key) mutableCopy];
         if (baseline) {
             NSMutableDictionary *values = [baseline[@"values"] mutableCopy];
             values[SGKeyDSPGraphicEq] = @YES;
             values[SGKeyDSPGraphicEqNodes] = line;
             values[SGKeyDSPGraphicEqHeadphone] = path;
             baseline[@"values"] = values;
-            [NSUserDefaults.standardUserDefaults setObject:baseline forKey:SGKeyDSPOutputBaseline];
+            [NSUserDefaults.standardUserDefaults setObject:baseline forKey:key];
         } else {
             NSDictionary *own = ownCurve(YES);
             keepOwn(@{@"nodes": line, @"headphone": path, @"on": @YES, @"under": own[@"under"] ?: own});

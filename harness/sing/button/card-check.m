@@ -17,6 +17,7 @@ static NSUInteger reads;
 static SPTPlayerState *player;
 SPTPlayerState *SGPlayerState(void) { return player; }
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) { listener = observer; }
+id SGPlayer(void) { return nil; }
 id SGKaraokePlayer(void) { return nil; }
 SGShownTrack *SGShownTrackNow(void) {
     SGShownTrack *shown = [SGShownTrack new];

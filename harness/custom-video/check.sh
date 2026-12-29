@@ -12,7 +12,7 @@ export CFFIXED_USER_HOME="$OUT"
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \
     -I"$SRC/Shared/Player" "$OUT/VideoPiP.m" "$SRC/Core/SGPrefs.m" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -fobjc-arc -Wall -DSG_DRIVER=1 \
-    "$HERE/check.m" "$SRC/Shared/CustomVideo/CustomVideoStore.m" "$SRC/Shared/CustomVideo/CustomVideoPlayback.m" \
+    "$HERE/check.m" "$SRC/Native/Player/FrontCover.m" "$SRC/Shared/CustomVideo/CustomVideoStore.m" "$SRC/Shared/CustomVideo/CustomVideoPlayback.m" \
     "$SRC/Shared/CustomVideo/CustomVideo.m" "$SRC/Shared/CustomVideo/CustomVideoPiP.m" -framework AVKit \
     "$SRC/Core/SGLocalize.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLog.m" -framework PhotosUI -framework QuartzCore \
     "$SRC/Shared/LocalFiles/LocalFiles.m" "$SRC/Shared/AnimatedArtwork/SGCoverMedia.m" \

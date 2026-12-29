@@ -7,19 +7,9 @@
 
 static char kSearchKey;
 
-// Counters, badges, imported files and search history don't change which settings are indexed.
-static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
-    NSString *domain = NSBundle.mainBundle.bundleIdentifier;
-    NSDictionary *source = domain ? [NSUserDefaults.standardUserDefaults persistentDomainForName:domain] : nil;
-    if (!source) source = NSUserDefaults.standardUserDefaults.dictionaryRepresentation;
-    NSMutableDictionary<NSString *, id> *prefs = [NSMutableDictionary dictionary];
-    [source enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
-        if (![key hasPrefix:@"spotifyglass."] || [key isEqualToString:SGKeySearchRecents] ||
-            [key isEqualToString:@"spotifyglass.adblock.counts"] || [key isEqualToString:@"spotifyglass.privacy.counts"] ||
-            [key isEqualToString:SGKeySeenNew] || [key isEqualToString:@"spotifyglass.localfiles.imported"]) return;
-        prefs[key] = value;
-    }];
-    return prefs;
+// Defaults notify on the writing thread, possibly before SGInt's memo has been invalidated.
+static id storedAccent(void) {
+    return [NSUserDefaults.standardUserDefaults objectForKey:SGRedesignedUI() ? SGRKeyAccent : SGKeyAccent] ?: NSNull.null;
 }
 
 static const CGFloat kBarHeight = 48, kBarGap = 8, kCloseGap = 10, kBarWidest = 480;
@@ -123,6 +113,7 @@ static void dress(UIView *host, const void *pane) {
 
 @interface SGSettingsResults () <UITextFieldDelegate>
 @property (nonatomic, weak) SGModPage *owner;
+@property (atomic, strong) id idleAccent;   // nil while the index needs change notifications
 @end
 
 @implementation SGSettingsResults {
@@ -148,10 +139,13 @@ static void dress(UIView *host, const void *pane) {
     if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(styleSearch:) name:SGPageThemeDidChange object:nil];
     __weak typeof(self) weakSelf = self;
-    _defaultsObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
+    self.idleAccent = storedAccent();
+    _defaultsObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:NSUserDefaults.standardUserDefaults queue:nil
         usingBlock:^(NSNotification *note) {
             __strong SGSettingsResults *strongSelf = weakSelf;
             if (!strongSelf) return;
+            id accent = strongSelf.idleAccent;
+            if (accent && [accent isEqual:storedAccent()]) return;
             if (atomic_exchange_explicit(&strongSelf->_defaultsCheckPending, true, memory_order_acq_rel)) return;
             dispatch_async(dispatch_get_main_queue(), ^{
                 [weakSelf handleDefaultsChanged];
@@ -197,21 +191,18 @@ static void dress(UIView *host, const void *pane) {
 
 - (void)handleDefaultsChanged {
     atomic_store_explicit(&_defaultsCheckPending, false, memory_order_release);
+    if (!_index || !self.keysUp) {
+        _prefsDirty = _index != nil;
+        self.idleAccent = storedAccent();
+    } else {
+        [self readChangedPages];
+    }
     if (![_bar.field.tintColor isEqual:SGGreen()]) [self styleSearch:nil];
-    if (!_index) return;
-    NSDictionary<NSString *, id> *current = retrinePrefsSnapshot();
-    if ([current isEqualToDictionary:_prefsSnapshot]) return;
-    _prefsSnapshot = current;
-    if (self.keysUp) [self readPages];
-    else _prefsDirty = YES;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    if (_prefsDirty && _index) {
-        _prefsDirty = NO;
-        [self readPages];
-    }
+    if (_prefsDirty) [self readChangedPages];
 }
 
 // The field is showing its results, over its page.
@@ -235,12 +226,8 @@ static void dress(UIView *host, const void *pane) {
     _query = [query copy];
     // A field nobody typed in reads the pages only when it has stored places to find among them; a typed query
     // matches the pages read before it as they are, and the pages still to be read join them.
-    if ((!_index || _prefsDirty) && (query.length || SGSearchRecents().count)) {
-        _prefsDirty = NO;
-        [self readPages];
-    } else {
-        [self showResults];
-    }
+    if ((!_index || _prefsDirty) && (query.length || SGSearchRecents().count) && [self readChangedPages]) return;
+    [self showResults];
 }
 
 #pragma mark - the table
@@ -389,6 +376,7 @@ static void dress(UIView *host, const void *pane) {
         table.accessibilityElementsHidden = NO;
         [_index stop];
         _index = nil;
+        self.idleAccent = storedAccent();
         _shownQuery = nil;
         _prefsSnapshot = nil;
         _prefsDirty = NO;
@@ -411,20 +399,39 @@ static void dress(UIView *host, const void *pane) {
 
 #pragma mark - reading the pages
 
+// Counters, badges, imported files and search history don't change which settings are indexed.
+- (NSDictionary<NSString *, id> *)retrinePrefsSnapshot {
+    NSString *domain = NSBundle.mainBundle.bundleIdentifier;
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSDictionary *source = domain ? [store persistentDomainForName:domain] : store.dictionaryRepresentation;
+    NSMutableDictionary<NSString *, id> *prefs = [NSMutableDictionary dictionary];
+    [source enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
+        if (![key hasPrefix:@"spotifyglass."] || [key isEqualToString:SGKeySearchRecents] ||
+            [key isEqualToString:@"spotifyglass.adblock.counts"] || [key isEqualToString:@"spotifyglass.privacy.counts"] ||
+            [key isEqualToString:SGKeySeenNew] || [key isEqualToString:@"spotifyglass.localfiles.imported"]) return;
+        prefs[key] = value;
+    }];
+    return prefs;
+}
+
 // The pages are read again from the page itself, which is what a changed setting needs: a row whose switch was
 // flipped elsewhere comes or goes. What is read stays shown while it is read again.
-- (void)readPages {
+- (BOOL)readChangedPages {
+    self.idleAccent = nil;
+    _prefsDirty = NO;
+    NSDictionary *current = [self retrinePrefsSnapshot];
+    if ([current isEqualToDictionary:_prefsSnapshot]) return NO;
+    _prefsSnapshot = current;
     [_index stop];
     _reloadScheduled = NO;
     _reloadToken++;
-    _prefsDirty = NO;
-    _prefsSnapshot = retrinePrefsSnapshot();
     _index = [SGSettingsIndex new];
     __weak typeof(self) weakSelf = self;
     _index.grew = ^{ [weakSelf scheduleShowResults]; };
     [_index startWithRoot:self.owner];
     [self showResults];
     [_index scheduleStep];
+    return YES;
 }
 
 // Coalesce intermediate index steps so opening search does not reload the table on every page pass,

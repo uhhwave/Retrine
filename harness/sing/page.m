@@ -33,6 +33,9 @@ static NSMutableArray *sg_observers;
 id SGPlayerState(void) { return (id)sg_song; }
 void SGAddPlayerStateObserver(id observer) { [sg_observers ?: (sg_observers = [NSMutableArray array]) addObject:observer]; }
 
+static BOOL sg_connected;
+BOOL SGPlayerPlaybackIsRemote(void) { return sg_connected; }
+
 static void play(BOOL plays) {
     sg_song.isPaused = !plays;
     for (id<SGPlayerStateObserver> each in sg_observers) [each playerStateDidChange:(id)sg_song];
@@ -234,6 +237,14 @@ int main(void) {
         SAY([page valueForKey:@"readings"] != nil, @"the lights are read");
         CALayer *voiceLight = [[page valueForKey:@"marks"][SGStageVoice] valueForKey:@"light"];
         float lit = voiceLight.opacity;
+        float levels[SGStageParts] = {0};
+        SAY(SGStageReadLoudness(levels) && levels[SGStageVoice] > 0, @"the singing voice has a reading");
+        float original = levels[SGStageVoice];
+        SGSetStageGain(SGStageVoice, .5f);
+        SAY(SGStageReadLoudness(levels) && levels[SGStageVoice] == original * .5f, @"the voice light follows its Stage level");
+        SGToggleStageSolo(SGStageBand);
+        SAY(SGStageReadLoudness(levels) && levels[SGStageVoice] == 0, @"soloing the band extinguishes the voice reading");
+        SGStageResetSpots();
         sg_giveUps = 2;
         [sg_song.track setURI:@"spotify:track:next"];
         play(NO);
@@ -251,6 +262,10 @@ int main(void) {
 
         puts("Lossless, which plays its file only over the song as it is");
         SAY(!SGSingChangesSound(), @"Stage on and resting: the file may play");
+        SGToggleStageMute(SGStageVoice);
+        SAY(!canRest() && SGSingChangesSound(), @"Stage-only mute wakes the resting model");
+        SGToggleStageMute(SGStageVoice);
+        SAY(canRest() && !SGSingChangesSound(), @"clearing the last mute releases the model");
         SGSetStageSpot(SGStageBand, (SGStageSpot){40, 3});
         SAY(SGSingChangesSound(), @"a part moved: Spotify's sound at once");
         SGStageResetSpots();
@@ -307,6 +322,24 @@ int main(void) {
         sg_stopKind = SGSingStopBehind;
         SAY(SGSingCanRetry(), @"stopped by itself: retry offered");
         SGSetSingOn(NO);
+
+        puts("Karaoke in the player's menu");
+        NSString *savedURI = ((Song *)sg_song.track).URI;
+        ((Song *)sg_song.track).URI = @"spotify:track:harness";
+        SAY(SGSingMenuOffered(), @"a song, nothing missing: offered");
+        sg_elsewhere = YES;
+        SAY(SGSingMenuOffered(), @"off, what was last seen of another device does not count");
+        sg_elsewhere = NO;
+        for (NSString *uri in @[@"spotify:episode:harness", @"spotify:ad:harness", @"spotify:local:a:b:c:1"]) {
+            ((Song *)sg_song.track).URI = uri;
+            SAY(SGSingMenuOffered() == [uri hasPrefix:@"spotify:local:"], @"%@: %@", uri, SGSingMenuOffered() ? @"offered" : @"not offered");
+        }
+        ((Song *)sg_song.track).URI = @"spotify:track:harness";
+        sg_connected = YES;
+        SAY(!SGSingMenuOffered(), @"another device plays: not offered");
+        sg_connected = NO;
+        SAY(!sg_refused, @"asking changes nothing of what Karaoke does");
+        ((Song *)sg_song.track).URI = savedURI;
 
         puts("VoiceOver with Stage off");
         SGSetStageOn(NO);

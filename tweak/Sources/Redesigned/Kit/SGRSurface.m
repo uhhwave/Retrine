@@ -146,7 +146,7 @@ static char kInk;
     CALayer *_layer;
     id _contents, _invert;
     CGRect _bounds;
-    BOOL _sampling;
+    BOOL _sampling, _sampled;
 }
 - (instancetype)initWithLeaf:(UIView *)leaf {
     if (!(self = [super init])) return nil;
@@ -168,9 +168,9 @@ static char kInk;
 }
 - (void)refreshForRedraw:(BOOL)redraw {
     UIView *view = _leaf;
+    if (redraw) _sampled = NO;
     if (!view.window || _sampling) return;
     _sampling = YES;
-    if (redraw) _contents = nil;
     [self sample:view];
     _sampling = NO;
 }
@@ -178,13 +178,14 @@ static char kInk;
     NSArray *filters = _layer.filters;
     BOOL ours = _invert && filters.count && [filters indexOfObjectIdenticalTo:_invert] != NSNotFound;
     id contents = _layer.contents;
-    if (contents && _contents == contents && CGRectEqualToRect(_bounds, view.bounds) &&
+    if (_sampled && _contents == contents && CGRectEqualToRect(_bounds, view.bounds) &&
         filters.count == (ours ? 1u : 0u) && ours == (_invert != nil)) return;
     if (ours) {
         NSMutableArray *other = filters.mutableCopy;
         [other removeObjectIdenticalTo:_invert];
         _layer.filters = other.count ? other : nil;
     }
+    _sampled = NO;
     _contents = nil;
     _invert = nil;
     if (_layer.filters.count) return;
@@ -200,9 +201,10 @@ static char kInk;
     double r = 0, g = 0, b = 0, a = 0;
     for (size_t i = 0; i < w*h; ++i, p += 4) { r += p[0]; g += p[1]; b += p[2]; a += p[3]; }
     CGContextRelease(ctx);
-    if (a < 255) return;
+    _sampled = YES;
     _contents = contents;
     _bounds = view.bounds;
+    if (a < 255) return;
     double max = MAX(r, MAX(g,b));
     if (max < 0.3*a && max-MIN(r, MIN(g,b)) < 0.1*a && a < 255*w*h) {
         Class filters = NSClassFromString(@"CAFilter");

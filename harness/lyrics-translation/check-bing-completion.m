@@ -17,7 +17,7 @@ static void checkBingCompletion(void) {
         NSArray<SGKaraokeLine *> *lines = aiLines(texts);
         lines[0].translation = @"원본 번역";
         bingReplies = [@[bingReply(@"파란 로봇\n초록 로봇")] mutableCopy];
-        NSUInteger revision = SGRAutoTranslationClaim(track, @"ko-KR");
+        NSUInteger revision = SGRAutoTranslationClaim(track, @"ko-KR", lines);
         CHECK(revision);
         __block BOOL visible = YES, finished = NO;
         SGRTranslateLyrics(lines, track, @"ko-KR", revision,

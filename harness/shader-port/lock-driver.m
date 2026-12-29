@@ -14,6 +14,9 @@ static void armCue(dispatch_source_t source, dispatch_time_t at, uint64_t repeat
 }
 #define dispatch_time cueTime
 #define dispatch_source_set_timer armCue
+BOOL harnessLockReducedMotion;
+#define UIAccessibilityIsReduceMotionEnabled() harnessLockReducedMotion
 #import "Shared/ShaderPort/SGPortLockScreen.m"
+#undef UIAccessibilityIsReduceMotionEnabled
 #undef dispatch_time
 #undef dispatch_source_set_timer

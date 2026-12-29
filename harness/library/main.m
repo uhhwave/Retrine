@@ -23,6 +23,10 @@
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Library.h"
+#import "SGRLikedArtwork.h"
+#import "Redesigned/Theme/SGRTheme.h"
+
+UIImage *HarnessSettingsArtwork(void);
 
 void SGRRunKitChecks(void);
 void CheckPlayingColour(void (^expect)(UIColor *), void (^scroll)(void));
@@ -55,8 +59,15 @@ static CGFloat spotifyHeaderHeight(UIView *view) {
 @interface _TtC22YourLibrary_FolderImpl10FolderView : UIView @end
 @implementation _TtC22YourLibrary_FolderImpl10FolderView @end
 
-@interface _TtC21YourLibrary_CommonKit25YourLibraryCollectionView : UICollectionView @end
-@implementation _TtC21YourLibrary_CommonKit25YourLibraryCollectionView @end
+@interface _TtC21YourLibrary_CommonKit25YourLibraryCollectionView : UICollectionView
+@property (nonatomic) BOOL interruptScroll;
+@end
+@implementation _TtC21YourLibrary_CommonKit25YourLibraryCollectionView
+- (BOOL)isTracking { return self.interruptScroll || super.isTracking; }
+- (void)setContentOffset:(CGPoint)offset animated:(BOOL)animated {
+    if (!self.interruptScroll) [super setContentOffset:offset animated:animated];
+}
+@end
 
 // Encore's 24pt glyph in a 48pt button, 40pt for Download Center.
 @interface MockEncoreButton : UIControl @end
@@ -337,6 +348,7 @@ static NSString *const kClearLabel = @"Clear all filters";
 
 @interface SGRHarnessChips : NSObject <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
 @property (nonatomic, copy) NSString *filter;
+@property (nonatomic, copy) NSArray<NSString *> *choices;
 @property (nonatomic) BOOL unknownClear;
 @property (nonatomic) NSUInteger clears;
 @end
@@ -344,7 +356,7 @@ static NSString *const kClearLabel = @"Clear all filters";
 @implementation SGRHarnessChips
 
 - (NSArray<NSString *> *)items {
-    return self.filter ? @[@"", self.filter] : @[@"Playlists", @"Podcasts", @"Albums", @"Artists"];
+    return self.filter ? @[@"", self.filter] : self.choices ?: @[@"Playlists", @"Podcasts", @"Albums", @"Artists"];
 }
 
 - (NSInteger)collectionView:(UICollectionView *)view numberOfItemsInSection:(NSInteger)section {
@@ -581,6 +593,66 @@ static NSArray<NSString *> *itemNames(void) {
 @end
 
 #pragma mark - checks
+
+@interface HarnessSortBranch : UIView
+@property (nonatomic) BOOL searched;
+@end
+@implementation HarnessSortBranch
+- (NSArray<UIView *> *)subviews {
+    self.searched = YES;
+    return super.subviews;
+}
+@end
+
+static void markStyled(UIView *view, UIColor *ink, UIColor *fill) {
+    view.backgroundColor = UIColor.orangeColor;
+}
+
+static void checkSortCache(UIWindow *window) {
+    UIScrollView *list = [UIScrollView new];
+    [window addSubview:list];
+    HarnessSortBranch *unrelated = [HarnessSortBranch new];
+    [list addSubview:unrelated];
+    HarnessSortBranch *branch = [HarnessSortBranch new];
+    [list addSubview:branch];
+    void (*before)(UIView *, UIColor *, UIColor *) = SGRThemeStyle;
+    SGRThemeStyle = markStyled;
+    SGRLibraryThemeList(list);
+    branch.searched = unrelated.searched = NO;
+    SGRLibraryThemeList(list);
+    HARNESS_CHECK(!branch.searched && !unrelated.searched);
+    list.contentOffset = CGPointMake(0, -12);
+    branch.searched = unrelated.searched = NO;
+    SGRLibraryThemeList(list);
+    HARNESS_CHECK(!branch.searched && !unrelated.searched);
+    UIView *toggle = [UIView new];
+    toggle.accessibilityIdentifier = @"YourLibraryContent.gridToggle";
+    [branch addSubview:toggle];
+    __weak UIView *discarded;
+    @autoreleasepool {
+        UIView *sort = [UIView new];
+        sort.accessibilityIdentifier = @"YourLibraryContent.sort";
+        [branch addSubview:sort];
+        unrelated.searched = NO;
+        SGRLibraryThemeList(list);
+        HARNESS_CHECK(!unrelated.searched);
+        HARNESS_CHECK([sort.backgroundColor isEqual:UIColor.orangeColor] && [toggle.backgroundColor isEqual:UIColor.orangeColor]);
+        branch.searched = NO;
+        SGRLibraryThemeList(list);
+        HARNESS_CHECK(!branch.searched);
+        [sort removeFromSuperview];
+        discarded = sort;
+    }
+    HARNESS_CHECK(!discarded);
+    UIView *replacement = [UIView new];
+    replacement.accessibilityIdentifier = @"YourLibraryContent.sort";
+    [branch addSubview:replacement];
+    SGRLibraryThemeList(list);
+    HARNESS_CHECK([replacement.backgroundColor isEqual:UIColor.orangeColor]);
+    SGRThemeStyle = before;
+    [list removeFromSuperview];
+    puts("PASS missing sort row skips unrelated branches; late and replaced controls rediscovered");
+}
 
 static void spin(NSTimeInterval seconds) {
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
@@ -1064,6 +1136,45 @@ void SGRRunSettingsChecks(UIWindow *window);
     HARNESS_CHECK(near(list.adjustedContentInset.top, CGRectGetMaxY(chips)) && near(list.contentOffset.y, -CGRectGetMaxY(chips)));
 }
 
+- (void)checkSavedFilter {
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    UICollectionView *chips = self.chipsView;
+    UIView *band = [self.page.header valueForKey:@"filters"];
+    self.chips.choices = @[@"Playlists", @"Albums", @"Artists", @"Downloaded", @"Podcasts", @"Audiobooks", @"Saved shows"];
+    [chips reloadData];
+    [chips layoutIfNeeded];
+    NSIndexPath *last = [NSIndexPath indexPathForItem:6 inSection:0];
+    HARNESS_CHECK(![chips.indexPathsForVisibleItems containsObject:last]);
+    [store setObject:@"Saved shows" forKey:SGRKeyLibrarySavedFilter];
+    SGSetEnabled(SGRKeyLibraryKeepFilter, YES);
+    SGRLibraryResetSavedFilterRestore(self.page);
+    SGRLibraryRestoreSavedFilter(self.page, band);
+    [chips scrollToItemAtIndexPath:last atScrollPosition:UICollectionViewScrollPositionRight animated:NO];
+    [chips layoutIfNeeded];
+    SGRLibraryRestoreSavedFilter(self.page, band);
+    SGRHarnessChipCell *candidate = (id)[chips cellForItemAtIndexPath:last];
+    HARNESS_CHECK([candidate.label.text isEqual:@"Saved shows"]);
+    candidate.label.text = @"Changed";
+    __block BOOL drained = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
+    HARNESS_AWAIT(drained);
+    HARNESS_CHECK(!self.chips.filter);
+    [chips reloadData];
+    [chips layoutIfNeeded];
+    [chips scrollToItemAtIndexPath:last atScrollPosition:UICollectionViewScrollPositionRight animated:NO];
+    [chips layoutIfNeeded];
+    SGRLibraryRestoreSavedFilter(self.page, band);
+    HARNESS_AWAIT([self.chips.filter isEqual:@"Saved shows"]);
+    [store removeObjectForKey:SGRKeyLibraryKeepFilter];
+    SGPrefsChanged();
+    [store removeObjectForKey:SGRKeyLibrarySavedFilter];
+    self.chips.choices = nil;
+    self.chips.filter = nil;
+    [chips reloadData];
+    [chips layoutIfNeeded];
+    puts("PASS deferred saved chip restore rejects stale selection");
+}
+
 - (void)runChecks {
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
     spin(0.3);
@@ -1279,6 +1390,36 @@ void SGRRunSettingsChecks(UIWindow *window);
     HARNESS_CHECK(self.chips.clears == 1 && !self.chips.filter);
     [self pass];
     expectMenu(page, @"Sort (Creator) | List*, Compact, Grid, Small grid", @"the filter cleared");
+
+    if ([args containsObject:@"late"]) {
+        checkSortCache(self.window);
+        UIImage *cover = HarnessSettingsArtwork();
+        HARNESS_CHECK(cover && cover == SGRLikedArtworkForStyle(SGRLikedCobalt));
+        [self checkSavedFilter];
+
+        _TtC21YourLibrary_CommonKit25YourLibraryCollectionView *scroll = (id)list;
+        [list setContentOffset:CGPointMake(0, 900) animated:NO];
+        [list layoutIfNeeded];
+        HARNESS_CHECK(![self sortCell]);
+        scroll.interruptScroll = YES;
+        pick(page, @"Grid");
+        SGRLibraryCollectionLaidOut(list);
+        scroll.interruptScroll = NO;
+        HARNESS_CHECK(!self.items.grid);
+        [list setContentOffset:CGPointMake(0, top) animated:NO];
+        [list layoutIfNeeded];
+        SGRLibrarySyncLayoutToggleIfNeeded(page);
+        HARNESS_AWAIT(self.items.grid);
+        [list layoutIfNeeded];
+        [self sortCell].toggle.enabled = NO;
+        pick(page, @"List");
+        HARNESS_CHECK(self.items.grid);
+        [self sortCell].toggle.enabled = YES;
+        SGRLibrarySyncLayoutToggleIfNeeded(page);
+        HARNESS_AWAIT(!self.items.grid);
+        [list layoutIfNeeded];
+        puts("PASS cancelled and disabled layout changes resync");
+    }
 
     // A control the menu fires gone, the list at its top: the chips come back for good.
     self.items.sortRow = NO;

@@ -162,7 +162,7 @@ static UIView *newShape(SGRGlassMode mode) {
 
 #pragma mark - inside a control
 
-static char kInsideModeKey, kFilmKey;
+static char kInsideModeKey, kInsideRadiusKey, kInsideCapsuleKey, kFilmKey;
 
 BOOL SGRIsGlassShape(UIView *view) {
     return SGIsGlassSurface(view) || objc_getAssociatedObject(view, &kInsideModeKey) != nil;
@@ -233,10 +233,14 @@ static UIView *glassInsideAt(UIView *control, const void *key, CGSize size, SGRG
     if (control.subviews.firstObject != shape) [control insertSubview:shape atIndex:0];
     shape.hidden = size.width <= 0 || size.height <= 0;
     CGRect bounds = CGRectMake(0, 0, size.width, size.height);
-    if (!CGRectEqualToRect(shape.bounds, bounds)) {
+    BOOL capsule = radius < 0;
+    if (capsule) radius = MIN(size.width, size.height) / 2;
+    NSNumber *previous = objc_getAssociatedObject(shape, &kInsideRadiusKey);
+    if (!CGRectEqualToRect(shape.bounds, bounds) || !previous || previous.doubleValue != radius ||
+        capsule != [objc_getAssociatedObject(shape, &kInsideCapsuleKey) boolValue]) {
+        objc_setAssociatedObject(shape, &kInsideRadiusKey, @(radius), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(shape, &kInsideCapsuleKey, @(capsule), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         shape.bounds = bounds;
-        BOOL capsule = radius < 0;
-        if (capsule) radius = MIN(size.width, size.height) / 2;
         if (theme) {
             // A blur's tinted content does not follow the native glass corner configuration.
             shape.layer.cornerRadius = radius;
@@ -352,6 +356,10 @@ UIView *SGRGlassGroupPillInside(UIView *holder, NSArray<UIView *> *controls, con
 }
 
 UIView *SGRGlassGroupPill(UIView *host, NSArray<UIView *> *controls, const void *key, CGFloat height, CGFloat pad) {
+    return SGRGlassGroupPillEdges(host, controls, key, height, pad, pad);
+}
+
+UIView *SGRGlassGroupPillEdges(UIView *host, NSArray<UIView *> *controls, const void *key, CGFloat height, CGFloat left, CGFloat right) {
     if (!host || !key) return nil;
     UIView *holder = objc_getAssociatedObject(host, key);
     SGRGlassGroup *group = objc_getAssociatedObject(holder, &kGroupKey);
@@ -386,7 +394,7 @@ UIView *SGRGlassGroupPill(UIView *host, NSArray<UIView *> *controls, const void 
     midY /= grouped.count;
     if (holder.superview != host) [host insertSubview:holder atIndex:0];
     else if (host.subviews.firstObject != holder) [host sendSubviewToBack:holder];
-    CGRect frame = CGRectMake(round(minX - pad), round(midY - height / 2), round(maxX - minX + 2 * pad), height);
+    CGRect frame = CGRectMake(round(minX - left), round(midY - height / 2), round(maxX - minX + left + right), height);
     if (!CGRectEqualToRect(holder.frame, frame)) holder.frame = frame;
     UIView *pane = SGRGlassGroupPillInside(holder, grouped, key, frame.size);
     if ([pane isKindOfClass:SGLegacyGlassView.class]) {
@@ -489,6 +497,14 @@ CGFloat SGRGlassGroupAlpha(UIView *control) {
     SGRGlassGroup *group = objc_getAssociatedObject(control, &kGroupKey);
     NSNumber *held = group.source ? [group.peerAlphas objectForKey:control] : nil;
     return held ? held.doubleValue : control.alpha;
+}
+
+id SGRMenuStyle(id style, UIView *view) {
+    SEL make = NSSelectorFromString(@"defaultStyle"), follow = NSSelectorFromString(@"set_parentTraitEnvironmentForUserInterfaceStyle:");
+    Class menuStyle = NSClassFromString(@"_UIContextMenuStyle");
+    if (!style && [menuStyle respondsToSelector:make]) style = ((id (*)(id, SEL))objc_msgSend)(menuStyle, make);
+    if ([style respondsToSelector:follow]) ((void (*)(id, SEL, id))objc_msgSend)(style, follow, view);
+    return style;
 }
 
 void SGRShowGlass(UIView *shape, BOOL shown) {

@@ -12,10 +12,10 @@
             ? SGRBarCoverOwned : SGRBarCoverMismatch;
     }
     NSString *digest = SGAlbumCoverDigest(host.image);
-    NSArray *keys = digest ? SGAlbumCoverMetadataKeys(track.metadata) : nil;
-    if ([keys containsObject:digest] ||
+    NSArray *keys = SGAlbumCoverMetadataKeys(track.metadata);
+    if ((digest && [keys containsObject:digest]) ||
         SGAlbumCoverShowsSelection(host, [track.URI description], SGTrackAlbumURI(track))) return SGRBarCoverOwned;
-    if (!digest) return SGRBarCoverUntagged;
+    if (!digest) return keys.count ? SGRBarCoverAwaitingImage : SGRBarCoverUntagged;
     return keys.count ? SGRBarCoverMismatch : SGRBarCoverAwaitingKeys;
 }
 @end

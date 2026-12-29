@@ -103,7 +103,9 @@ void SGRPickAccent(NSString *title, NSInteger current, NSArray<NSNumber *> *rece
 // give Saved mark its value while that has none, and never written or removed, so a downgrade finds it as it was.
 #define SGRKeyPlainCheck @"spotifyglass.redesign.plainCheck"
 BOOL SGRPlainCheckOn(void);
+NSString *SGRSaveSymbol(BOOL saved);
 void SGRBounceCheck(UIImageView *check);
+void SGRPlainCheckOnGlass(UIButton *button, BOOL on);
 // The accent mark's view (the plain checkmark, the dot, the filled star), a template image: Follow the cover
 // (Player/PlayerCoverAccent.x) sets its tint.
 #define SGRPlainCheckIdentifier @"spotifyglass.plainCheck"

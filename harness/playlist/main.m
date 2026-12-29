@@ -4,7 +4,9 @@
 #import <objc/runtime.h>
 #import "../download-mock.h"
 #import "Core/SGPrefs.h"
+#import "Shared/ArtistProfile/SGArtistProfileStore.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
+#import "Redesigned/Kit/SGRWide.h"
 #import "Redesigned/Kit/SGRActionRow.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "../harness-wait.h"
@@ -281,7 +283,11 @@ static void verifyMixActions(UIViewController *controller, BOOL independent, UIV
 
 #pragma mark - Spotify's classes, by name
 
-@interface _TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController : UIViewController @end
+extern void SetPlaylistArtistPoster(UIImage *poster);
+
+@interface _TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController : UIViewController
+@property (nonatomic, copy) NSString *URI;
+@end
 @implementation _TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController @end
 
 @interface MockCollectionArtistHeaderViewController : UIViewController @end
@@ -292,17 +298,90 @@ static void verifyMixActions(UIViewController *controller, BOOL independent, UIV
 - (void)sgr_creatorFired;
 - (void)sgr_pillFired:(UIView *)pill;
 @end
+static NSInteger sg_selectFired;
+static BOOL sg_selectUnderSheet;
+static void check(BOOL ok, NSString *what) { NSLog(@"[harness] %@ %@", ok ? @"PASS" : @"FAIL", what); }
+
 @implementation _TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController
 - (UINavigationItem *)navigationItem {
     if (!_playlistItem) _playlistItem = [SilentPlaylistItem new];
     return _playlistItem;
 }
 - (void)sgr_creatorFired { NSLog(@"[harness] the creator line opened the playlist's owner"); }
-- (void)sgr_pillFired:(UIView *)pill { NSLog(@"[harness] the sheet fired Spotify's %@ pill", pill.accessibilityLabel); }
+- (void)sgr_pillFired:(UIView *)pill {
+    NSLog(@"[harness] the sheet fired Spotify's %@ pill", pill.accessibilityLabel);
+    if (![pill.accessibilityIdentifier isEqualToString:@"PlaylistCuration.SelectButton"]) return;
+    sg_selectFired++;
+    ((UIControl *)pill).selected = !((UIControl *)pill).selected;
+    sg_selectUnderSheet = self.presentedViewController != nil;
+}
 @end
 
 @interface _TtC35ListUXPlatform_FreeTierPlaylistImpl32FTPTouchCancellingCollectionView : UIScrollView @end
 @implementation _TtC35ListUXPlatform_FreeTierPlaylistImpl32FTPTouchCancellingCollectionView @end
+
+@interface _TtC42ListUXPlatformConsumers_DefaultToolbarImpl23DefaultToolbarElementUI : UIView @end
+@implementation _TtC42ListUXPlatformConsumers_DefaultToolbarImpl23DefaultToolbarElementUI @end
+// Encore's glyph view and the icon it is built from, which answers its own name: how the curation row tells
+// Sort from Edit without reading the word on it.
+@interface MockEncoreIcon : NSObject
+@property (nonatomic, copy) NSString *name;
+@end
+@implementation MockEncoreIcon @end
+
+@interface SPTEncoreIconView : UIView {
+@public
+    id icon;
+}
+@end
+@implementation SPTEncoreIconView @end
+@interface _TtC21Reprise_ActionsBarKit28ActionsBarChipCollectionView : UICollectionView <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
+@property (nonatomic, copy) NSArray<NSArray<NSString *> *> *chips;
+@property (nonatomic, weak) id target;
+@end
+@implementation _TtC21Reprise_ActionsBarKit28ActionsBarChipCollectionView
+- (NSInteger)collectionView:(UICollectionView *)row numberOfItemsInSection:(NSInteger)section { return self.chips.count; }
+- (CGSize)collectionView:(UICollectionView *)row layout:(UICollectionViewLayout *)layout sizeForItemAtIndexPath:(NSIndexPath *)path {
+    return CGSizeMake(90, 32);
+}
+- (UICollectionViewCell *)collectionView:(UICollectionView *)row cellForItemAtIndexPath:(NSIndexPath *)path {
+    UICollectionViewCell *cell = [row dequeueReusableCellWithReuseIdentifier:@"chip" forIndexPath:path];
+    NSArray<NSString *> *chip = self.chips[path.item];
+    UIButton *button = [[UIButton alloc] initWithFrame:cell.bounds];
+    button.accessibilityIdentifier = chip[1];
+    button.accessibilityLabel = [chip[0] stringByAppendingString:@" items"];
+    [button addTarget:self.target action:@selector(sgr_pillFired:) forControlEvents:UIControlEventTouchUpInside];
+    SPTEncoreIconView *icon = [[SPTEncoreIconView alloc] initWithFrame:CGRectMake(12, 8, 16, 16)];
+    MockEncoreIcon *glyph = [MockEncoreIcon new];
+    glyph.name = chip[2];
+    icon->icon = glyph;
+    [button addSubview:icon];
+    UILabel *word = [[UILabel alloc] initWithFrame:CGRectMake(36, 8, 50, 16)];
+    word.text = chip[0];
+    [button addSubview:word];
+    [cell.contentView addSubview:button];
+    return cell;
+}
+@end
+
+static UIView *chipRow(UIView *cell, id target) {
+    UIView *toolbar = [[_TtC42ListUXPlatformConsumers_DefaultToolbarImpl23DefaultToolbarElementUI alloc] initWithFrame:cell.bounds];
+    [cell addSubview:toolbar];
+    UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
+    layout.scrollDirection = UICollectionViewScrollDirectionHorizontal;
+    layout.minimumLineSpacing = 8;
+    _TtC21Reprise_ActionsBarKit28ActionsBarChipCollectionView *row = [[_TtC21Reprise_ActionsBarKit28ActionsBarChipCollectionView alloc]
+        initWithFrame:CGRectMake(0, 8, cell.bounds.size.width, 32) collectionViewLayout:layout];
+    row.target = target;
+    row.chips = @[@[@"Add", @"PlaylistCuration.AddButton", @"plus"], @[@"Video", @"", @"video"], @[@"Edit", @"", @"edit"],
+                  @[@"Sort", @"", @"sortDown"], @[@"Mix", @"ListPlatform.ToolbarActions.MixButton", @"mix"],
+                  @[@"Select", @"PlaylistCuration.SelectButton", @"select"]];
+    row.dataSource = row;
+    row.delegate = row;
+    [row registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"chip"];
+    [toolbar addSubview:row];
+    return toolbar;
+}
 
 // The page's view model, as the device showed it (2026-09-18): the header controller's defaultHeaderViewModel.
 // `other` on the launch line makes it someone else's playlist, `liked` Liked Songs.
@@ -318,8 +397,24 @@ static void verifyMixActions(UIViewController *controller, BOOL independent, UIV
 @end
 @implementation MockHeaderController @end
 
+@interface SPTFreeTierPlaylistEncoreBaseHeaderControllerImplementation : MockHeaderController
+@end
+@implementation SPTFreeTierPlaylistEncoreBaseHeaderControllerImplementation
+- (id)initWithRootUIElements:(id)elements imageLoader:(id)loader contentComponent:(long long)component
+               hasCreatorRow:(BOOL)creator shouldSnapToGrid:(BOOL)snap useEditIconPlaceholder:(BOOL)placeholder {
+    return [super init];
+}
+- (CGFloat)headerHeight { return 238; }
+- (double)minimumHeaderHeight { return 72; }
+- (void)headerHeightDidChange:(double)minimum {}
+@end
+@interface CollectionSongs_PlaylistImplFixture : SPTFreeTierPlaylistEncoreBaseHeaderControllerImplementation @end
+@implementation CollectionSongs_PlaylistImplFixture @end
+
 @interface SPTFreeTierPlaylistEncoreHeaderViewController : UIViewController
 @property (nonatomic, strong) MockHeaderController *headerController;
+@property (nonatomic, copy) dispatch_block_t recount;
+- (void)update;
 - (void)entityHeaderViewController:(id)controller didUpdateVisibleRect:(CGRect)rect;
 @end
 @implementation SPTFreeTierPlaylistEncoreHeaderViewController
@@ -350,8 +445,7 @@ static void verifyMixActions(UIViewController *controller, BOOL independent, UIV
 }
 // Spotify's own is what reports a scroll to the header; here it only gives the hook something to run after.
 - (void)entityHeaderViewController:(id)controller didUpdateVisibleRect:(CGRect)rect {}
-// Spotify's runs when the page's model changes (a save); here it only gives PlaylistHeader.x's hook a method.
-- (void)update {}
+- (void)update { if (self.recount) self.recount(); }
 @end
 
 @interface _TtC28EncoreConsumerMobile_BaseKit19HeaderContentLayout : UIView @end
@@ -385,20 +479,6 @@ static void verifyMixActions(UIViewController *controller, BOOL independent, UIV
 // A card inside a carousel: a cell too, but its own width, and its own color to keep.
 @interface MockCardCell : UICollectionViewCell @end
 @implementation MockCardCell @end
-
-// Encore's glyph view and the icon it is built from, which answers its own name: how the curation row tells
-// Sort from Edit without reading the word on it.
-@interface MockEncoreIcon : NSObject
-@property (nonatomic, copy) NSString *name;
-@end
-@implementation MockEncoreIcon @end
-
-@interface SPTEncoreIconView : UIView {
-@public
-    id icon;
-}
-@end
-@implementation SPTEncoreIconView @end
 
 @interface _TtC19LegacyUI_ECMCoreKit10ScrollView : UIScrollView @end
 @implementation _TtC19LegacyUI_ECMCoreKit10ScrollView @end
@@ -849,6 +929,20 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                 buildLikedSongs(artist, table, W);
                 return;
             }
+            _TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController *artist = (id)page;
+            artist.URI = @"spotify:user:_:collection:artist:1Xyo4u8uXC1ZmMpatF05PJ";
+            UIImage *custom = veilRedStill();
+            SetPlaylistArtistPoster(custom);
+            HARNESS_CHECK(SGRPlaylistArtistPhoto(header, layout) == custom);
+            [layout setNeedsLayout];
+            [layout layoutIfNeeded];
+            HARNESS_CHECK(SGRPlaylistArtistPhoto(header, layout) == custom);
+            artist.URI = @"spotify:user:_:collection:artist:7n2wHs1TKAczGzO7Dd2rGr";
+            HARNESS_CHECK(SGRPlaylistArtistPhoto(header, layout) != custom);
+            artist.URI = @"spotify:user:_:collection:artist:1Xyo4u8uXC1ZmMpatF05PJ";
+            SetPlaylistArtistPoster(nil);
+            [NSNotificationCenter.defaultCenter postNotificationName:SGArtistProfileDidChange object:nil];
+            HARNESS_CHECK(SGRPlaylistArtistPhoto(header, layout) != custom);
             NSLog(@"[harness] PASS coverless playlist clips under the bar and clears at rest on FTP and CollectionArtist");
             exit(0);
         }
@@ -927,6 +1021,235 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
     });
 }
 
+@interface TabletPlaylistPage : UIView @end
+@implementation TabletPlaylistPage
+- (UIEdgeInsets)safeAreaInsets { return UIEdgeInsetsMake(64, 0, 20, 0); }
+@end
+
+@interface TabletTracksLayout : UICollectionViewLayout
+@property(nonatomic) BOOL shiftAfterInvalidation, shifted;
+@end
+@implementation TabletTracksLayout
+- (CGSize)collectionViewContentSize { return CGSizeMake(self.collectionView.bounds.size.width, 2400); }
+- (NSArray *)layoutAttributesForElementsInRect:(CGRect)rect { return @[]; }
+- (void)invalidateLayout {
+    [super invalidateLayout];
+    if (!self.shiftAfterInvalidation) return;
+    self.shiftAfterInvalidation = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.collectionView.contentOffset = CGPointMake(0, 920);
+        self.shifted = YES;
+    });
+}
+@end
+
+@interface TabletFreeTierPlaylistHeader : SPTFreeTierPlaylistEncoreHeaderViewController
+@property(nonatomic, weak) UIScrollView *parentScrollView;
+@property(nonatomic) double fullHeaderHeight, topAccessoryViewHeight;
+@property(nonatomic, strong) NSLayoutConstraint *layoutGuideHeightConstraint;
+@end
+@implementation TabletFreeTierPlaylistHeader
+- (void)setFullHeaderHeight:(double)height {
+    BOOL collapsed = height < _fullHeaderHeight;
+    _fullHeaderHeight = height;
+    self.parentScrollView.contentInset = UIEdgeInsetsMake(height, 0, 0, 0);
+    if (collapsed && [self.parentScrollView isKindOfClass:UICollectionView.class]) {
+        self.parentScrollView.contentOffset = CGPointMake(0, 280);
+        TabletTracksLayout *layout = (id)((UICollectionView *)self.parentScrollView).collectionViewLayout;
+        layout.shiftAfterInvalidation = YES;
+    }
+}
+@end
+
+static void tabletShot(UIView *page, NSString *name) {
+    [page layoutIfNeeded];
+    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+    format.scale = 2;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:page.bounds.size format:format];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [page.layer renderInContext:context.CGContext];
+    }];
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"Documents/playlist-%@.png", name]];
+    HARNESS_CHECK([UIImagePNGRepresentation(image) writeToFile:path atomically:YES]);
+    NSLog(@"[harness] SHOT %@", path);
+}
+
+static void tabletPlaylist(UIWindow *window, UIViewController *page, BOOL liked, BOOL portrait) {
+    CGSize size = portrait ? CGSizeMake(834, 1194) : CGSizeMake(1194, 834);
+    CGFloat width = size.width, accessory = 72, height = 580;
+    UIViewController *root = [UIViewController new];
+    window.rootViewController = root;
+    [root addChildViewController:page];
+    page.view = [[TabletPlaylistPage alloc] initWithFrame:(CGRect){CGPointZero, size}];
+    page.traitOverrides.displayScale = 2;
+    page.view.backgroundColor = UIColor.darkGrayColor;
+    [root.view addSubview:page.view];
+    [page didMoveToParentViewController:root];
+    if (!liked) {
+        [page viewDidLayoutSubviews];
+        [SGRPlaylistField(page.view) sgr_revealImmediately];
+        HARNESS_CHECK(SGRPlaylistField(page.view).sgr_readyForPageZoom);
+    }
+    TabletTracksLayout *tracks = nil;
+    UIScrollView *list;
+    if (liked) {
+        list = (id)box(page.view, _TtC35ListUXPlatform_FreeTierPlaylistImpl32FTPTouchCancellingCollectionView.class,
+                       page.view.bounds, @"SPTFreeTierPlaylistTableView");
+    } else {
+        tracks = [TabletTracksLayout new];
+        list = [[UICollectionView alloc] initWithFrame:page.view.bounds collectionViewLayout:tracks];
+        list.accessibilityIdentifier = @"SPTFreeTierPlaylistTableView";
+        [page.view addSubview:list];
+    }
+    list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    list.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [list.leadingAnchor constraintEqualToAnchor:page.view.leadingAnchor],
+        [list.trailingAnchor constraintEqualToAnchor:page.view.trailingAnchor],
+        [list.topAnchor constraintEqualToAnchor:page.view.topAnchor],
+        [list.bottomAnchor constraintEqualToAnchor:page.view.bottomAnchor]]];
+    list.contentSize = CGSizeMake(0, 2400);
+    TabletFreeTierPlaylistHeader *header = [TabletFreeTierPlaylistHeader new];
+    header.parentScrollView = list;
+    header.topAccessoryViewHeight = accessory;
+    header.fullHeaderHeight = height + accessory;
+    list.contentOffset = CGPointMake(0, liked ? -height : 180);
+    Class cls = liked ? CollectionSongs_PlaylistImplFixture.class : SPTFreeTierPlaylistEncoreBaseHeaderControllerImplementation.class;
+    SPTFreeTierPlaylistEncoreBaseHeaderControllerImplementation *controller =
+        [[cls alloc] initWithRootUIElements:nil imageLoader:nil contentComponent:0 hasCreatorRow:NO
+                            shouldSnapToGrid:NO useEditIconPlaceholder:NO];
+    MockViewModel *model = [MockViewModel new];
+    model.formatListType = liked ? (portrait ? @"liked-songs" : nil) : @"playlist";
+    model.playlistName = liked ? @"Liked Songs" : @"Evening playlist";
+    controller.defaultHeaderViewModel = model;
+    header.headerController = controller;
+    if (liked) HARNESS_CHECK(controller.headerHeight > 238);
+    [page addChildViewController:header];
+    header.view.frame = CGRectMake(0, -accessory, width, height + accessory);
+    header.view.accessibilityIdentifier = @"PL.Header";
+    header.view.backgroundColor = UIColor.clearColor;
+    [page.view addSubview:header.view];
+    [header didMoveToParentViewController:page];
+    UIView *clip = box(header.view, UIView.class, CGRectMake(0, accessory, width, height), @"_clippingView");
+    UIView *background = box(clip, UIView.class, clip.bounds, @"_backgroundViewContainer");
+    UIView *plane = box(background, UIView.class, background.bounds, nil);
+    box(plane, _TtC19LegacyUI_ECMCoreKit13GradientView.class, plane.bounds, nil);
+    UIView *safe = box(clip, UIView.class, clip.bounds, @"_safeAreaView");
+    UIView *container = box(safe, UIView.class, header.view.frame, @"_headerContentContainer");
+    UIView *content = box(container, UIView.class, clip.frame, @"_contentViewContainer");
+    UIView *layout = box(content, _TtC28EncoreConsumerMobile_BaseKit19HeaderContentLayout.class, content.bounds, nil);
+    box(container, UIView.class, CGRectMake(0, 0, width, accessory), @"_topAccessoryViewContainer");
+    if (!liked) {
+        UIView *cover = box(layout, UIView.class, CGRectMake(20, 64, 320, 320), @"Components.Header.UI.ArtworkImage");
+        UIView *image = box(cover, UIView.class, cover.bounds, @"Encore.ImageView");
+        ((UIImageView *)box(image, UIImageView.class, image.bounds, nil)).image = artwork();
+    }
+    UIView *block = box(layout, UIView.class, CGRectMake(0, 400, width, 180), nil);
+    UIView *actions = box(block, UIView.class, CGRectMake(0, 110, 370, 48), @"HeaderActionsRow");
+    actionButton(actions, CGRectMake(0, 0, 48, 48), @"DownloadButton.Granular.None", @"Download");
+    [window makeKeyAndVisible];
+    [page.view layoutIfNeeded];
+    [layout setNeedsLayout];
+    [layout layoutIfNeeded];
+    [header viewDidLayoutSubviews];
+    if (tracks) HARNESS_CHECK(list.contentOffset.y == -56);
+    HarnessWhen(@"playlist header and list settled", ^BOOL{
+        return !veilFind(page.view, @"SGRFieldVeil") && UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+            (portrait || [SGRWidePane on:page.view].width > 0) && (!tracks || tracks.shifted);
+    }, ^{
+        [page.view layoutIfNeeded];
+        if (liked && !portrait) {
+            HARNESS_CHECK(list.contentOffset.y == -56 && list.layoutMargins.left == 55);
+            model.formatListType = @"liked-songs";
+            [header update];
+            HARNESS_CHECK(header.fullHeaderHeight == 136 && list.contentOffset.y == -64 && list.layoutMargins.left == 55);
+        }
+        if (tracks) {
+            HARNESS_CHECK(list.contentOffset.y == -56);
+            __weak TabletFreeTierPlaylistHeader *weakHeader = header;
+            header.recount = ^{ weakHeader.fullHeaderHeight = height + accessory; };
+            [header update];
+            header.recount = nil;
+            HARNESS_CHECK(list.contentOffset.y == -56);
+        }
+        UIView *hero = besideFind(page.view, @"SGRPlaylistHero");
+        SGRHeaderInfo *info = (id)besideFind(page.view, @"SGRHeaderInfo");
+        HARNESS_CHECK(hero && !hero.hidden && info && page.view.traitCollection.displayScale == 2);
+        CGFloat readable = (list.bounds.size.width - 672) / 2 + 16;
+        UIView *chip = nil, *add = nil;
+        if (liked) {
+            chip = label(list, CGRectMake(readable, 8, 96, 32), @"  Relaxed", 14, UIColor.whiteColor, @"Genre").superview;
+            chip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.2];
+            chip.layer.cornerRadius = 16;
+            add = label(list, CGRectMake(readable, 56, 170, 48), @"+   Add songs", 17, UIColor.whiteColor, @"Components.UI.AddMediaRow").superview;
+        }
+        CGFloat x = portrait ? readable : list.layoutMargins.left + 16;
+        CGFloat y = liked ? 116 : 16;
+        UIView *track = box(list, UIView.class, CGRectMake(x, y, 48, 48), @"Playlist.ItemCell");
+        track.backgroundColor = UIColor.systemTealColor;
+        label(list, CGRectMake(x + 60, y, 320, 48), @"First track", 17, UIColor.whiteColor, @"Track");
+        if (portrait) {
+            HARNESS_CHECK(info.sgr_coverBeside);
+            tabletShot(page.view, @"liked-rest");
+            CGFloat original = [hero convertPoint:CGPointZero toView:page.view].y;
+            header.view.frame = CGRectOffset(header.view.frame, 0, -140);
+            list.contentOffset = CGPointMake(0, -height + 400);
+            [layout setNeedsLayout];
+            [layout layoutIfNeeded];
+            CGRect art = [hero convertRect:hero.bounds toView:page.view];
+            HARNESS_CHECK(fabs(art.origin.y - original + 400) < 0.5);
+            HARNESS_CHECK(CGRectGetMaxY(art) <= [chip convertPoint:CGPointZero toView:page.view].y);
+            HARNESS_CHECK(fabs(CGRectGetMidY(art) - [info.superview convertPoint:info.center toView:page.view].y) < 0.5);
+            tabletShot(page.view, @"liked-scroll");
+            page.view.frame = CGRectMake(0, 0, 1194, 834);
+            [header viewDidLayoutSubviews];
+            [page.view layoutIfNeeded];
+            HARNESS_CHECK([SGRWidePane on:page.view] == hero.superview);
+            list.contentOffset = CGPointMake(0, 336);
+            page.view.frame = (CGRect){CGPointZero, size};
+            header.fullHeaderHeight = height + accessory;
+            list.contentOffset = CGPointMake(0, -height + 400);
+            [header viewDidLayoutSubviews];
+            [page.view layoutIfNeeded];
+            HARNESS_CHECK(info.sgr_coverBeside && ![SGRWidePane on:page.view]);
+            for (NSNumber *distance in @[@400, @200, @0]) {
+                CGFloat depth = distance.doubleValue;
+                header.view.frame = CGRectMake(0, -accessory - MIN(depth, 140), width, height + accessory);
+                list.contentOffset = CGPointMake(0, -height + depth);
+                [layout setNeedsLayout];
+                [layout layoutIfNeeded];
+                CGRect returned = [hero convertRect:hero.bounds toView:page.view];
+                HARNESS_CHECK(fabs(returned.origin.y - original + depth) < 0.5);
+                HARNESS_CHECK(CGRectGetMaxY(returned) <= [chip convertPoint:CGPointZero toView:page.view].y);
+                HARNESS_CHECK(fabs(CGRectGetMidY(returned) - [info.superview convertPoint:info.center toView:page.view].y) < 0.5);
+            }
+        } else {
+            HARNESS_CHECK([SGRWidePane on:page.view] == hero.superview);
+            CGFloat top = [hero convertPoint:CGPointZero toView:page.view].y;
+            HARNESS_CHECK(top == 72 && [list convertPoint:CGPointZero toView:page.view].x == 412);
+            HARNESS_CHECK([(chip ?: track) convertPoint:CGPointZero toView:page.view].y == top);
+            if (liked) HARNESS_CHECK(chip.frame.origin.x == x && add.frame.origin.x == x && x == 71);
+            tabletShot(page.view, liked ? @"liked-wide" : @"wide-entry");
+        }
+        BOOL (^settled)(void) = ^BOOL{
+            return !page.view.layer.needsLayout && !list.layer.needsLayout;
+        };
+        HarnessWhen(@"split layout committed", settled, ^{
+            if (!portrait) {
+                HARNESS_CHECK(list.contentOffset.y == (liked ? -64 : -56));
+                list.contentOffset = CGPointMake(0, 320);
+                [header update];
+            }
+            HarnessWhen(@"playlist model update committed", settled, ^{
+                HARNESS_CHECK(list.contentOffset.y == (portrait ? -height : 320));
+                NSLog(@"[harness] PASS iPad playlist %@", model.playlistName);
+                exit(0);
+            });
+        });
+    });
+}
+
 @interface SGRHarnessDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @end
@@ -943,6 +1266,11 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
     if (fixtureWidth > 0) W = fixtureWidth;
 
     UIViewController *page = [_TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController new];
+    NSArray *arguments = NSProcessInfo.processInfo.arguments;
+    if ([arguments containsObject:@"tablet-playlist"]) {
+        tabletPlaylist(self.window, page, [arguments containsObject:@"liked"], [arguments containsObject:@"portrait"]);
+        return YES;
+    }
     page.traitOverrides.displayScale = 3;
     page.view.backgroundColor = [UIColor colorWithWhite:0.07 alpha:1];
     BOOL detail = [NSProcessInfo.processInfo.arguments containsObject:@"verify-detail"];
@@ -1082,6 +1410,12 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
         label(pillButton, CGRectMake(26, 8, width - 32, 16), pill[0], 11, UIColor.whiteColor, @"Encore.Label");
         [pillViews addObject:wrapper];
         pillX += width + 8;
+    }
+
+    BOOL chipsRow = [NSProcessInfo.processInfo.arguments containsObject:@"select"];
+    if (chipsRow) {
+        [toolbar removeFromSuperview];
+        chipRow(curation, page);
     }
 
     // `rebuilt` on the launch line: Spotify rebuilds the header's cells before the sheet opens. The row the
@@ -1943,6 +2277,35 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
             NSLog(@"[harness] the sheet's header is %@ %.0fpt: %@ (handover %d)",
                   block ? NSStringFromClass(block.class) : @"MISSING", block.bounds.size.height,
                   [rows componentsJoinedByString:@", "], handover);
+            UIControl *select = nil;
+            for (UIView *row in block.subviews) {
+                if (!row.hidden && [row.accessibilityLabel isEqualToString:@"Select"]) select = (UIControl *)row;
+            }
+            BOOL shown = [NSUserDefaults.standardUserDefaults boolForKey:@"spotifyglass.redesign.playlist.glassChips"];
+            check((select != nil) == (chipsRow && !shown), select ? @"Select is on the sheet" : @"Select is not on the sheet");
+            if (chipsRow) {
+                check(!select.selected, @"Select is not checked while the mode is off");
+                [select sendActionsForControlEvents:UIControlEventTouchUpInside];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    check(sg_selectFired == (shown ? 0 : 1), [NSString stringWithFormat:@"Spotify's Select fired %ld times", (long)sg_selectFired]);
+                    if (!select) return;
+                    check(!sg_selectUnderSheet, @"it fired once the sheet had gone");
+                    [pinnedMore sendActionsForControlEvents:UIControlEventTouchDown];
+                    [pinnedMore sendActionsForControlEvents:UIControlEventTouchUpInside];
+                    _TtC24ContextMenu_InternalImpl25ContextMenuViewController *again =
+                        [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
+                    [page presentViewController:again animated:NO completion:^{
+                        [again.view setNeedsLayout];
+                        [again.view layoutIfNeeded];
+                        UIControl *on = nil;
+                        for (UIView *row in again.table.tableHeaderView.subviews) {
+                            if (!row.hidden && [row.accessibilityLabel isEqualToString:@"Select"]) on = (UIControl *)row;
+                        }
+                        check(on.selected, @"Select is checked while the mode is on");
+                    }];
+                });
+                return;
+            }
             for (UIView *row in block.subviews) {
                 if (!row.hidden) [(UIControl *)row sendActionsForControlEvents:UIControlEventTouchUpInside];
             }

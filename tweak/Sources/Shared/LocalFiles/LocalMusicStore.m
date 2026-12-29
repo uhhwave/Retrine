@@ -20,10 +20,21 @@ static NSString *metadataIdentity(NSDictionary *tags) {
     return [@"spotify:local:" stringByAppendingString:[parts componentsJoinedByString:@":"]];
 }
 
-static NSDictionary *readFile(NSURL *url) {
-    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
-    if (![asset tracksWithMediaType:AVMediaTypeAudio].count) return nil;
+static void addPerformers(NSMutableOrderedSet<NSString *> *performers, AVMetadataItem *item) {
+    id value = item.value;
+    NSArray *values = [value isKindOfClass:NSArray.class] ? value : @[item.stringValue ?: @""];
+    for (id string in values) {
+        if (![string isKindOfClass:NSString.class]) continue;
+        for (NSString *part in [string componentsSeparatedByString:@"\0"]) {
+            NSString *name = [part stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (name.length) [performers addObject:name];
+        }
+    }
+}
+
+NSDictionary *SGLocalMusicMetadata(AVAsset *asset) {
     NSMutableDictionary *tags = [NSMutableDictionary dictionary];
+    NSMutableOrderedSet<NSString *> *performers = [NSMutableOrderedSet orderedSet];
     NSString *artFormat;
     NSNumber *artItem;
     for (NSString *format in asset.availableMetadataFormats) {
@@ -32,12 +43,19 @@ static NSDictionary *readFile(NSURL *url) {
             AVMetadataItem *item = items[index];
             NSString *common = item.commonKey;
             NSString *identifier = item.identifier;
+            NSString *key = [item.key isKindOfClass:NSString.class] ? [(NSString *)item.key uppercaseString] : nil;
             NSString *field;
-            if ([common isEqual:AVMetadataCommonKeyTitle]) field = @"title";
-            else if ([common isEqual:AVMetadataCommonKeyArtist]) field = @"artist";
+            if ([identifier isEqual:AVMetadataIdentifierID3MetadataBand] ||
+                [identifier isEqual:AVMetadataIdentifieriTunesMetadataAlbumArtist] ||
+                [key isEqual:@"ALBUMARTIST"] || [key isEqual:@"ALBUM ARTIST"]) field = @"albumArtist";
+            else if ([common isEqual:AVMetadataCommonKeyArtist] ||
+                     [identifier isEqual:AVMetadataIdentifierID3MetadataLeadPerformer] ||
+                     [identifier isEqual:AVMetadataIdentifieriTunesMetadataArtist] || [key isEqual:@"ARTIST"]) {
+                addPerformers(performers, item);
+                // Keep the original common artist for edit identities and existing album keys.
+                if ([common isEqual:AVMetadataCommonKeyArtist]) field = @"artist";
+            } else if ([common isEqual:AVMetadataCommonKeyTitle]) field = @"title";
             else if ([common isEqual:AVMetadataCommonKeyAlbumName]) field = @"album";
-            else if ([identifier isEqual:AVMetadataIdentifierID3MetadataBand] ||
-                     [identifier isEqual:AVMetadataIdentifieriTunesMetadataAlbumArtist]) field = @"albumArtist";
             else if ([identifier isEqual:AVMetadataIdentifierID3MetadataPartOfASet]) field = @"disc";
             else if ([identifier isEqual:AVMetadataIdentifierID3MetadataTrackNumber]) field = @"track";
             if (field && item.stringValue.length) tags[field] = item.stringValue;
@@ -55,6 +73,10 @@ static NSDictionary *readFile(NSURL *url) {
                 }
             }
         }
+    }
+    if (performers.count) {
+        tags[@"performer"] = [performers.array componentsJoinedByString:@", "];
+        if (!tags[@"artist"]) tags[@"artist"] = performers.firstObject;
     }
     double seconds = CMTimeGetSeconds(asset.duration);
     if (isfinite(seconds) && seconds >= 0) tags[@"seconds"] = @((long long)seconds);
@@ -104,7 +126,11 @@ static NSDictionary *readFile(NSURL *url) {
             @autoreleasepool {
                 NSURL *url = [folder URLByAppendingPathComponent:name];
                 NSDictionary *entry = [self->_cache entryForName:name identity:^{ return SGLocalMusicFileIdentity(url); }
-                    read:^{ return readFile(url); }];
+                    read:^NSDictionary *{
+                        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+                        if (![asset tracksWithMediaType:AVMediaTypeAudio].count) return nil;
+                        return SGLocalMusicMetadata(asset);
+                    }];
                 if (!entry) continue;
                 NSDictionary *file = entry[@"metadata"];
                 NSMutableDictionary *tags = [file[@"tags"] mutableCopy];

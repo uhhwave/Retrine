@@ -37,6 +37,7 @@ static NSUInteger sg_titleReads;
 @end
 
 @interface SPTPlayerState ()
+@property (nonatomic, readwrite) BOOL isPaused;
 @property (nonatomic, readwrite) SPTPlayerTrack *track;
 @property (nonatomic, readwrite) NSArray *future;
 @property (nonatomic, readwrite) NSArray *reverse;
@@ -270,6 +271,8 @@ static void checkTextSize(void) {
 static void checkPagedMarquee(BOOL reduced) {
     BOOL hostReduced = UIAccessibilityIsReduceMotionEnabled();
     harnessMotion = reduced ? reduceMotion : allowMotion;
+    SPTPlayerState *savedState = sg_state;
+    sg_state = [SPTPlayerState new];
     UIView *host = [(id)UIApplication.sharedApplication.delegate window].rootViewController.view;
     UIScrollView *pager = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 300, 60)];
     pager.traitOverrides.displayScale = 2;
@@ -411,6 +414,7 @@ static void checkPagedMarquee(BOOL reduced) {
     }
     sg_checks++;
     [pager removeFromSuperview];
+    sg_state = savedState;
     harnessMotion = useHostMotion;
 }
 
@@ -778,6 +782,92 @@ static SGRBarNextButton *skipIn(UIStackView *stack, BOOL previous) {
 static SGRBarNextButton *nextIn(UIStackView *stack) { return skipIn(stack, NO); }
 static SGRBarNextButton *previousIn(UIStackView *stack) { return skipIn(stack, YES); }
 
+static void checkTuckedTeardown(void) {
+    __weak UIView *retiredAdd;
+    __weak UIView *retiredDevice;
+    __weak UIView *retiredBar;
+    @autoreleasepool {
+        UIView *bar = [UIView new];
+        UIStackView *buttons = [UIStackView new];
+        [bar addSubview:buttons];
+        retiredBar = bar;
+        retiredAdd = buttonItem(buttons, @"Components.UI.AddToButton");
+        retiredDevice = buttonItem(buttons, @"Components.ConnectButtonOutputSwitcher");
+        buttonItem(buttons, kPlayId);
+        tuckNativeItems(bar, bar, NO, YES);
+        HARNESS_CHECK(retiredAdd.hidden && retiredDevice.hidden);
+        [retiredAdd removeFromSuperview];
+        tuckNativeItems(bar, bar, NO, YES);
+        retiredDevice.hidden = NO;
+        HARNESS_CHECK(retiredDevice.hidden);
+    }
+    HARNESS_AWAIT(!retiredBar && !retiredAdd && !retiredDevice);
+}
+
+static void checkRestoredControls(void) {
+    UIViewController *priorContainer = sg_container;
+    UIView *priorRoot = sgr_nowPlayingRoot;
+    BOOL priorNeedsStyle = sg_barNeedsStyle;
+    UIViewController *container = [_TtC18NowPlaying_BarImpl36NowPlayingBarContainerViewController new];
+    UIViewController *bar = [_TtC18NowPlaying_BarImpl27NowPlayingBarViewController new];
+    [container addChildViewController:bar];
+    [container.view addSubview:bar.view];
+    bar.view.frame = CGRectMake(0, 0, 530, 76);
+    bar.view.traitOverrides.displayScale = 2;
+    UIStackView *buttons = [UIStackView new];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[[UIView new], buttons]];
+    row.frame = CGRectMake(68, 16, 450, 44);
+    [bar.view addSubview:row];
+    UIView *device = buttonItem(buttons, @"Components.ConnectButtonOutputSwitcher");
+    UIView *add = buttonItem(buttons, @"Components.UI.AddToButton");
+    UIButton *save = (id)add.subviews.firstObject;
+    UIView *play = buttonItem(buttons, kPlayId);
+    SPTPlayerState *prior = sg_state;
+    sg_state = [SPTPlayerState new];
+    sg_state.track = makeTrack(@"Restored", @"Artist");
+    sg_state.isPaused = YES;
+    SGSetInt(SGRKeyBarControls, SGRBarPreviousPlayNext);
+    sg_barInactive = YES;
+    [bar viewDidLayoutSubviews];
+    HARNESS_CHECK(add.hidden);
+    save.selected = YES;
+    add.hidden = NO;
+    HARNESS_CHECK(add.hidden && save.selected);
+    sg_barInactive = NO;
+    sg_wide = YES;
+    SGRBarButtons layout = buttonRow(bar.view);
+    tuckExtras(bar.view, layout, SGRBarTuckCapsule, 0);
+    placeCapsuleButtons(bar.view, layout, YES);
+    [row layoutIfNeeded];
+    SGRBarNextButton *prev = previousIn(row);
+    CGFloat x = prev.frame.origin.x;
+    for (NSNumber *liked in @[@NO, @YES]) {
+        sg_state.track = makeTrack(liked.boolValue ? @"Saved" : @"Unsaved", @"Artist");
+        save.selected = liked.boolValue;
+        [UIView animateWithDuration:1 animations:^{ add.hidden = device.hidden = NO; }];
+        for (int pass = 0; pass < 2; pass++) {
+            if (pass) tuckExtras(bar.view, layout, SGRBarTuckCapsule, 0);
+            [row layoutIfNeeded];
+            CGRect playBox = [play convertRect:play.bounds toView:row];
+            HARNESS_CHECK(prev && prev.frame.origin.x == x && CGRectGetMaxX(prev.frame) == CGRectGetMinX(playBox));
+            HARNESS_CHECK(add.hidden && device.hidden && save.selected == liked.boolValue);
+        }
+    }
+    sg_wide = NO;
+    SGSetInt(SGRKeyBarControls, SGRBarPlayLike);
+    tuckExtras(bar.view, layout, SGRBarTuckNone, 0);
+    HARNESS_CHECK(!add.hidden && add.alpha == 1 && save.selected && save.enabled);
+    save.selected = NO;
+    tuckExtras(bar.view, layout, SGRBarTuckNone, 0);
+    HARNESS_CHECK(!add.hidden && !save.selected && save.enabled);
+    unset(SGRKeyBarControls);
+    sg_state = prior;
+    sg_container = priorContainer;
+    sgr_nowPlayingRoot = priorRoot;
+    sg_barNeedsStyle = priorNeedsStyle;
+    puts("PASS paused launch, native saved-state changes and gap-free wide transport");
+}
+
 // All 4 control presets on full and inline bars, legacy pref migration, 44x44 touch targets, and width fallback.
 static void checkNextButton(void) {
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 360, 56)];
@@ -851,15 +941,20 @@ static void checkNextButton(void) {
     [host addSubview:bar];
     [bar layoutIfNeeded];
     CGFloat reach = 44.0 / 2 - 0.5;
-    for (SGRBarNextButton *btn in @[prev, next]) {
-        CGPoint mid = [btn convertPoint:CGPointMake(CGRectGetMidX(btn.bounds), CGRectGetMidY(btn.bounds)) toView:bar];
-        for (int corner = 0; corner < 4; corner++) {
-            CGPoint p = CGPointMake(mid.x + (corner & 1 ? reach : -reach), mid.y + (corner & 2 ? reach : -reach));
-            if (skipButtonHit(btn, bar, p, nil) != btn) {
-                HARNESS_FAIL(@"skip button %@: %@ outside 44x44 touch target", btn.accessibilityIdentifier, NSStringFromCGPoint(p));
+    for (NSNumber *size in @[@(SGRBarButtonSizeCompact), @(SGRBarButtonSizeStandard)]) {
+        SGSetInt(SGRKeyBarButtonSize, size.integerValue);
+        tuckExtras(bar, buttonRow(bar), SGRBarTuckNone, 360);
+        for (SGRBarNextButton *btn in @[prev, next]) {
+            CGPoint mid = [btn convertPoint:CGPointMake(CGRectGetMidX(btn.bounds), CGRectGetMidY(btn.bounds)) toView:bar];
+            for (int corner = 0; corner < 4; corner++) {
+                CGPoint p = CGPointMake(mid.x + (corner & 1 ? reach : -reach), mid.y + (corner & 2 ? reach : -reach));
+                if (skipButtonHit(btn, bar, p, nil) != btn) {
+                    HARNESS_FAIL(@"skip button %@: %@ outside 44x44 touch target", btn.accessibilityIdentifier, NSStringFromCGPoint(p));
+                }
             }
         }
     }
+    unset(SGRKeyBarButtonSize);
     sg_checks++;
 
     sg_player = [SGHarnessPlayer new];
@@ -1121,6 +1216,16 @@ static void checkListeningBanner(BOOL nested) {
 static __weak UIView *suppressedLine;
 void SGRProgressVisibilityChanged(void) { suppressedLine = sgr_hiddenBarProgress; }
 
+@interface HarnessDurationElement : UIView
+@property(nonatomic) NSUInteger traversals;
+@end
+@implementation HarnessDurationElement
+- (NSArray<UIView *> *)subviews {
+    ++_traversals;
+    return super.subviews;
+}
+@end
+
 static void checkDurationTracking(UIWindow *window) {
     SGSetEnabled(SGRKeyBarCompact, NO);
     unset(SGRHideBarProgress);
@@ -1141,23 +1246,45 @@ static void checkDurationTracking(UIWindow *window) {
     [card addSubview:play];
     UIView *duration = [[UIView alloc] initWithFrame:CGRectMake(8, 54, 332, 2)];
     duration.accessibilityIdentifier = @"now-playing-bar-duration";
-    UIView *line = [[UIView alloc] initWithFrame:duration.bounds];
+    UIView *line = [UIView new];
+    line.translatesAutoresizingMaskIntoConstraints = NO;
     [duration addSubview:line];
     [card addSubview:duration];
+    NSArray *edges = @[[line.leadingAnchor constraintEqualToAnchor:duration.leadingAnchor],
+                       [line.trailingAnchor constraintEqualToAnchor:duration.trailingAnchor],
+                       [line.topAnchor constraintEqualToAnchor:duration.topAnchor],
+                       [line.bottomAnchor constraintEqualToAnchor:duration.bottomAnchor]];
+    [NSLayoutConstraint activateConstraints:edges];
     styleNowPlayingBar(container);
+    [duration layoutIfNeeded];
     CGRect visible = [line convertRect:line.bounds toView:card];
     HARNESS_CHECK(card.layer.cornerRadius == 28 && CGRectEqualToRect(visible, CGRectMake(19, 53, 310, 1)));
     HARNESS_CHECK(line.clipsToBounds && line.layer.cornerRadius == 1);
     HARNESS_CHECK(!duration.hidden);
+    [NSLayoutConstraint deactivateConstraints:edges];
+    line.translatesAutoresizingMaskIntoConstraints = YES;
+    sg_inline = container.view;
+    sg_cardGlass.frame = CGRectMake(0, 4, 240, 48);
+    [sg_durationFollower follow:duration glass:sg_cardGlass];
+    HARNESS_CHECK(CGRectEqualToRect([line convertRect:line.bounds toView:card], CGRectMake(16, 49, 208, 1)));
+    sg_inline = nil;
+    styleNowPlayingBar(container);
+    HARNESS_CHECK(CGRectEqualToRect([line convertRect:line.bounds toView:card], visible));
     CGRect glassFrame = sg_cardGlass.frame, titleFrame = title.frame, playFrame = play.frame;
     line.center = CGPointMake(162, 1);
     [sg_durationFollower follow:duration glass:sg_cardGlass];
+    HARNESS_CHECK(!sg_durationFollower.link && CGRectEqualToRect([line convertRect:line.bounds toView:card], visible));
+    [UIView animateWithDuration:1 animations:^{
+        line.center = CGPointMake(164, 1);
+        [sg_durationFollower follow:duration glass:sg_cardGlass];
+    }];
     HARNESS_CHECK(sg_durationFollower.link);
     SGSetEnabled(SGRHideBarProgress, YES);
     SGRNowPlayingBarFollowTabBar();
     HARNESS_CHECK(duration.hidden && suppressedLine == duration && !sg_durationFollower.link);
     HARNESS_CHECK(CGRectEqualToRect(sg_cardGlass.frame, glassFrame) && CGRectEqualToRect(card.frame, container.view.bounds) &&
                   CGRectEqualToRect(title.frame, titleFrame) && CGRectEqualToRect(play.frame, playFrame));
+    [line.layer removeAnimationForKey:@"position"];
     line.transform = CGAffineTransformIdentity;
     line.center = CGPointMake(166, 1);
     [sg_durationFollower follow:duration glass:sg_cardGlass];
@@ -1198,15 +1325,51 @@ static void checkDurationTracking(UIWindow *window) {
     // A duration slot holding Spotify's element view: taller than the slider's track, which UIKit insets in the slider.
     [line removeFromSuperview];
     duration.frame = CGRectMake(8, 18, 336, 30);
-    UIView *element = [[UIView alloc] initWithFrame:duration.bounds];
-    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(4, 5, 328, 20)];
+    HarnessDurationElement *element = [[HarnessDurationElement alloc] initWithFrame:duration.bounds];
+    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(-40, 14, 370, 20)];
     [element addSubview:slider];
     [duration addSubview:element];
-    [[SGRDurationFollower new] follow:duration glass:card];
+    styleNowPlayingBar(container);
+    SGRDurationFollower *follower = sg_durationFollower;
+    CGAffineTransform initial = element.transform;
+    slider.frame = CGRectMake(4, 5, 328, 20);
+    SGSetEnabled(SGRHideBarProgress, YES);
+    SGRNowPlayingBarSliderLaidOut(slider);
+    HARNESS_CHECK(CGAffineTransformEqualToTransform(element.transform, initial));
+    SGSetEnabled(SGRHideBarProgress, NO);
+    sg_barInactive = YES;
+    SGRNowPlayingBarSliderLaidOut(slider);
+    HARNESS_CHECK(CGAffineTransformEqualToTransform(element.transform, initial));
+    sg_barInactive = NO;
+    SGRNowPlayingBarSliderLaidOut(slider);
     CGRect drawn = [card convertRect:[slider trackRectForBounds:slider.bounds] fromView:slider];
     HARNESS_CHECK(card.bounds.size.height == 48 && fabs(CGRectGetMinX(drawn) - 16) < 0.001 &&
                   fabs(CGRectGetMaxX(drawn) - 336) < 0.001 && fabs(CGRectGetMaxY(drawn) - 46) < 0.001 &&
                   fabs(CGRectGetHeight(drawn) - 1) < 0.001);
+    CGAffineTransform settled = element.transform;
+    SGRNowPlayingBarSliderLaidOut(slider);
+    SGRNowPlayingBarSliderLaidOut(slider);
+    HARNESS_CHECK(!follower.link && CGAffineTransformEqualToTransform(element.transform, settled));
+    element.traversals = 0;
+    [follower place:YES];
+    HARNESS_CHECK(!element.traversals);
+    [slider removeFromSuperview];
+    UISlider *replacement = [[UISlider alloc] initWithFrame:CGRectMake(18, 0, 280, 20)];
+    [element addSubview:replacement];
+    [follower follow:duration glass:card];
+    drawn = [card convertRect:[replacement trackRectForBounds:replacement.bounds] fromView:replacement];
+    HARNESS_CHECK(fabs(CGRectGetMinX(drawn) - 16) < 0.001 && fabs(CGRectGetMaxX(drawn) - 336) < 0.001 &&
+                  fabs(CGRectGetMaxY(drawn) - 46) < 0.001);
+    [element removeFromSuperview];
+    styleNowPlayingBar(container);
+    HARNESS_CHECK(!sg_durationFollower.duration);
+    UIView *lateElement = [[UIView alloc] initWithFrame:duration.bounds];
+    [lateElement addSubview:replacement];
+    [duration addSubview:lateElement];
+    SGRNowPlayingBarSliderLaidOut(replacement);
+    drawn = [card convertRect:[replacement trackRectForBounds:replacement.bounds] fromView:replacement];
+    HARNESS_CHECK(fabs(CGRectGetMinX(drawn) - 16) < 0.001 && fabs(CGRectGetMaxX(drawn) - 336) < 0.001 &&
+                  fabs(CGRectGetMaxY(drawn) - 46) < 0.001 && fabs(CGRectGetHeight(drawn) - 1) < 0.001);
     SGSetEnabled(SGRHideBarProgress, YES);
     SGRNowPlayingBarFollowTabBar();
     HARNESS_CHECK(duration.hidden);
@@ -1248,14 +1411,17 @@ static void checkDurationTracking(UIWindow *window) {
     CGPoint midpoint = CGPointMake(150, 1);
     HARNESS_CHECK(CGRectGetMaxY(track.frame) == 56 && [track convertPoint:midpoint toView:slot].x == 120);
     HARNESS_CHECK(fabs(CGRectGetMinX(track.frame) - 36) < 0.001 && fabs(CGRectGetMaxX(track.frame) - 204) < 0.001);
-    pane.center = CGPointMake(140, 34);
-    [sg_durationFollower follow:slot glass:pane];
+    [UIView animateWithDuration:1 animations:^{
+        pane.center = CGPointMake(140, 34);
+        [sg_durationFollower follow:slot glass:pane];
+    }];
     CAFrameRateRange range = sg_durationFollower.link.preferredFrameRateRange;
     float displayRate = MIN(120, window.screen.maximumFramesPerSecond);
     HARNESS_CHECK(sg_durationFollower.link && range.maximum == displayRate && range.preferred == displayRate &&
                   range.minimum == MIN(displayRate, 80));
     [center postNotificationName:UISceneWillDeactivateNotification object:window.windowScene];
     HARNESS_CHECK(!sg_durationFollower.link);
+    [pane.layer removeAnimationForKey:@"position"];
     pane.center = CGPointMake(160, 34);
     [sg_durationFollower follow:slot glass:pane];
     HARNESS_CHECK(!sg_durationFollower.link);
@@ -1516,6 +1682,16 @@ static void expectShown(NSString *name, UIView *page, NSString *title) {
     sg_checks++;
 }
 
+@interface HarnessBarTitle : UILabel
+@property(nonatomic) NSUInteger reads;
+@end
+@implementation HarnessBarTitle
+- (NSString *)text {
+    ++_reads;
+    return super.text;
+}
+@end
+
 // From a launch with neither title setting on, the title the bar shows follows Translate song titles switched on and off
 // on its row: through the notification the row posts and the bar's own next layout pass (the window's pass here), with
 // nothing placing the bar's text but Spotify's controllers laying out.
@@ -1541,11 +1717,19 @@ static void checkShownTitle(dispatch_block_t next) {
     [window layoutIfNeeded];
     expectShown(@"both settings off", page, @"Echo");
     UIView *replacement = makePage(@"Late arrival", nil, NO, @"Neighbor");
+    UIView *marquee = replacement.subviews.firstObject.subviews.firstObject;
+    [marquee.subviews.firstObject removeFromSuperview];
+    HarnessBarTitle *title = [[HarnessBarTitle alloc] initWithFrame:marquee.bounds];
+    title.text = @"Late arrival";
+    [marquee addSubview:title];
     [bar.view addSubview:replacement];
     [bar.view setNeedsLayout];
     [container.view setNeedsLayout];
     [window layoutIfNeeded];
     expectShown(@"new page in a joint container and child layout", replacement, @"Late arrival");
+    title.reads = 0;
+    SGRNowPlayingBarFollowTabBar();
+    HARNESS_CHECK(title.reads == 1);
     switchTitles(SGKeyLyricsTranslateTitles, YES, ^{
         [window layoutIfNeeded];
         expectShown(@"Translate song titles switched on", page, @"Echo (translated)");
@@ -1811,6 +1995,8 @@ static void runDisabled(void) {
     checkBarTransitions();
     checkLateBarArtwork();
     checkSwipes();
+    checkRestoredControls();
+    checkTuckedTeardown();
     checkNextButton();
     checkConnectButton();
     checkCapsuleTouches(UIApplication.sharedApplication.delegate.window);

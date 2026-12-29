@@ -47,7 +47,21 @@ int main(void) {
         SGLocalMusicSong *edited = song(@"edited.mp3", @{@"title": @"Original", @"album": @"Old", @"artist": @"Old Artist"},
             @{@"title": @"My Title", @"artist": @"My Artist", @"album": @"My Album"});
         HARNESS_CHECK([edited.title isEqual:@"My Title"] && [edited.artist isEqual:@"My Artist"] && [edited.album isEqual:@"My Album"]);
+        SGLocalMusicSong *credit = song(@"live.mp3", @{@"performer": @"Lead, Guest", @"albumArtist": @"Ensemble"},
+            @{@"artist": @"New Credit"});
+        HARNESS_CHECK([credit.performer isEqual:@"New Credit"] && [credit.artist isEqual:@"Ensemble"]);
+        NSDictionary *partialTags = @{@"albumArtist": @"Ensemble", @"title": @"Live"};
+        SGLocalMusicSong *intro = song(@"intro.m4a", @{@"artist": @"Ensemble"}, nil);
+        SGLocalMusicIndex *before = [[SGLocalMusicIndex alloc] initWithSongs:@[intro, song(@"live.m4a", partialTags, nil)]];
+        SGLocalMusicSong *partial = [[SGLocalMusicSong alloc] initWithName:@"live.m4a"
+            metadataURI:@"spotify:local:Lead+%26+Guest:Night:Song:120" tags:partialTags edit:nil artwork:nil];
+        SGLocalMusicIndex *after = [[SGLocalMusicIndex alloc] initWithSongs:@[intro, partial]];
+        HARNESS_CHECK(([before.albums.firstObject.key isEqual:@[@"", @"ensemble"]]));
+        HARNESS_CHECK([after.albums.firstObject.key isEqual:before.albums.firstObject.key]);
+        HARNESS_CHECK(([after.albums.firstObject.songs isEqual:@[intro, partial]]));
+        HARNESS_CHECK([partial.performer isEqual:@"Lead & Guest"] && [partial.artist isEqual:@"Ensemble"]);
         HARNESS_CHECK(SGLocalMusicSupportsVersion(@"9.1.90") && SGLocalMusicSupportsVersion(@"9.2.0"));
+        HARNESS_CHECK(SGLocalMusicSupportsVersion(@"9.2.6") && SGLocalMusicSupportsVersion(@"9.2.10"));
         HARNESS_CHECK(!SGLocalMusicSupportsVersion(@"9.2.1"));
         HARNESS_CHECK(!SGLocalMusicSupportsVersion(@"9.1.78") && !SGLocalMusicSupportsVersion(@"9.1.88"));
         NSError *free = [NSError errorWithDomain:@"com.spotify.SPTPlayer" code:101

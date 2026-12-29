@@ -124,7 +124,13 @@ static void scrolled(UIScrollView *scrollView) {
 }
 - (void)setContentOffset:(CGPoint)offset {
     %orig;
+    if (SGRUIKitTabBarOn()) return;
     UIScrollView *scroll = (UIScrollView *)self;
+    // Off, only a phone on its side minimizes the bar. The count starts afresh once a scroll matters again.
+    if (!SGEnabled(SGRKeyNavbarMinimize) && !SGRTabBarMinimized() && !SGRSideways(scroll.window)) {
+        if (scroll == sg_page) sg_page = nil;
+        return;
+    }
     if (sg_classified == scroll && !sg_inside) return;
     if (!scroll.isTracking && !scroll.isDecelerating) return;
     if (scroll != sg_page && dragging(sg_page) && !dragging(scroll) && [scroll isDescendantOfView:sg_page]) return;

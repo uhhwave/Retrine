@@ -100,7 +100,7 @@ static SGModSection *topSection(NSString *title, NSArray<SGStatEntry *> *entries
 static UIViewController *hoursPage(NSArray<SGStatEntry *> *hours) {
     NSMutableArray *rows = [NSMutableArray array];
     NSDateFormatter *formatter = [NSDateFormatter new];
-    formatter.locale = NSLocale.currentLocale;
+    formatter.locale = SGLanguageLocale();
     // A non-DST day in UTC supplies every wall-clock hour; locale selects 12/24 h.
     formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
     [formatter setLocalizedDateFormatFromTemplate:@"j"];
@@ -120,7 +120,7 @@ static UIViewController *hoursPage(NSArray<SGStatEntry *> *hours) {
 
 NSDateFormatter *SGStatsDateFormatter(NSCalendar *calendar, NSString *template) {
     NSDateFormatter *formatter = [NSDateFormatter new];
-    formatter.locale = NSLocale.currentLocale;
+    formatter.locale = SGLanguageLocale();
     formatter.calendar = calendar;
     formatter.timeZone = calendar.timeZone;
     [formatter setLocalizedDateFormatFromTemplate:template];
@@ -137,7 +137,7 @@ static NSString *dayRange(NSDate *first, NSDate *last, NSCalendar *calendar) {
     NSInteger year = [calendar component:NSCalendarUnitYear fromDate:NSDate.date];
     BOOL thisYear = [calendar component:NSCalendarUnitYear fromDate:first] == year && [calendar component:NSCalendarUnitYear fromDate:last] == year;
     NSDateIntervalFormatter *formatter = [NSDateIntervalFormatter new];
-    formatter.locale = NSLocale.currentLocale;
+    formatter.locale = SGLanguageLocale();
     formatter.calendar = calendar;
     formatter.timeZone = calendar.timeZone;
     formatter.dateTemplate = thisYear ? @"MMMd" : @"yMMMd";
@@ -876,7 +876,7 @@ static UIViewController *pickerOwner(UIViewController *requester) {
             if (!result.files) {
                 sg_importing = NO;
                 [page.tableView reloadData];
-                showAlert(SGL(@"settings.stats.alert.no_history_found.title", @"No listening history found"), SGL(@"settings.stats.alert.no_history_found.message", @"Choose a Retrine history export, Spotify StreamingHistory_music or Streaming_History_Audio JSON files, their ZIP, or a folder containing JSON files. Unreadable, unsupported or oversized files are skipped."));
+                SGShowToast(SGL(@"settings.stats.alert.no_history_found.title", @"No listening history found"), SGL(@"settings.stats.alert.no_history_found.message", @"Choose a Retrine history export, Spotify StreamingHistory_music or Streaming_History_Audio JSON files, their ZIP, or a folder containing JSON files. Unreadable, unsupported or oversized files are skipped."));
                 return;
             }
             [SGListeningLog() merge:result.plays completion:^(NSUInteger added, NSError *error) {
@@ -886,7 +886,7 @@ static UIViewController *pickerOwner(UIViewController *requester) {
                     showAlert(SGL(@"settings.stats.error.load", @"Could not load history"), error.localizedDescription);
                     return;
                 }
-                showAlert(SGL(@"settings.stats.alert.imported.title", @"Imported"), [NSString stringWithFormat:SGL(@"settings.stats.alert.imported.message", @"%@ added from %lu files. %lu duplicate plays and %lu unreadable, unsupported or over-limit items skipped."),
+                SGShowToast(SGL(@"settings.stats.alert.imported.title", @"Imported"), [NSString stringWithFormat:SGL(@"settings.stats.alert.imported.message", @"%@ added from %lu files. %lu duplicate plays and %lu unreadable, unsupported or over-limit items skipped."),
                     SGStatsPlays(added), (unsigned long)result.files, (unsigned long)(result.plays.count - added), (unsigned long)result.skipped]);
             }];
         });
@@ -919,22 +919,21 @@ static void exportHistory(SGListeningPage *page) {
     SGHistoryPicker *delegate = beginPicker(page, page);
     if (!delegate) return;
     NSArray *snapshot = [SGListeningLog().plays copy];
-    if (!snapshot.count) { [delegate finish]; showAlert(SGL(@"settings.stats.alert.no_history_export.title", @"No history to export"), SGL(@"settings.stats.alert.no_history_export.message", @"Record or import some plays first.")); return; }
+    if (!snapshot.count) { [delegate finish]; SGShowToast(SGL(@"settings.stats.alert.no_history_export.title", @"No history to export"), SGL(@"settings.stats.alert.no_history_export.message", @"Record or import some plays first.")); return; }
     NSURL *directory = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
     delegate.temporaryDirectory = directory;
     [page.tableView reloadData];
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, SGL(@"settings.stats.a11y.preparing_export", @"Preparing export"));
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *error;
-        NSData *data = SGHistoryJSON(snapshot, &error);
         NSURL *url = [directory URLByAppendingPathComponent:@"Retrine-listening-history.json"];
-        BOOL saved = data && [NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&error]
-                          && [data writeToURL:url options:NSDataWritingAtomic error:&error];
+        BOOL saved = [NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&error]
+                  && SGWriteHistoryJSON(snapshot, url, &error);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!delegate.owner || pickerOwner(delegate.page) != delegate.owner) { [delegate finish]; return; }
             if (!saved) {
                 [delegate finish];
-                showAlert(SGL(@"settings.stats.alert.export_failed.title", @"Could not export history"), error.localizedDescription ?: SGL(@"settings.stats.error.try_again", @"Please try again."));
+                showAlert(SGL(@"settings.stats.alert.export_failed.title", @"Could Not Export History"), error.localizedDescription ?: SGL(@"settings.stats.error.try_again", @"Please try again."));
                 return;
             }
             UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[url] asCopy:YES];
@@ -945,7 +944,7 @@ static void exportHistory(SGListeningPage *page) {
 static void confirmErase(SGListeningPage *page) {
     // Erase is also the recovery path for a damaged log, so loading and load errors must not disable it.
     if (!page || historyBusy()) return;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.stats.alert.erase.title", @"Erase listening history?")
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.stats.alert.erase.title", @"Erase Listening History?")
         message:SGL(@"settings.stats.alert.erase.message", @"Every play recorded on this phone and every one imported is deleted. Spotify's own history is untouched.")
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.stats.alert.erase.action", @"Erase") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
@@ -1030,7 +1029,7 @@ UIViewController *SGListeningStatsPage(void) {
         SGSection(nil, @[streak]),
         SGSection(nil, @[period, chart, periodTime, periodPlays, byHour]),
         tops[0], tops[1], tops[2],
-        SGSection(nil, @[recap]),
+        SGSection(nil, @[recap, SGPageRow(SGL(@"settings.stats.recent.title", @"Recently played"), ^UIViewController *{ return SGListeningRecentPage(); })]),
         SGNotedSection(nil, @[
             range(SGL(@"settings.stats.period.today", @"Today"), 1),
             range(SGL(@"settings.stats.period.seven", @"Last 7 days"), 7),
@@ -1069,17 +1068,22 @@ UIViewController *SGListeningStatsPage(void) {
         page.snapshot = nil;
         page.loading = YES;
         values[@"status"] = SGL(@"settings.stats.status.loading", @"Loading…");
-        if (!SGListeningLog()) {
+        SGPlayLog *log = SGListeningLog();
+        if (!log) {
             page.loading = NO;
             [page showSummaryError];
             values[@"status"] = SGL(@"settings.stats.status.error_retry", @"Could not load history. Reopen to retry.");
             [page.tableView reloadData];
             return;
         }
+        if (log.loadError || (page.snapshotGeneration != log.playsGeneration && !log.plays.count)) {
+            [page showSummaryError];
+            [page.tableView reloadData];
+        }
         SGListeningRead(^(NSArray<SGPlay *> *snapshot) {
             SGListeningPage *page = weakPage;
             if (!page || page.generation != generation) return;
-            if (SGListeningLog().loadError) {
+            if (!snapshot || log.loadError) {
                 page.loading = NO;
                 [page showSummaryError];
                 values[@"status"] = SGL(@"settings.stats.status.error_retry", @"Could not load history. Reopen to retry.");

@@ -10,6 +10,18 @@
 @property (nonatomic, copy) NSData *payload;
 @end
 
+// The same without an object made for it: `bytes` points into the message.
+typedef struct {
+    uint32_t number;
+    uint8_t wire;
+    uint64_t varint;
+    const uint8_t *bytes;
+    NSUInteger length;
+} SGPBSpan;
+// The field at `at`, which moves past it. NO at bytes that are no field.
+BOOL SGPBNext(const uint8_t *bytes, NSUInteger length, NSUInteger *at, SGPBSpan *field);
+void SGPBAppendVarint(NSMutableData *data, uint64_t value);
+
 // The most fields one message may hold, so a hostile body of tiny fields costs bounded work. Well
 // above the largest real message read through here: Spotify's property-configuration lists (a few
 // thousand entries), a track's lyric lines (hundreds) and an album's reply arrays (about 500).

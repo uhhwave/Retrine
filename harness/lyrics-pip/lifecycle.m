@@ -17,6 +17,8 @@ static NSUInteger impacts;
 @interface PiPApplication : NSObject
 @property (nonatomic) UIApplicationState applicationState;
 @property (nonatomic) NSTimeInterval backgroundTimeRemaining, systemUptime;
+@property (nonatomic) NSProcessInfoThermalState thermalState;
+@property (nonatomic) BOOL lowPowerModeEnabled;
 @property (nonatomic, copy) dispatch_block_t expiration;
 @property (nonatomic) BOOL unavailable;
 @property (nonatomic) NSUInteger ended;
@@ -549,6 +551,29 @@ static void checkSuspension(void) {
         engine.timer.timeInterval <= 1.0 / 20, @"playing timed words arm bounded refresh");
     TestLayer *layer = engine.testLayer;
     NSData *early = layer.pixels;
+    Method timerFactory = class_getClassMethod(NSTimer.class, @selector(timerWithTimeInterval:repeats:block:));
+    makeTimer = method_setImplementation(timerFactory, (IMP)drivenTimer);
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    NSTimer *smooth = engine.timer;
+    app.thermalState = NSProcessInfoThermalStateSerious;
+    [center postNotificationName:NSProcessInfoThermalStateDidChangeNotification object:app];
+    SGTestAssert(SGTestPump(^BOOL { return !smooth.valid && engine.timer.valid && !repeatSeconds &&
+        nextFire - wallSeconds > 1 && ![layer.pixels isEqual:early]; }),
+                 @"serious heat replaces the sweep with static text and a lyric deadline");
+    NSData *still = layer.pixels;
+    app.lowPowerModeEnabled = YES;
+    app.thermalState = NSProcessInfoThermalStateFair;
+    NSTimer *hot = engine.timer;
+    [center postNotificationName:NSProcessInfoThermalStateDidChangeNotification object:app];
+    SGTestAssert(SGTestPump(^BOOL { return !hot.valid && engine.timer.valid && !repeatSeconds && nextFire - wallSeconds > 1; }) &&
+        [layer.pixels isEqual:still],
+                 @"low power keeps boundary-only updates after cooling");
+    app.lowPowerModeEnabled = NO;
+    [center postNotificationName:NSProcessInfoPowerStateDidChangeNotification object:app];
+    SGTestAssert(SGTestPump(^BOOL { return engine.timer.valid && repeatSeconds > 0 && repeatSeconds <= .05 && [layer.pixels isEqual:early]; }),
+                 @"leaving low power restores the sweep at the playback clock");
+    method_setImplementation(timerFactory, makeTimer);
+    app.thermalState = NSProcessInfoThermalStateNominal;
     position = 1750;
     [engine.timer fire];
     NSUInteger gapFrames = layer.frames;

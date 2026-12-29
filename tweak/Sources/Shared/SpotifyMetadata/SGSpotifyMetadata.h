@@ -37,3 +37,22 @@ void SGSpotifyJSON(NSString *path, void (^done)(id json, NSInteger status));
 // What Spotify's search answers to `words` as a protobuf message, best first, nil when it could not be asked. `types` is
 // what to look for: any of artist, track, album and playlist, with commas between. `done` runs on the main queue.
 void SGSpotifySearch(NSString *types, NSString *words, void (^done)(NSData *answer));
+
+// The address of the artist, album or other `type` with the 16 byte id a message names it by, nil for another length.
+static inline NSString *SGMetadataURI(NSString *type, NSData *identifier) {
+    if (identifier.length != 16) return nil;
+    static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    uint8_t number[16];
+    [identifier getBytes:number length:sizeof number];
+    char text[23] = {0};
+    for (int at = 21; at >= 0; at--) {   // the number divided by 62, for each digit from the last
+        unsigned rest = 0;
+        for (int i = 0; i < 16; i++) {
+            rest = rest << 8 | number[i];
+            number[i] = (uint8_t)(rest / 62);
+            rest %= 62;
+        }
+        text[at] = digits[rest];
+    }
+    return [NSString stringWithFormat:@"spotify:%@:%s", type, text];
+}

@@ -14,6 +14,10 @@
 // Both fixtures stay foreground even when another Catalyst harness takes focus.
 #define UIApplicationWillResignActiveNotification @"BackdropInkWillResignActive"
 #define UIApplicationDidEnterBackgroundNotification @"BackdropInkDidEnterBackground"
+NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"BackdropInkVisibility";
+static BOOL SGRIsLandscapePlayer(UIWindow *window) { return NO; }
+static BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
+static BOOL SGRPlayerSkinShowing(void) { return NO; }
 #import "PlayerVolume.m"
 #import "Redesigned/Kit/SGRField.m"
 #undef UIApplicationDidEnterBackgroundNotification

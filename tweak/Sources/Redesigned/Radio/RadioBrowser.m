@@ -61,6 +61,7 @@ static UIButton *button(UIView *parent, NSString *symbol, NSString *title, id ta
 
 @interface SGRStationCard : UIControl
 @property (nonatomic, readonly) SGRStation *station;
+- (void)configure:(SGRStation *)station stations:(NSArray *)stations;
 - (void)loadImage;
 @end
 
@@ -74,11 +75,7 @@ static UIButton *button(UIView *parent, NSString *symbol, NSString *title, id ta
 
 - (instancetype)initWithStation:(SGRStation *)station stations:(NSArray *)stations {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
-    _station = station;
-    _stations = stations;
     self.isAccessibilityElement = YES;
-    self.accessibilityTraits = UIAccessibilityTraitButton;
-    self.layer.cornerRadius = SGRLookNow().square || SGCurrentVisualMode() == SGModePixelCity ? 2 : SGRRadiusCard;
     self.layer.cornerCurve = kCACornerCurveContinuous;
     self.clipsToBounds = YES;
     CAGradientLayer *gradient = (id)self.layer;
@@ -95,29 +92,44 @@ static UIButton *button(UIView *parent, NSString *symbol, NSString *title, id ta
     _name.numberOfLines = 2;
     _name.adjustsFontSizeToFitWidth = YES;
     _name.minimumScaleFactor = .75;
-    _name.text = station.name;
     _style = label(self, UIFontTextStyleCaption1, UIFontWeightSemibold);
-    NSString *genre = SGRRadioFilterName(station.genre);
-    _style.text = station.mood ? [NSString stringWithFormat:@"%@ · %@", genre, SGRRadioFilterName(station.mood)] : genre;
     _style.adjustsFontSizeToFitWidth = YES;
     _style.minimumScaleFactor = .75;
     _location = label(self, UIFontTextStyleCaption1, UIFontWeightMedium);
-    NSString *place = station.region.length ? [NSString stringWithFormat:@"%@ · %@", station.region, station.countryCode] : station.countryCode;
-    _location.text = [NSString stringWithFormat:@"%@ · %@", place, [displayLocale() localizedStringForLanguageCode:station.languageCode] ?: station.languageCode];
     _location.adjustsFontSizeToFitWidth = YES;
     _location.minimumScaleFactor = .72;
     _location.textColor = _live.textColor = _name.textColor = _style.textColor = UIColor.whiteColor;
-    self.accessibilityLabel = [NSString stringWithFormat:@"%@, %@, %@", _name.text, _location.text, _style.text];
     [self addTarget:self action:@selector(selectStation) forControlEvents:UIControlEventTouchUpInside];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh:) name:SGRRadioDidChange object:nil];
-    [self refresh:nil];
+    [self configure:station stations:stations];
     return self;
+}
+
+- (void)configure:(SGRStation *)station stations:(NSArray *)stations {
+    _stations = stations;
+    CGFloat radius = SGRLookNow().square || SGCurrentVisualMode() == SGModePixelCity ? 2 : SGRRadiusCard;
+    if (self.layer.cornerRadius != radius) self.layer.cornerRadius = radius;
+    if (_station == station) return;
+    _station = station;
+    _art.image = nil;
+    _name.text = station.name;
+    NSString *genre = SGRRadioFilterName(station.genre);
+    _style.text = station.mood ? [NSString stringWithFormat:@"%@ · %@", genre, SGRRadioFilterName(station.mood)] : genre;
+    NSString *place = station.region.length ? [NSString stringWithFormat:@"%@ · %@", station.region, station.countryCode] : station.countryCode;
+    _location.text = [NSString stringWithFormat:@"%@ · %@", place, [displayLocale() localizedStringForLanguageCode:station.languageCode] ?: station.languageCode];
+    self.accessibilityLabel = [NSString stringWithFormat:@"%@, %@, %@", _name.text, _location.text, _style.text];
+    [self refresh:nil];
+    [self setNeedsLayout];
 }
 
 - (void)loadImage {
     if (_art.image) return;
-    __weak UIImageView *art = _art;
-    SGRRadioArtwork(_station, YES, ^(UIImage *image) { art.image = image; });
+    __weak typeof(self) weakSelf = self;
+    SGRStation *station = _station;
+    SGRRadioArtwork(station, YES, ^(UIImage *image) {
+        SGRStationCard *card = weakSelf;
+        if (card.station == station) card->_art.image = image;
+    });
 }
 
 - (void)refresh:(NSNotification *)note {
@@ -410,18 +422,30 @@ static CGFloat lastOffset;
     [self updateCards];
 }
 
-- (void)updateCards {
-    for (UIButton *chip in _chips) [self style:chip selected:chip.tag == query.filter];
-    for (UIView *card in _cards) [card removeFromSuperview];
-    NSArray<SGRStation *> *matches = [query matches:_catalog];
+- (void)showStations:(NSArray<SGRStation *> *)matches {
+    NSMutableDictionary<NSString *, SGRStationCard *> *previous = [NSMutableDictionary dictionaryWithCapacity:_cards.count];
+    for (SGRStationCard *card in _cards) previous[card.station.stationID] = card;
     NSMutableArray *cards = [NSMutableArray array];
     for (SGRStation *entry in matches) {
-        SGRStationCard *card = [[SGRStationCard alloc] initWithStation:entry stations:matches];
-        [_grid addSubview:card];
+        SGRStationCard *card = previous[entry.stationID];
+        if (card) {
+            [previous removeObjectForKey:entry.stationID];
+            [card configure:entry stations:matches];
+        } else {
+            card = [[SGRStationCard alloc] initWithStation:entry stations:matches];
+            [_grid addSubview:card];
+        }
         [cards addObject:card];
     }
+    for (SGRStationCard *card in previous.objectEnumerator) [card removeFromSuperview];
     _cards = cards;
-    _heading.text = !cards.count ? SGL(@"radio.empty", @"No stations found") :
+}
+
+- (void)updateCards {
+    for (UIButton *chip in _chips) [self style:chip selected:chip.tag == query.filter];
+    NSArray<SGRStation *> *matches = [query matches:_catalog];
+    [self showStations:matches];
+    _heading.text = !matches.count ? SGL(@"radio.empty", @"No stations found") :
         [matches.firstObject.countryCode isEqual:query.localCountry] ? SGL(@"radio.local_first", @"Local stations first") :
         SGL(@"radio.stations", @"Stations");
     [self.view setNeedsLayout];

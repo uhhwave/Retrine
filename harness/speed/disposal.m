@@ -1,6 +1,30 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import "../harness-fail.h"
 #include <unistd.h>
+#include <mach/mach_time.h>
+#include <pthread.h>
+#include <stdlib.h>
+
+static dispatch_semaphore_t voiceTaken, replaced;
+static _Thread_local BOOL holdVoice;
+static void *voices[2];
+static unsigned voiceFrees;
+static uint64_t voiceClock(void) {
+    if (holdVoice) {
+        holdVoice = NO;
+        dispatch_semaphore_signal(voiceTaken);
+        dispatch_semaphore_wait(replaced, DISPATCH_TIME_FOREVER);
+    }
+    return mach_continuous_time();
+}
+static void observeFree(void *p) {
+    for (unsigned i = 0; p && i < 2; i++) if (voices[i] == p) {
+        HARNESS_CHECK(pthread_main_np());
+        voices[i] = NULL;
+        ++voiceFrees;
+    }
+    free(p);
+}
 
 static dispatch_semaphore_t waiting;
 static int writerSleep(useconds_t usec) {
@@ -34,7 +58,11 @@ static dispatch_time_t observeDeadline(dispatch_time_t when, int64_t delay) {
 #define AudioUnitGetProperty fixtureProperty
 #define AudioUnitRender fixtureRender
 #define usleep writerSleep
+#define mach_continuous_time voiceClock
+#define free observeFree
 #import "SpeedPitch.m"
+#undef free
+#undef mach_continuous_time
 #undef dispatch_time
 #undef usleep
 
@@ -369,6 +397,36 @@ static void concurrentOutputs(void) {
     puts("PASS first-connection refusal, concurrent audible output and brief processing contention");
 }
 
+static void voiceRetirement(void) {
+    NSData *samples = [NSMutableData dataWithLength:2 * sizeof(float)];
+    voiceTaken = dispatch_semaphore_create(0);
+    replaced = dispatch_semaphore_create(0);
+    for (unsigned round = 0; round < 4; ++round) {
+        SGPlayerSpeak(samples, 48000, NO);
+        voices[0] = atomic_load(&sg_voice);
+        dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            Format format = {0};
+            storeFormat(&format, &(AudioStreamBasicDescription){48000, kAudioFormatLinearPCM,
+                kAudioFormatFlagsNativeFloatPacked, 4, 1, 4, 1, 32}, YES);
+            float buffer[8192] = {0};
+            AudioBufferList data = {1, {{1, sizeof buffer, buffer}}};
+            AudioUnitRenderActionFlags flags = 0;
+            holdVoice = YES;
+            mixVoice(&format, &flags, 1, &data, YES);
+            mixVoice(&format, &flags, 8192, &data, YES);
+            dispatch_semaphore_signal(finished);
+        });
+        waitSignal(voiceTaken);
+        SGPlayerSpeak(samples, 48000, NO);
+        voices[1] = atomic_load(&sg_voice);
+        dispatch_semaphore_signal(replaced);
+        waitSignal(finished);
+        SGPlayerSpeak(nil, 0, NO);
+        HARNESS_CHECK(voiceFrees == 2 * (round + 1));
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         sg_setProperty = fixtureSet;
@@ -385,5 +443,6 @@ int main(void) {
         deferredFailure(YES);
         failedDisposal();
         concurrentOutputs();
+        voiceRetirement();
     }
 }

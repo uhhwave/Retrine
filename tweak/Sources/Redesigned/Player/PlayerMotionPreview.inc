@@ -1,3 +1,9 @@
+UIView *SGRPlayerCoverPreview(UIView *last, UIImage *cover) {
+    SGRPlayerMotionView *preview = (SGRPlayerMotionView *)last ?: [[SGRPlayerMotionView alloc] initWithFrame:CGRectZero];
+    [preview showFullWidth:cover animated:preview.window != nil];
+    return preview;
+}
+
 // The card's one clip and the file it plays: a tap on another background choice takes the view off the card
 // and the next tap puts it back, so the same file is not made a playing looper a second time.
 static SGRPlayerMotionView *sg_previewView;
@@ -33,6 +39,14 @@ static void (^sg_previewArrived)(BOOL);
 static SGMotionTicket *sg_previewTicket;
 static BOOL sg_previewLooking;
 static NSUInteger sg_previewGeneration;
+
+static void finishPreview(BOOL found) {
+    sg_previewLooking = NO;
+    sg_previewTicket = nil;
+    void (^done)(BOOL) = sg_previewArrived;
+    sg_previewArrived = nil;
+    if (done) done(found);
+}
 
 void SGRPlayerMotionPreviewStop(void) {
     sg_previewGeneration++;
@@ -74,25 +88,19 @@ UIView *SGRPlayerMotionPreview(void (^arrived)(BOOL)) {
         if (generation != sg_previewGeneration) return;
         // Nothing found is not kept: the page asks again the next time it shows Animated.
         if (!file) {
-            sg_previewLooking = NO;
-            void (^done)(BOOL) = sg_previewArrived;
-            sg_previewArrived = nil;
-            if (done) done(NO);
+            finishPreview(NO);
             return;
         }
         SGMotionPoster(file, ^(UIImage *poster) {
             if (generation != sg_previewGeneration) return;
-            sg_previewLooking = NO;
-            sg_previewTicket = nil;
-            void (^done)(BOOL) = sg_previewArrived;
-            sg_previewArrived = nil;
-            if (!poster || poster.size.width <= 0) {
+            if (!poster.CGImage || poster.size.width <= 0 || poster.size.height <= 0) {
+                finishPreview(NO);
                 return;
             }
             sg_previewFile = file;
             sg_previewPoster = poster;
             SGLog(@"redesign player: the Player page's clip from %@, %@", source, file.lastPathComponent);
-            if (done) done(YES);
+            finishPreview(YES);
         });
     };
     sg_previewTicket = SGAlbumCoverResolve(shown.albumURI, SGMotionPixels(), ^(NSURL *file) { receive(file, @"choice"); });

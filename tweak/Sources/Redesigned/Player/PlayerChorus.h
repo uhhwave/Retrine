@@ -5,6 +5,7 @@
 #define SGRKeyPlayerChorusButton @"spotifyglass.redesign.player.choruses.button"
 
 BOOL SGRChorusMarksEnabled(void);
+BOOL SGRChorusHasMarks(void);
 BOOL SGRChorusButtonEnabled(void);
 
 void SGRChorusStart(void);
@@ -27,4 +28,5 @@ extern const CGFloat SGRChorusSoftEdge;
 @end
 
 void SGRChorusPlaceBetween(UIView *unit, UILabel *taken, UILabel *remaining, UIView *badge, CGFloat drop);
+BOOL SGRChorusFitsBeside(UIView *unit, CGFloat beside, CGFloat room);
 BOOL SGRChorusTakes(UIView *unit, CGPoint point);

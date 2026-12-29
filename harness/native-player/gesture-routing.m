@@ -20,31 +20,38 @@ SPTPlayerState *SGPlayerState(void) { return (id)song; }
 NSString *SGURIString(id uri) { return uri; }
 BOOL SGLikePlayingTrack(void) { likes++; return YES; }
 id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options) { return nil; }
-static SGGestureAction left = SGGestureSeekForward;
+static NSInteger split = 1;
 static BOOL enabled = YES;
 BOOL SGFlag(NSString *key, BOOL fallback) { return enabled; }
-NSArray *SGGestureZones(void) { return @[@(left), @(SGGestureNothing)]; }
-NSInteger SGGestureCellAt(CGPoint point, CGSize size) { return point.x < size.width / 2 ? 0 : 1; }
-double SGGestureStep(void) { return 10; }
+NSInteger SGInt(NSString *key, NSInteger fallback) { return [key isEqual:SGKeyGestureSplit] ? split : fallback; }
+NSString *SGL(NSString *key, NSString *english) { return english; }
+static void setLeft(SGGestureAction action) {
+    split = 0;
+    [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGKeyGestureZones: @{@"2x1": @[@(action), @(SGGestureNothing)]}}
+                                                  forName:NSArgumentDomain];
+}
 void SGRequireClasses(NSArray *names) {}
 
 @interface Playback : NSObject
 @property double sought;
 @property NSUInteger seeks;
+@property BOOL playing;
 @property id snapshot;
 @end
 @implementation Playback
 - (id)state { return self.snapshot ?: self; }
-- (BOOL)isPaused { return YES; }
-- (double)position { return 100; }
+- (BOOL)isPaused { return !self.playing; }
+- (id)pause:(id)options { self.playing = NO; return nil; }
+- (id)resume:(id)options { self.playing = YES; return nil; }
+- (double)position { return 15; }
 - (double)positionAsOfTimestamp { return 7; }
 - (double)duration { return 20; }
-- (void)seekTo:(double)seconds { self.sought = seconds; self.seeks++; }
+- (id)seekTo:(double)seconds { self.sought = seconds; self.seeks++; return nil; }
 @end
 @interface WrongSeek : NSObject @end
 @implementation WrongSeek
 - (id)state { return [Playback new]; }
-- (void)seekTo:(id)value {}
+- (id)seekTo:(id)value { return nil; }
 @end
 @interface WrongDuration : NSObject @end
 @implementation WrongDuration
@@ -100,6 +107,15 @@ int main(void) { @autoreleasepool {
     method_exchangeImplementations(class_getInstanceMethod(UITapGestureRecognizer.class, @selector(initWithTarget:action:)),
         class_getInstanceMethod(UITapGestureRecognizer.class, @selector(initRecordingTarget:action:)));
     UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+    Playback *live = [Playback new];
+    core = live;
+    UIView *pager = [[UIView alloc] initWithFrame:host.frame];
+    pager.bounds = CGRectMake(4000000, 0, 100, 100);
+    SGGestureAttach(pager);
+    HARNESS_CHECK(input(pager, 4000090, YES) == 1 && live.sought == 17);
+    HARNESS_CHECK(input(pager, 4000050, YES) == 1 && live.playing);
+    HARNESS_CHECK(input(pager, 4000010, YES) == 1 && live.sought == 5 && live.seeks == 2);
+    setLeft(SGGestureSeekForward);
     Playback *player = [Playback new];
     core = [WrongSeek new];
     SGGestureAttach(host);
@@ -113,19 +129,19 @@ int main(void) { @autoreleasepool {
     HARNESS_CHECK(!SGGestureHandlesTap(host) && !input(host, 1, YES));
     player.snapshot = nil;
     HARNESS_CHECK(input(host, 1, NO) == 1);
-    left = SGGestureSeekBack;
+    setLeft(SGGestureSeekBack);
     HARNESS_CHECK(!SGGestureHandlesTap(host));
     HARNESS_CHECK(input(host, 1, NO) == 1 && SGGestureHandlesTap(host));
     [host.gestureRecognizers.firstObject reset];
     HARNESS_CHECK(!SGGestureHandlesTap(host));
-    left = SGGestureSeekForward;
+    setLeft(SGGestureSeekForward);
     HARNESS_CHECK(input(host, 1, YES) == 1 && player.seeks == 1 && player.sought == 17);
     UIView *reopened = [[UIView alloc] initWithFrame:host.frame];
     SGGestureAttach(reopened);
     SGGestureAttach(reopened);
-    left = SGGestureSeekBack;
+    setLeft(SGGestureSeekBack);
     HARNESS_CHECK(input(reopened, 1, YES) == 1 && player.seeks == 2 && player.sought == 0);
-    left = SGGestureSeekForward;
+    setLeft(SGGestureSeekForward);
     HARNESS_CHECK(input(reopened, 1, NO) == 1);
     @autoreleasepool {
         __attribute__((objc_precise_lifetime)) id controller = [[SPTNowPlayingPlaybackControllerImplementation alloc] initWithPlayer:nil testManager:nil inStreamClient:nil];
@@ -133,7 +149,7 @@ int main(void) { @autoreleasepool {
         HARNESS_CHECK(!input(reopened, 1, YES) && player.seeks == 2);
     }
     HARNESS_CHECK(input(reopened, 1, NO) == 1 && SGGestureHandlesTap(reopened));
-    left = SGGestureLike;
+    setLeft(SGGestureLike);
     song = [Song new];
     SGGestureSetObserver(^(SGGestureAction action) { answers += action == SGGestureLike; });
     for (NSString *uri in @[@"spotify:episode:e", @"spotify:ad:a"]) {
@@ -142,7 +158,7 @@ int main(void) { @autoreleasepool {
     }
     song.URI = @"spotify:track:t";
     HARNESS_CHECK(input(reopened, 1, YES) == 1 && likes == 1 && answers == 1 && player.seeks == 2);
-    left = SGGestureSeekForward;
+    setLeft(SGGestureSeekForward);
     HARNESS_CHECK(input(reopened, 1, NO) == 1);
     enabled = NO;
     HARNESS_CHECK(!SGGestureHandlesTap(reopened) && !input(reopened, 1, YES) && player.seeks == 2);

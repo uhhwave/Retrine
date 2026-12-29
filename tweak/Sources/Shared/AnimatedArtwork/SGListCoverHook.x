@@ -243,7 +243,7 @@ void SGListCoverPublish(NSDictionary<NSString *, NSURL *> *byKey) {
     if (original && key) {
         id delegate = self.delegate;
         if (![delegate isKindOfClass:NSClassFromString(@"SPTImageLoaderPersistentOperation")] &&
-            ![delegate isKindOfClass:NSClassFromString(@"SPTSpotlightItemsImageLoader")] &&
+            ![delegate isKindOfClass:NSClassFromString(@"_TtC31Spotlight_ItemProviderSwiftImpl28SPTSpotlightItemsImageLoader")] &&
             ![delegate isKindOfClass:NSClassFromString(@"SPTBMWLoggedInSession")]) {
             tag(original, key);
             SGAlbumCoverListRequested();

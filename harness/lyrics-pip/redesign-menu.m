@@ -4,6 +4,11 @@
 UIAction *SGRPlayerSkinDeviceItem(void) { return nil; }
 BOOL SGRIsLandscapePlayer(UIWindow *window) { return NO; }
 UIView *SGRPlayerSpotifyView(void) { return nil; }
+BOOL SGSingOn(void) { return NO; }
+NSInteger SGSingCurrentState(void) { return 0; }
+NSString *SGSingStatusText(void) { return nil; }
+NSString *const SGDJMark = @"fixture.dj:";
+id SGPlayer(void) { return nil; }
 
 // ContextMenu.x's button beside the title, kept with the items it was handed; the title row's buttons are not under test.
 // The button stands in the player's window, as Spotify's ⋯ (the test source) does. It is not put in the row: UIKit
@@ -72,6 +77,9 @@ NSArray *SGRVisualiserStyleIDs(void) { return @[@"builtin:cut"]; }
 NSArray *SGRVisualiserStyleNames(void) { return @[@"Cut"]; }
 NSString *SGRVisualiserStyle(void) { return @"builtin:cut"; }
 dispatch_block_t SGRPlayerBackgroundPresentation(UIView *source, BOOL (^current)(UIView *)) { return ^{}; }
+BOOL SGSingOSSupported(void) { return NO; }
+dispatch_block_t SGRPlayerSingStagePresentation(UIView *anchor, BOOL (^current)(UIView *)) { return ^{}; }
+NSString *SGRPlayerSingStageMenuSubtitle(void) { return @"Off"; }
 
 static void tap(UIAction *action) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];

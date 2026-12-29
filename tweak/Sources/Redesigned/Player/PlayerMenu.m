@@ -10,6 +10,10 @@
 //
 //     Speed, Pitch & Reverb   opens the sliders in a popover from the ⋯ (SGPlayerShowSpeedPitchPanel): speed,
 //                             pitch, reverb and Pitch follows speed, as on Spotify's sheet (issue #14)
+//     Karaoke                 opens its switch and its levels in a popover from the ⋯ (issue #601, KaraokePanel.h),
+//                             shown only while it can run on what plays (SGSingMenuOffered)
+//     Shuffle, Repeat         each only while Hide on the player has its button off and Spotify takes the change for
+//                             what plays: Shuffle on and off, Repeat's three states in a submenu
 //     Audio effects           Mod Settings' Audio effects page as a sheet over the player (AudioEffectsPage.h),
 //                             what the effects are doing under its name, as Mod Settings' row reads it
 //     Share Song Card         a song's cover, title and artist as a picture, through the share sheet (ShareCards.h)
@@ -28,6 +32,9 @@
 #import "Shared/Player/TrackReleasesSheet.h"
 #import "Shared/ContextMenu/MenuLayout.h"
 #import "Shared/Player/SpeedPitch.h"
+#import "Shared/Player/KaraokePanel.h"
+#import "Shared/Sing/Sing.h"
+#import "Shared/VitrineDJ/PlayerQueue.h"
 #import "Shared/AutoMix/AutoMix.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsSources/LyricsSources.h"
@@ -49,6 +56,8 @@
 #import "Redesigned/Kit/SGROrientation.h"
 #import "Redesigned/Kit/SGRRefinements.h"
 #import "PlayerBackgroundSheet.h"
+#import "PlayerSingStagePanel.h"
+#import "Shared/Sing/Sing.h"
 
 static __weak UIView *sg_moreButton;
 static __weak UIView *sg_spotifyMore;  // Spotify's own ⋯ in the header, whose action brings its sheet up
@@ -96,8 +105,9 @@ static NSString *speedText(double speed) {
 }
 
 static NSString *semitonesText(float semitones) {
-    if (semitones == 0) return @"Original";
-    return [NSString stringWithFormat:@"%@%.0f %@", semitones > 0 ? @"+" : @"−", fabsf(semitones), fabsf(semitones) == 1 ? @"Semitone" : @"Semitones"];
+    if (semitones == 0) return SGL(@"settings.player.pitch.original", @"Original");
+    return [NSString stringWithFormat:@"%@%.0f %@", semitones > 0 ? @"+" : @"−", fabsf(semitones),
+            fabsf(semitones) == 1 ? SGL(@"settings.player.pitch.semitone", @"Semitone") : SGL(@"settings.player.pitch.semitones", @"Semitones")];
 }
 
 // While pitch follows a speed that is not normal, the speed sets the pitch and the semitones are not played
@@ -111,10 +121,10 @@ static UIAction *soundMenu(__weak UIView *source) {
     NSMutableArray<NSString *> *changed = [NSMutableArray array];
     if (SGPlayerSpeedAllowed() && fabs(SGPlayerSpeed() - 1) >= 0.01) [changed addObject:speedText(SGPlayerSpeed())];
     if (SGPlayerPitchAvailable() && !pitchFollowing() && SGPlayerPitch() != 0) [changed addObject:semitonesText(SGPlayerPitch())];
-    if (SGPlayerReverb() > 0) [changed addObject:[NSString stringWithFormat:@"Reverb %.0f%%", SGPlayerReverb()]];
+    if (SGPlayerReverb() > 0) [changed addObject:[NSString stringWithFormat:SGL(@"settings.player.reverb.format", @"Reverb %.0f%%"), SGPlayerReverb()]];
     UIAction *open = [UIAction actionWithTitle:SGL(@"settings.player.sound_menu", @"Speed, Pitch & Reverb") image:symbol(@"slider.horizontal.3") identifier:@"sound"
                                        handler:^(UIAction *action) { SGPlayerShowSpeedPitchPanel(source); }];
-    open.subtitle = changed.count ? [changed componentsJoinedByString:@", "] : @"Normal";
+    open.subtitle = changed.count ? [changed componentsJoinedByString:@", "] : SGL(@"settings.player.sound.normal", @"Normal");
     return open;
 }
 
@@ -125,8 +135,69 @@ static UIAction *audioEffectsItem(__weak UIView *source) {
     return open;
 }
 
-static NSString *sheetKind(void);
+static UIAction *karaokeItem(__weak UIView *anchor) {
+    if (!SGSingMenuOffered()) return nil;
+    BOOL on = SGSingOn();
+    UIAction *item = [UIAction actionWithTitle:SGL(@"settings.karaoke.title", @"Karaoke") image:symbol(on ? @"mic.fill" : @"mic") identifier:@"karaoke"
+                                       handler:^(__unused UIAction *action) { SGPresentPopover(SGKaraokePanelController(), anchor); }];
+    // On, but the song plays as it is (too slow, too hot, stopped): the settings page's words say why.
+    item.subtitle = !on ? SGL(@"common.off", @"Off") : SGSingCurrentState() >= SGSingStateBehind ? SGSingStatusText() : SGL(@"common.on", @"On");
+    return item;
+}
 
+static NSString *sheetKind(void);
+// Shuffle and repeat are for songs: Spotify's players for episodes and for its DJ have neither, and Retrine DJ picks its own
+// order and would play the same songs over.
+static BOOL modesFit(SPTPlayerState *state) {
+    NSString *kind = sheetKind();
+    return ([kind isEqualToString:@"track"] || [kind isEqualToString:@"local"]) && ![SGURIString(state.contextURI) hasPrefix:SGDJMark];
+}
+
+static UIAction *shuffleItem(void) {
+    SPTPlayerState *state = SGPlayerState();
+    if (!SGHidden(SGRKeyPlayerHideShuffle) || !modesFit(state) || state.restrictions.disallowTogglingShuffleReasons.count) return nil;
+    BOOL on = state.options.shufflingContext;
+    UIAction *item = [UIAction actionWithTitle:SGL(@"settings.player.hide.shuffle.title", @"Shuffle") image:symbol(@"shuffle") identifier:@"shuffle" handler:^(__unused UIAction *action) {
+        [(id<SPTPlayer>)SGPlayer() setShufflingContext:!on];
+    }];
+    item.subtitle = on ? SGL(@"common.on", @"On") : SGL(@"common.off", @"Off");
+    return item;
+}
+
+// One state of repeat: checked while it is the player's, nil where Spotify refuses a change it needs. Repeating the song
+// repeats what it plays from too, as Spotify's own button does, where Spotify takes that.
+static UIAction *repeatRow(NSString *title, NSString *glyph, SPTPlayerState *state, BOOL context, BOOL track) {
+    SPTPlayerOptions *options = state.options;
+    BOOL current = options.repeatingTrack == track && (track || options.repeatingContext == context);
+    BOOL turnsTrack = !current && options.repeatingTrack != track, turnsContext = !current && options.repeatingContext != context;
+    BOOL contextRefused = state.restrictions.disallowTogglingRepeatContextReasons.count > 0;
+    if (track && contextRefused) turnsContext = NO;
+    if ((turnsContext && contextRefused) || (turnsTrack && state.restrictions.disallowTogglingRepeatTrackReasons.count)) return nil;
+    UIAction *row = [UIAction actionWithTitle:title image:symbol(glyph) identifier:nil handler:^(__unused UIAction *action) {
+        id<SPTPlayer> player = SGPlayer();
+        if (turnsContext) [player setRepeatingContext:context];
+        if (turnsTrack) [player setRepeatingTrack:track];
+    }];
+    if (current) row.state = UIMenuElementStateOn;
+    return row;
+}
+
+static UIMenu *repeatMenu(void) {
+    SPTPlayerState *state = SGPlayerState();
+    if (!SGHidden(SGRKeyPlayerHideRepeat) || !modesFit(state)) return nil;
+    NSMutableArray<UIAction *> *rows = [NSMutableArray array];
+    UIAction *off = repeatRow(SGL(@"common.off", @"Off"), @"xmark", state, NO, NO);
+    UIAction *all = repeatRow(SGL(@"player.menu.repeat.context", @"Playlist or Album"), @"repeat", state, YES, NO);
+    UIAction *one = repeatRow(SGL(@"player.menu.repeat.track", @"This Song"), @"repeat.1", state, YES, YES);
+    if (off) [rows addObject:off];
+    if (all) [rows addObject:all];
+    if (one) [rows addObject:one];
+    if (rows.count < 2) return nil;   // only the one it is in: Spotify takes no change
+    BOOL track = state.options.repeatingTrack;
+    UIMenu *menu = [UIMenu menuWithTitle:SGL(@"settings.player.hide.repeat.title", @"Repeat") image:symbol(track ? @"repeat.1" : @"repeat") identifier:@"repeat" options:0 children:rows];
+    menu.subtitle = track ? SGL(@"player.menu.repeat.track", @"This Song") : state.options.repeatingContext ? SGL(@"player.menu.repeat.context", @"Playlist or Album") : SGL(@"common.off", @"Off");
+    return menu;
+}
 static NSString *timingText(NSArray<SGKaraokeLine *> *lines) {
     switch (SGKaraokeLinesTiming(lines)) {
         case SGKaraokeTimingWords: return SGL(@"settings.lyricssources.timing.words", @"Word by word");
@@ -311,7 +382,22 @@ UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph) {
 }
 
 static NSArray<UIMenuElement *> *playerItems(__weak UIButton *button) {
-    NSMutableArray<UIMenuElement *> *items = [NSMutableArray arrayWithObjects:soundMenu(button), audioEffectsItem(button), nil];
+    NSMutableArray<UIMenuElement *> *items = [NSMutableArray arrayWithObject:soundMenu(button)];
+    UIAction *karaoke = karaokeItem(button);
+    if (karaoke) [items addObject:karaoke];
+    if (SGSingOSSupported()) {
+        __weak UIView *menuRow = button.superview;
+        dispatch_block_t presentSingStage = SGRPlayerSingStagePresentation(button, ^BOOL(UIView *source) { return menuRow && source.superview == menuRow; });
+        UIAction *singStage = [UIAction actionWithTitle:SGL(@"player.mixer.title", @"Mixer & Stage") image:symbol(@"music.mic")
+            identifier:@"singStage" handler:^(UIAction *action) { presentSingStage(); }];
+        singStage.subtitle = SGRPlayerSingStageMenuSubtitle();
+        [items addObject:singStage];
+    }
+    [items addObject:audioEffectsItem(button)];
+    UIAction *shuffle = shuffleItem();
+    if (shuffle) [items addObject:shuffle];
+    UIMenu *repeat = repeatMenu();
+    if (repeat) [items addObject:repeat];
     if (SGAutoMixEditorAvailable()) {
         UIAction *edit = [UIAction actionWithTitle:SGL(@"menu.automix_transition", @"AutoMix transition") image:SGAutoMixMark()
             identifier:@"automix" handler:^(UIAction *action) { SGAutoMixShowEditor(); }];

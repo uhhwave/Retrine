@@ -182,6 +182,13 @@ Importing… until the merge, a second tap on it ignored meanwhile), and `record
 The local parity batch also builds this simulator app with the real page and dark document presentation
 helper. Since the Recap section the import row is section 8, row 0 (folder import row 1, export row 2) and
 the shown period's hourly page is section 1, row 4; the All time page's hourly row is section 0, row 2.
+Recently played is section 5, row 1 (under Recap).
+
+`recent` and `long` (20,000 plays) seed Recently played with songs that have an address, one that has none and one without
+a cover; `open` opens it and says how long until its rows are there, and `sim/stubs.m` answers for Spotify's covers and says
+what the player is told:
+
+    xcrun simctl launch <udid> com.retrine.listeningstatsharness erase on recent open select=0.1 tell voice
 
 What it does not cover: Spotify's real player reporting, a real export from Spotify, cloud document-provider
 access, or interactive system export completion/cancellation. The dated simulator observations above are

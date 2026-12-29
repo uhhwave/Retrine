@@ -222,6 +222,33 @@ static BOOL selectedLine(UIView *view, NSString *text) {
         HARNESS_CHECK(!SGRPlayerPageOpen() && !stage.subviews.count && row.alpha == 1 && row.userInteractionEnabled &&
                       CGAffineTransformIsIdentity(row.transform) && CGAffineTransformIsIdentity(thumb.transform));
     }
+    NSString *track = SGKaraokePlayingTrack();
+    SGKaraokeKeepLines(track, nil);
+    SGRHarnessLooking(YES);
+    // A same-track reload invalidates the verses the detached karaoke view keeps.
+    SGLyricsReload(track);
+    HARNESS_CHECK(SGRPlayerLyricsComing() && !SGRPlayerLyricsAvailable());
+    SGRPlayerShowLyricsOnOpen();
+    [player viewDidLayoutSubviews];
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        if (cycle) SGRPlayerToggleLyrics();
+        HARNESS_AWAIT(SGRPlayerLyricsOpen() && overlay.window);
+        UILabel *waiting = [overlay valueForKey:@"wait"];
+        HARNESS_AWAIT(waiting.window && [waiting isDescendantOfView:stage] && waiting.superview.alpha == 1 &&
+                      waiting.layer.presentationLayer.opacity > 0.95);
+        if (!cycle) {
+            UIViewController *incoming = [_TtC20NowPlaying_ModesImpl20FloatingElementsUnit new];
+            incoming.view = [UIView new];
+            [host addSubview:incoming.view];
+            HARNESS_CHECK(incoming.view.alpha == 0);
+            [incoming.view removeFromSuperview];
+            HARNESS_AWAIT(incoming.view.alpha == 1);
+        }
+        SGRPlayerToggleLyrics();
+        HARNESS_AWAIT(!overlay.superview && !stage.subviews.count);
+    }
+    SGRHarnessLooking(NO);
+    SGKaraokeKeepLines(track, verses);
     NSLog(@"[harness] lyrics-open checks: 1 of 1 right -- PASS");
     exit(0);
 }

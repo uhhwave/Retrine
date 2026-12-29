@@ -19,10 +19,27 @@
     [header.blend setText:(NSUInteger)section == [self firstUpcomingSection] ? _blendText : nil];
     header.isAccessibilityElement = NO;
     header.title.accessibilityTraits = UIAccessibilityTraitHeader;
-    [header setActionTitle:group.history && group.tracks.count ? SGL(@"settings.player.queue.clear", @"Clear") : nil];
     __weak typeof(self) weakSelf = self;
-    __weak UIButton *button = header.action;
-    header.onAction = group.history ? ^{ [weakSelf confirmClearHistoryFrom:button]; } : nil;
+    if (group.autoplay && _autoplay != SGAutoplayUnavailable) {
+        [header setActionTitle:nil];
+        header.onAction = nil;
+        [header setAutoplaySwitchShown:YES on:_autoplay == SGAutoplayOn];
+        header.onAutoplay = ^(BOOL on) { [weakSelf setAutoplay:on]; };
+    } else {
+        [header setAutoplaySwitchShown:NO on:NO];
+        header.onAutoplay = nil;
+        __weak UIButton *button = header.action;
+        if (group.history && group.tracks.count) {
+            [header setActionTitle:SGL(@"settings.player.queue.clear", @"Clear")];
+            header.onAction = ^{ [weakSelf confirmClearHistoryFrom:button]; };
+        } else if (group.queued && group.tracks.count && !_displayedDJ && queueEditable(_snapshot, _reportPlayer)) {
+            [header setActionTitle:SGL(@"settings.player.queue.clear_queue", @"Clear queue")];
+            header.onAction = ^{ [weakSelf confirmClearQueueFrom:button]; };
+        } else {
+            [header setActionTitle:nil];
+            header.onAction = nil;
+        }
+    }
     [header setNeedsLayout];
 }
 
@@ -36,9 +53,10 @@
         return head;
     }
     if (_musicStyle) {
-        if (!group.tracks.count) return nil;
+        if (!group.tracks.count && !(group.autoplay && _autoplay != SGAutoplayUnavailable)) return nil;
         SGRQueueMusicHeader *header = [table dequeueReusableHeaderFooterViewWithIdentifier:@"heading"];
         [self configureHeading:header section:section];
+        if (group.autoplay && _autoplay != SGAutoplayUnavailable) _autoplaySwitch = header.autoplaySwitch.control;
         return header;
     }
     return group.upNext && group.tracks.count ? _upNext : nil;
@@ -48,7 +66,7 @@
     SGRQueueGroup *group = [self groupAt:section];
     if (_musicStyle && group.controls) return self.headHeight + kMusicControlsHeight + kMusicControlsBelow;
     if (_musicStyle) {
-        if (!group.tracks.count) return CGFLOAT_MIN;
+        if (!group.tracks.count && !(group.autoplay && _autoplay != SGAutoplayUnavailable)) return CGFLOAT_MIN;
         static SGRQueueMusicHeader *measure;
         if (!measure) measure = [[SGRQueueMusicHeader alloc] initWithReuseIdentifier:nil];
         [self configureHeading:measure section:section];
@@ -76,15 +94,32 @@ static const CGFloat kMusicHistoryGap = 25;
     return (NSInteger)[self groupAt:section].tracks.count;
 }
 
+- (void)configureText:(UIListContentConfiguration *)content cell:(UITableViewCell *)cell track:(SPTPlayerTrack *)track shown:(SGRExplicitBadgeStyle)shown {
+    NSString *title = [self titleForTrack:track], *artist = [self artistForTrack:track];
+    content.secondaryText = artist;
+    [self setTitleIn:content cell:cell track:track shown:shown];
+    cell.contentConfiguration = content;
+    cell.accessibilityLabel = artist.length ? [NSString stringWithFormat:@"%@, %@", title, artist] : title;
+}
+
+- (void)refreshTextIn:(UITableViewCell *)cell track:(SPTPlayerTrack *)track {
+    UIListContentConfiguration *content = (id)cell.contentConfiguration;
+    if (![content isKindOfClass:UIListContentConfiguration.class]) return;
+    SGRExplicitBadgeStyle shown = shownBadge(track);
+    NSString *title = [self titleForTrack:track], *artist = [self artistForTrack:track];
+    if ([objc_getAssociatedObject(cell, &kCellBadgeKey) isEqual:@(shown)] &&
+        (track.trackTitle.length || content.text == title || [content.text isEqual:title]) &&
+        (content.secondaryText == artist || [content.secondaryText isEqual:artist])) return;
+    [self configureText:content cell:cell track:track shown:shown];
+}
+
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"track"]
         ?: [[SGRQueueTrackCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"track"];
     clearCut(cell);
     cell.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
     SPTPlayerTrack *track = [self trackAt:path];
-    NSString *title = track.trackTitle, *artist = track.artistName.length ? track.artistName : nil;
     UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
-    content.secondaryText = artist;
     content.textProperties.color = self.embedded ? SGRPrimary() : UIColor.whiteColor;
     content.textProperties.font = SGCategoryCappedFont(UIFontTextStyleBody, UIFontWeightRegular, UIContentSizeCategoryAccessibilityMedium);
     content.textProperties.numberOfLines = 1;
@@ -118,15 +153,34 @@ static const CGFloat kMusicHistoryGap = 25;
     }
     if (SGCurrentVisualMode()) content.imageProperties.cornerRadius = SGRModeCoverRadius(_musicStyle ? kMusicCoverSide : kCoverSide);
     cell.showsReorderControl = _musicStyle && !_query.length;
-    [self setTitleIn:content cell:cell track:track shown:shownBadge(track)];
-    cell.contentConfiguration = content;
+    [self configureText:content cell:cell track:track shown:shownBadge(track)];
     [self repaintCell:cell atPath:path];
     cell.isAccessibilityElement = YES;
-    cell.accessibilityLabel = artist ? [NSString stringWithFormat:@"%@, %@", title, artist] : title;
     SGRQueueGroup *group = [self groupAt:path.section];
     BOOL playable = group.upcoming || ([self canReplay:group] && [self replayable:track back:NULL]);
     cell.accessibilityTraits = playable ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
     cell.selectionStyle = playable ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+    __weak typeof(self) weakSelf = self;
+    __weak UITableViewCell *weakCell = cell;
+    ((SGRQueueTrackCell *)cell).accessibilityActionsProvider = ^NSArray<UIAccessibilityCustomAction *> *{
+        typeof(self) strongSelf = weakSelf;
+        UITableViewCell *strongCell = weakCell;
+        NSIndexPath *currentPath = strongCell ? [strongSelf.tableView indexPathForCell:strongCell] : nil;
+        if (!strongSelf || !currentPath) return nil;
+        SGRQueueGroup *currentGroup = [strongSelf groupAt:currentPath.section];
+        SPTPlayerTrack *currentTrack = [strongSelf trackAt:currentPath];
+        if (!currentTrack || currentGroup.nowPlaying) return nil;
+        NSMutableArray<UIAccessibilityCustomAction *> *actions = [NSMutableArray array];
+        for (NSArray<UIAction *> *menuGroup in [strongSelf menuGroupsForTrack:currentTrack group:currentGroup row:currentPath.row sourceView:strongCell]) {
+            for (UIAction *action in menuGroup) {
+                [actions addObject:[[UIAccessibilityCustomAction alloc] initWithName:action.title actionHandler:^BOOL(UIAccessibilityCustomAction *custom) {
+                    [action performWithSender:nil target:nil];
+                    return YES;
+                }]];
+            }
+        }
+        return actions.count ? actions : nil;
+    };
     return cell;
 }
 
@@ -135,13 +189,24 @@ static const CGFloat kMusicHistoryGap = 25;
     if (cell != _lifted) cutUnder(cell, table, _cut);
     // A prepared cell can return without another cellForRow: (even after its download failed).
     SPTPlayerTrack *track = [self trackAt:path];
-    UIListContentConfiguration *content = (id)cell.contentConfiguration;
-    if (![content isKindOfClass:UIListContentConfiguration.class]) return;
-    SGRExplicitBadgeStyle shown = shownBadge(track);
-    BOOL titleChanged = ![objc_getAssociatedObject(cell, &kCellBadgeKey) isEqual:@(shown)];
-    if (titleChanged) {
-        [self setTitleIn:content cell:cell track:track shown:shown];
-        cell.contentConfiguration = content;
-    }
+    [self requestMetaForTrack:track];
+    if (!_reordering && !_returning) [self refreshTextIn:cell track:track];
     [self repaintCell:cell atPath:path];
+}
+
+- (UIContextMenuConfiguration *)tableView:(UITableView *)table contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)path point:(CGPoint)point {
+    SGRQueueGroup *group = [self groupAt:path.section];
+    SPTPlayerTrack *track = [self trackAt:path];
+    if (!track || group.nowPlaying) return nil;
+    UITableViewCell *cell = [table cellForRowAtIndexPath:path];
+    NSArray<NSArray<UIAction *> *> *menuGroups = [self menuGroupsForTrack:track group:group row:path.row sourceView:cell ?: table];
+    if (!menuGroups.count) return nil;
+    NSMutableArray<UIMenu *> *menus = [NSMutableArray arrayWithCapacity:menuGroups.count];
+    for (NSArray<UIAction *> *items in menuGroups) {
+        [menus addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:items]];
+    }
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil
+                                                    actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
+        return [UIMenu menuWithChildren:menus];
+    }];
 }

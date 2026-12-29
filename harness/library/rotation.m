@@ -20,7 +20,8 @@
 @implementation SGPage @end
 NSString *const SGPlayerTransitionNotification = @"player";
 NSString *const SGPlayerTransitionEndedNotification = @"playerEnded";
-BOOL SGPlayerIsOpen(void) { return NO; }
+static BOOL playerOpen;
+BOOL SGPlayerIsOpen(void) { return playerOpen; }
 BOOL SGRIsLandscapePlayer(UIWindow *window) { return NO; }
 void SGRTabBarTurned(void) {}
 
@@ -41,6 +42,45 @@ __attribute__((objc_runtime_name("ContainerUI_RootUIInternalImpl.RootViewControl
 - (UIEdgeInsets)safeAreaInsets { return UIEdgeInsetsMake(0, 59, 21, 59); }
 @end
 
+static void checkPlayerPlacement(HarnessRoot *root) {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    __weak UIView *detached;
+    @autoreleasepool {
+        detached = root.view;
+        playerOpen = YES;
+        [center postNotificationName:SGPlayerTransitionEndedNotification object:nil];
+        root.view = nil;
+    }
+    HARNESS_CHECK(!detached);
+    playerOpen = NO;
+    [center postNotificationName:SGPlayerTransitionEndedNotification object:nil];
+
+    root.view.frame = CGRectMake(0, 0, 390, 844);
+    UIScrollView *list = [[UIScrollView alloc] initWithFrame:root.view.bounds];
+    list.contentSize = CGSizeMake(390, 1600);
+    [root.view addSubview:list];
+    for (NSNumber *animated in @[@NO, @YES]) {
+        list.contentOffset = CGPointMake(0, 240);
+        playerOpen = YES;
+        if (animated.boolValue) [center postNotificationName:SGPlayerTransitionNotification object:nil];
+        [center postNotificationName:SGPlayerTransitionEndedNotification object:nil];
+        [root viewWillTransitionToSize:CGSizeMake(844, 390) withTransitionCoordinator:root.transitionCoordinator];
+        list.contentOffset = CGPointZero;
+        playerOpen = NO;
+        if (animated.boolValue) {
+            [center postNotificationName:SGPlayerTransitionNotification object:nil];
+            HARNESS_CHECK(list.contentOffset.y == 240);
+        }
+        [center postNotificationName:SGPlayerTransitionEndedNotification object:nil];
+        HARNESS_CHECK(list.contentOffset.y == 240);
+        list.contentOffset = CGPointMake(0, 80);
+        [root viewWillTransitionToSize:CGSizeMake(844, 390) withTransitionCoordinator:root.transitionCoordinator];
+        SGRAppPlaceUnderPlayer();
+        HARNESS_CHECK(list.contentOffset.y == 80);
+    }
+    puts("PASS Landscape app: detached root released, animated and immediate close retire placement");
+}
+
 void checkRotation(void) {
     HarnessRoot *root = [HarnessRoot new];
     HARNESS_CHECK(root.supportedInterfaceOrientations == UIInterfaceOrientationMaskPortrait);
@@ -56,6 +96,7 @@ void checkRotation(void) {
     root.overlay = nil;
     HARNESS_CHECK(root.supportedInterfaceOrientations == UIInterfaceOrientationMaskAllButUpsideDown);
     puts("PASS Landscape app: sign-in, signed in, blocked screen and dismissal");
+    checkPlayerPlacement(root);
 
     LandscapePage *page = [[LandscapePage alloc] initWithFrame:CGRectMake(0, 0, 844, 390)];
     page.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;

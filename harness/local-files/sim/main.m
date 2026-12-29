@@ -254,6 +254,16 @@ static void installInfoFixture(void) {
         CHECK(@"a picked cover is not stored before Save", !SGLocalFileEditFor(kURI));
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
         [editor performSelector:@selector(save)];
+        [editor performSelector:@selector(save)];
+        [editor performSelector:@selector(cancel)];
+        [(id<UIAdaptivePresentationControllerDelegate>)editor presentationControllerDidAttemptToDismiss:editor.navigationController.presentationController];
+        CHECK(@"Save blocks repeat, cancellation and swipe", editor.modalInPresentation &&
+              !editor.navigationItem.rightBarButtonItem.enabled && !editor.navigationItem.leftBarButtonItem.enabled &&
+              !editor.view.userInteractionEnabled && !editor.presentedViewController);
+        HARNESS_AWAIT(visible(editor.presentedViewController));
+        CHECK(@"save failure presents an alert", [editor.presentedViewController isKindOfClass:UIAlertController.class]);
+        [editor dismissViewControllerAnimated:NO completion:nil];
+        HARNESS_AWAIT(!editor.presentedViewController && visible(editor));
         CHECK(@"a refused Save keeps the draft open for retry", !editor.navigationController.isBeingDismissed &&
               visible(editor) && [fields[0].text isEqual:@"One More Time (Edit)"] && editor.navigationItem.rightBarButtonItem.enabled &&
               !SGLocalFileEditFor(kURI));
@@ -264,6 +274,7 @@ static void installInfoFixture(void) {
         UIViewController *editor = [self editorOver:player];
         UIBarButtonItem *save = editor.navigationItem.rightBarButtonItem;
         [[UIApplication sharedApplication] sendAction:save.action to:save.target from:save forEvent:nil];
+        HARNESS_AWAIT(!player.presentedViewController);
         NSDictionary *edit = SGLocalFileEditFor(kURI);
         CHECK(@"Save stores the name and the cover", [edit[@"title"] isEqualToString:@"One More Time (Edit)"] && SGLocalFileCoverPath(edit));
         CHECK(@"the rename gives a new lyrics key", [SGLocalFileLyricsKey(kURI) containsString:@"#"]);
@@ -285,6 +296,7 @@ static void installInfoFixture(void) {
               && editor.navigationItem.rightBarButtonItem.enabled && !restore.userInteractionEnabled);
         UIBarButtonItem *save = editor.navigationItem.rightBarButtonItem;
         [[UIApplication sharedApplication] sendAction:save.action to:save.target from:save forEvent:nil];
+        HARNESS_AWAIT(!player.presentedViewController);
         CHECK(@"saved, the edit and its cover are gone", !SGLocalFileEditFor(kURI) && [SGLocalFileLyricsKey(kURI) isEqualToString:kURI]);
     });
     STEP(!player.presentedViewController && visible(player), ^{ SGLocalFilePresentEditor(player, kURI); });
@@ -301,7 +313,7 @@ static void installInfoFixture(void) {
         UIViewController *editor = [self editorOver:player];
         UIAlertController *confirm = (UIAlertController *)editor.presentedViewController;
         CHECK(@"a swipe away with changes asks first", [confirm isKindOfClass:UIAlertController.class] && confirm.preferredStyle == UIAlertControllerStyleActionSheet
-              && [confirm.actions.firstObject.title isEqualToString:@"Discard changes"]);
+              && [confirm.actions.firstObject.title isEqualToString:@"Discard Changes"]);
         shot(@"discard");
     });
     NSLog(@"[harness] %@: %d failed", sg_failures ? @"FAIL" : @"PASS", sg_failures);
@@ -371,6 +383,7 @@ static void installInfoFixture(void) {
         shot(@"accepted-unsaved");
         STEP(editor.navigationItem.rightBarButtonItem.enabled, ^{
             [editor performSelector:@selector(save)];
+            HARNESS_AWAIT(!player.presentedViewController);
             CHECK(@"existing Save publishes the URI-keyed overlay", [SGLocalFileEditFor(kURI)[@"album"] isEqual:@"Discovery (Remastered)"]);
         });
     });
@@ -388,6 +401,7 @@ static void installInfoFixture(void) {
         shot(@"accepted-cover");
         STEP(visible(editor) && editor.navigationItem.rightBarButtonItem.enabled, ^{
             [editor performSelector:@selector(save)];
+            HARNESS_AWAIT(!player.presentedViewController);
             CHECK(@"Save sends picked cover through existing cover store", SGLocalFileEditFor(kURI)[@"cover"] != nil);
         });
     });
@@ -399,8 +413,10 @@ static void installInfoFixture(void) {
         UIViewController *editor = [self editorOver:player];
         CHECK(@"off hides Find Info", editor.toolbarItems.count == 0);
         [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyLocalFileSuggest];
-        SGLocalFileSaveEdit(kURI, @{}, nil, NO);
-        [editor dismissViewControllerAnimated:YES completion:nil];
+        SGLocalFileSaveEditAsync(kURI, @{}, nil, NO, ^(BOOL saved) {
+            CHECK(@"fixture reset", saved);
+            [editor dismissViewControllerAnimated:YES completion:nil];
+        });
     });
     STEP(!player.presentedViewController && visible(player), ^{ SGLocalFilePresentEditor(player, kURI); });
     STEP(visible([self editorOver:player]), ^{

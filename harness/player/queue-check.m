@@ -9,7 +9,10 @@ void SGFixtureTag(UIImage *, NSString *);
 #import "../album-covers/automatic-stills.h"
 #endif
 #import "Core/SGCore.h"
+#import "Shared/AlbumQueue/AlbumQueueNotice.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/Autoplay.h"
+#import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
 #import "Shared/LyricsPiP/LyricsPiPOverlay.h"
 #import "Shared/Player/DJQueue.h"
 #import "Shared/Player/SleepTimer.h"
@@ -38,6 +41,29 @@ static NSInteger shape = SGRBarArtworkShapeCircle;
 @implementation SGDJPlayableSnapshot
 @end
 NSNotificationName const SGDJQueueDidChangeNotification = @"fixture.djQueue";
+BOOL SGPlayerVoice(void) { return NO; }
+static NSUInteger feedbackCount;
+void SGPlayFeedback(NSInteger feedback) { feedbackCount++; }
+__attribute__((weak)) BOOL SGOpenSpotifyURI(NSURL *uri) { return NO; }
+UIColor *SGRPlayerLitColor(void) { return UIColor.systemGreenColor; }
+id SGRMenuStyle(id style, UIView *view) { return style; }
+void SGAskToErase(NSString *title, NSString *message, NSString *button, void (^then)(void)) {}
+static SGAutoplay autoplayState;
+SGAutoplay SGAutoplayNow(void) { return autoplayState; }
+void SGAddAutoplayObserver(id<SGAutoplayObserver> observer) {}
+void SGRemoveAutoplayObserver(id<SGAutoplayObserver> observer) {}
+void SGSetAutoplay(BOOL on, void (^done)(SGAutoplayChange)) { if (done) done(SGAutoplayRefused); }
+static NSString *heldMetadataURI;
+static SGSpotifyMetadataReply heldMetadata;
+dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, void (^done)(NSData *data, NSInteger status, NSError *error)) {
+    if (heldMetadataURI && [SGPBText(SGPBFirst(SGPBParse(SGPBFirst(SGPBParse(body), 2).payload), 1)) isEqual:heldMetadataURI])
+        heldMetadata = [done copy];
+    else if (done) done(nil, 0, nil);
+    return ^{};
+}
+@implementation SGGlassNotice
++ (void)showIn:(UIWindow *)window title:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol {}
+@end
 static SGDJPlayableSnapshot *djSet, *selectedSet;
 static NSUInteger selectedIndex;
 static BOOL allowDJPick;
@@ -93,6 +119,8 @@ static NSUInteger historyReads;
 }
 @end
 @interface QueuePlayer : NSObject
+@property SPTPlayerTrack *added;
+@property BOOL readOnlyQueue;
 @property QueueSnapshot *currentQueue;
 @property BOOL withoutQueueAPI;
 @property NSArray<SPTPlayerTrack *> *sentNextTracks;
@@ -105,7 +133,12 @@ static NSUInteger historyReads;
 @property (copy) void (^reply)(id);
 @end
 @implementation QueuePlayer
+- (id)addToQueue:(SPTPlayerTrack *)track {
+    self.added = track;
+    return nil;
+}
 - (BOOL)respondsToSelector:(SEL)selector {
+    if (selector == @selector(setQueue:options:) && self.readOnlyQueue) return NO;
     if (selector == @selector(fetchQueue:on:) && self.withoutQueueAPI) return NO;
     return [super respondsToSelector:selector];
 }
@@ -258,7 +291,7 @@ NSURL *SGRPlayerTrackCoverURL(SPTPlayerTrack *track, NSString *album, BOOL small
     NSURL *chosen = SGAlbumCoverStillURL(album);
     if (chosen) return chosen;
     if ([SGURIString(track.URI) isEqual:@"spotify:track:snapshot-art"] && !track.metadata[@"image_url"]) return nil;
-    if ([track.trackTitle isEqual:@"Current"] || [SGURIString(track.URI) isEqual:@"spotify:track:without-art"]) return nil;
+    if (!track.trackTitle.length || [track.trackTitle isEqual:@"Current"] || [SGURIString(track.URI) isEqual:@"spotify:track:without-art"]) return nil;
     return [[NSURL fileURLWithPath:@"/fixture"] URLByAppendingPathComponent:track.trackTitle];
 }
 NSProgress *SGRLoadTrackCover(NSURL *url, void (^done)(UIImage *image)) {
@@ -380,7 +413,10 @@ static UIView *findReorderControl(UIView *view) {
     return nil;
 }
 
-@interface SGRPlayerQueueController : UITableViewController
+@interface SGRPlayerQueueController : UITableViewController <UIGestureRecognizerDelegate, SGAutoplayObserver>
+- (void)swipeRow:(UIPanGestureRecognizer *)pan;
+- (id)groupAt:(NSInteger)section;
+- (NSArray<NSArray<UIAction *> *> *)menuGroupsForTrack:(SPTPlayerTrack *)track group:(id)group row:(NSInteger)row sourceView:(UIView *)source;
 - (instancetype)initMusicStyle;
 - (BOOL)tableView:(UITableView *)table canMoveRowAtIndexPath:(NSIndexPath *)path;
 - (void)tableView:(UITableView *)table willBeginReorderingRowAtIndexPath:(NSIndexPath *)path;
@@ -393,6 +429,7 @@ static UIView *findReorderControl(UIView *view) {
 - (void)setHeadHeight:(CGFloat)height;
 - (void)playerStateDidReport:(SPTPlayerState *)state;
 - (void)refreshQueue;
+- (void)placePins;
 @end
 
 // Hand the data source a known, previously clipped cell on its next dequeue.
@@ -1788,6 +1825,439 @@ static NSData *badgePixels(UIImage *image) {
     }];
 }
 
+@interface RowPan : UIPanGestureRecognizer
+@property CGPoint delta;
+@property UIGestureRecognizerState phase;
+@end
+@implementation RowPan
+- (CGPoint)locationInView:(UIView *)view { return self.delta; }
+- (UIGestureRecognizerState)state { return self.phase; }
+@end
+
+@interface RowTouch : NSObject
+@property UIView *view;
+@end
+@implementation RowTouch
+- (CGPoint)locationInView:(UIView *)view { return CGPointZero; }
+@end
+
+static BOOL dragRow(SGRPlayerQueueController *list, UIView *start, CGFloat dx, CGFloat dy) {
+    RowTouch *touch = [RowTouch new];
+    touch.view = start;
+    RowPan *pan = [RowPan new];
+    pan.delta = CGPointMake(dx, dy);
+    if (![list gestureRecognizer:pan shouldReceiveTouch:(id)touch] || ![list gestureRecognizerShouldBegin:pan]) return NO;
+    pan.phase = UIGestureRecognizerStateBegan;
+    [list swipeRow:pan];
+    NSUInteger feedback = feedbackCount;
+    pan.phase = UIGestureRecognizerStateChanged;
+    [list swipeRow:pan];
+    check(feedbackCount == feedback, @"holding a swipe at the same distance does not repeat the haptic");
+    pan.phase = UIGestureRecognizerStateEnded;
+    [list swipeRow:pan];
+    return YES;
+}
+
+static UIAccessibilityCustomAction *voiceAction(UIView *cell, NSString *name) {
+    NSArray *actions = [cell.accessibilityCustomActions filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"name == %@", name]];
+    check(actions.count <= 1, [@"no duplicate VoiceOver action: " stringByAppendingString:name]);
+    return actions.firstObject;
+}
+
+static UIButton *rowButton(UIView *cell) {
+    for (UIView *child in cell.subviews) if ([child isKindOfClass:UIButton.class]) return (id)child;
+    return nil;
+}
+
+static NSArray *menuTitles(SGRPlayerQueueController *list, NSIndexPath *path) {
+    NSArray *groups = [list menuGroupsForTrack:[list trackAt:path] group:[list groupAt:path.section]
+                                         row:path.row sourceView:[list.tableView cellForRowAtIndexPath:path]];
+    NSMutableArray *titles = [NSMutableArray array];
+    for (NSArray *group in groups) [titles addObjectsFromArray:[group valueForKey:@"title"]];
+    return titles;
+}
+
+static SGRPlayerQueueController *mountSwipeQueue(void) {
+    state = [QueueState new];
+    state.playbackId = @"swipes";
+    state.queueRevision = @"1";
+    [state setValue:player.currentQueue.track forKey:@"track"];
+    [state setValue:player.currentQueue.nextTracks forKey:@"future"];
+    [state setValue:player.currentQueue.prevTracks forKey:@"reverse"];
+    SGRPlayerQueueController *list = [[SGRPlayerQueueController alloc] initMusicStyle];
+    list.traitOverrides.displayScale = 2;
+    UITableView *table = list.tableView;
+    table.frame = CGRectMake(0, 0, 400, 900);
+    [window addSubview:table];
+    [list playerStateDidReport:state];
+    table.contentOffset = CGPointMake(0, -table.adjustedContentInset.top);
+    [table layoutIfNeeded];
+    return list;
+}
+
+static NSData *episodeReply(NSString *uri, NSString *title) {
+    NSData *show = SGPBSerialize(@[SGPBString(2, @"Radio Ensemble")]);
+    NSData *episode = SGPBSerialize(@[SGPBString(2, title), SGPBBytes(71, show)]);
+    NSData *any = SGPBSerialize(@[SGPBString(1, @"type.googleapis.com/spotify.metadata.Episode"), SGPBBytes(2, episode)]);
+    NSData *header = SGPBSerialize(@[SGPBVarint(1, 200)]);
+    NSData *entity = SGPBSerialize(@[SGPBBytes(1, header), SGPBString(2, uri), SGPBBytes(3, any)]);
+    return SGPBSerialize(@[SGPBBytes(2, SGPBSerialize(@[SGPBVarint(2, 12), SGPBBytes(3, entity)]))]);
+}
+
+static void checkMetadataPresentation(void) {
+    heldMetadataURI = @"spotify:episode:delayed";
+    QueueTrack *episode = song(@"delayed", nil), *neighbor = song(@"neighbor", @"Neighbor");
+    [episode setValue:heldMetadataURI forKey:@"URI"];
+    [neighbor setValue:@"spotify:episode:neighbor" forKey:@"URI"];
+    player = [QueuePlayer new];
+    player.currentQueue = [QueueSnapshot new];
+    player.currentQueue.track = song(@"current", @"Current");
+    player.currentQueue.nextTracks = @[episode, neighbor];
+    SGRPlayerQueueController *list = mountSwipeQueue();
+    UITableView *table = list.tableView;
+    Class original = object_setClass(table, CountedQueueTable.class);
+    NSIndexPath *path = row(1, 0);
+    UITableViewCell *cell = [table cellForRowAtIndexPath:path];
+    HARNESS_CHECK(heldMetadata && cell && [list trackAt:path] == episode);
+    heldMetadata(nil, 503, nil);
+    heldMetadata = nil;
+    drainMainQueue();
+    [list tableView:table willDisplayCell:cell forRowAtIndexPath:path];
+    check(heldMetadata != nil, @"redisplaying a row retries a failed metadata lookup");
+    [list tableView:table willBeginReorderingRowAtIndexPath:path];
+    NSUInteger reloads = queueReloads;
+    heldMetadata(episodeReply(heldMetadataURI, @"Night Drive"), 200, nil);
+    heldMetadata = nil;
+    drainMainQueue();
+    check([[list valueForKey:@"meta"] objectForKey:heldMetadataURI] && queueReloads == reloads &&
+          !((UIListContentConfiguration *)cell.contentConfiguration).text.length && [list valueForKey:@"lifted"] == cell,
+          @"a lifted row keeps its presentation while the metadata lands");
+    [list tableView:table didCancelReorderingRowAtIndexPath:path];
+    drainMainQueue();
+    [table layoutIfNeeded];
+    cell = [table cellForRowAtIndexPath:path];
+    check([cell.accessibilityLabel isEqual:@"Night Drive, Radio Ensemble"] && queueReloads == reloads + 1,
+          @"the drop's single reconciliation picks up the episode title and show");
+
+    drainMainQueue();
+    heldMetadataURI = SGURIString(neighbor.URI);
+    NSIndexPath *next = row(1, 1);
+    UITableViewCell *other = [table cellForRowAtIndexPath:next];
+    [list tableView:table willDisplayCell:other forRowAtIndexPath:next];
+    HARNESS_CHECK(heldMetadata && other);
+    reloads = queueReloads;
+    [list setValue:@YES forKey:@"returning"];
+    heldMetadata(episodeReply(heldMetadataURI, @"Neighbor"), 200, nil);
+    heldMetadata = nil;
+    heldMetadataURI = nil;
+    drainMainQueue();
+    check(!((UIListContentConfiguration *)other.contentConfiguration).secondaryText.length && queueReloads == reloads,
+          @"returning to rest holds the incoming show");
+    [list scrollViewDidEndScrollingAnimation:table];
+    check([other.accessibilityLabel isEqual:@"Neighbor, Radio Ensemble"] && [table cellForRowAtIndexPath:next] == other &&
+          queueReloads == reloads, @"return completion updates the existing row without reloading the table");
+
+    UISearchTextField *search = [list valueForKey:@"search"];
+    search.text = @"radio";
+    [search sendActionsForControlEvents:UIControlEventEditingChanged];
+    check([list trackAt:path] == episode && [list trackAt:next] == neighbor, @"search matches a resolved show");
+    search.text = @"night";
+    [search sendActionsForControlEvents:UIControlEventEditingChanged];
+    check([list trackAt:path] == episode, @"search matches a resolved title");
+    search.text = @"";
+    [search sendActionsForControlEvents:UIControlEventEditingChanged];
+    heldMetadataURI = @"spotify:episode:second";
+    QueueTrack *second = song(@"second", nil);
+    [second setValue:heldMetadataURI forKey:@"URI"];
+    player.currentQueue.nextTracks = @[second, neighbor];
+    [state setValue:player.currentQueue.nextTracks forKey:@"future"];
+    state.queueRevision = @"2";
+    [list playerStateDidReport:state];
+    [table layoutIfNeeded];
+    HARNESS_CHECK(heldMetadata);
+    search.text = @"morning";
+    [search sendActionsForControlEvents:UIControlEventEditingChanged];
+    HARNESS_CHECK(![list trackAt:path]);
+    heldMetadata(episodeReply(heldMetadataURI, @"Morning Drive"), 200, nil);
+    heldMetadata = nil;
+    heldMetadataURI = nil;
+    drainMainQueue();
+    [table layoutIfNeeded];
+    check([list trackAt:path] == second && [[table cellForRowAtIndexPath:path].accessibilityLabel isEqual:@"Morning Drive, Radio Ensemble"],
+          @"a pending lookup brings a newly matching row into the active search");
+    object_setClass(table, original);
+    [table removeFromSuperview];
+}
+
+static void checkAutoplaySwitches(void) {
+    autoplayState = SGAutoplayOff;
+    QueueTrack *automatic = song(@"auto", @"Automatic");
+    [automatic setValue:@"autoplay" forKey:@"provider"];
+    player = [QueuePlayer new];
+    player.currentQueue = [QueueSnapshot new];
+    player.currentQueue.track = song(@"current", @"Current");
+    player.currentQueue.nextTracks = @[automatic];
+    SGRPlayerQueueController *list = mountSwipeQueue();
+    UITableView *table = list.tableView;
+    [list setValue:[UIView new] forKey:@"controls"];
+    table.contentOffset = CGPointMake(0, 4);
+    [list placePins];
+    UISwitch *ordinary = [[table headerViewForSection:1] valueForKeyPath:@"autoplaySwitch.control"];
+    UISwitch *pinned = [list valueForKeyPath:@"pinnedHeading.autoplaySwitch.control"];
+    HARNESS_CHECK(ordinary && pinned && ordinary != pinned && !ordinary.on && !pinned.on);
+    autoplayState = SGAutoplayOn;
+    [list productState:nil stateDidChange:nil];
+    check(ordinary.on && pinned.on, @"product state updates both Autoplay switches");
+    pinned.on = NO;
+    [pinned sendActionsForControlEvents:UIControlEventValueChanged];
+    check(ordinary.on && pinned.on, @"a refused write rolls back both Autoplay switches");
+    [table removeFromSuperview];
+    autoplayState = SGAutoplayUnavailable;
+}
+
+static void checkSwipeCapabilities(QueueSnapshot *snapshot) {
+    player = [QueuePlayer new];
+    player.currentQueue = snapshot;
+    player.withoutQueueAPI = YES;
+    SGRPlayerQueueController *list = mountSwipeQueue();
+    UITableView *table = list.tableView;
+    NSIndexPath *path = row(3,0);
+    UITableViewCell *cell = [table cellForRowAtIndexPath:path];
+    check(dragRow(list, cell, 320, 0) && [SGURIString(player.added.URI) isEqual:@"spotify:track:c"],
+          @"state-only queue adds the requested track without a snapshot");
+    [table layoutIfNeeded];
+    check([list trackAt:row(2,0)] == snapshot.nextTracks[0] && [list trackAt:path] == snapshot.nextTracks[1] &&
+          [list trackAt:row(3,1)] == snapshot.nextTracks[2] && [list trackAt:row(4,0)] == snapshot.nextTracks[3] &&
+          [table cellForRowAtIndexPath:path].window, @"state-only add preserves all upcoming rows");
+    [table removeFromSuperview];
+
+    player = [QueuePlayer new];
+    player.currentQueue = snapshot;
+    list = mountSwipeQueue();
+    table = list.tableView;
+    player.delayFetch = YES;
+    state.queueRevision = @"pending";
+    [list playerStateDidReport:state];
+    void (^refresh)(id) = player.reply;
+    player.reply = nil;
+    [table layoutIfNeeded];
+    cell = [table cellForRowAtIndexPath:path];
+    check(refresh && cell.window && !findReorderControl(cell), @"a new revision awaits its writable snapshot");
+    check(dragRow(list, cell, 320, 0) && player.reply, @"Add begins while the queue refresh is pending");
+    [table layoutIfNeeded];
+    check(findReorderControl([table cellForRowAtIndexPath:path]) && [list tableView:table canMoveRowAtIndexPath:path],
+          @"starting Add restores grips on a previously writable queue before either read completes");
+    player.delayFetch = NO;
+    player.reply(snapshot);
+    player.reply = nil;
+    refresh(snapshot);
+    [table removeFromSuperview];
+
+    player = [QueuePlayer new];
+    player.currentQueue = snapshot;
+    player.readOnlyQueue = YES;
+    list = mountSwipeQueue();
+    table = list.tableView;
+    cell = [table cellForRowAtIndexPath:path];
+    UITableViewCell *other = [table cellForRowAtIndexPath:row(3,1)];
+    check(dragRow(list, other, 130, 0) && rowButton(other), @"read-only queue offers Add");
+    check(dragRow(list, cell, -130, 0) && !rowButton(other) && !rowButton(cell) && !player.moves && !voiceAction(cell, @"Remove"),
+          @"unavailable Remove closes the other row without opening a pill");
+    check(dragRow(list, cell, 320, 0) && player.added, @"read-only player accepts Add before its next report");
+    check(dragRow(list, cell, -320, 0) && !player.moves && !voiceAction(cell, @"Remove") &&
+          ![menuTitles(list, path) containsObject:@"Remove"] && ![list tableView:table canEditRowAtIndexPath:path] &&
+          [list trackAt:path] == snapshot.nextTracks[1], @"a pending add cannot grant queue write access");
+
+    [state setValue:@"spotify:playlist:37i9dQZF1EYkqdzj48dyYq" forKey:@"contextURI"];
+    [list playerStateDidReport:state];
+    table.contentOffset = CGPointMake(0, -table.adjustedContentInset.top);
+    [table layoutIfNeeded];
+    path = row(0,0);
+    cell = [table cellForRowAtIndexPath:path];
+    NSArray *titles = menuTitles(list, path);
+    check(cell.window && [list trackAt:path] == snapshot.prevTracks.firstObject && table.numberOfSections == 2 &&
+          dragRow(list, cell, 130, 0) && !rowButton(cell) && dragRow(list, cell, -130, 0) && !rowButton(cell) &&
+          !voiceAction(cell, @"Add to Queue") && !voiceAction(cell, @"Remove") &&
+          ![titles containsObject:@"Add to Queue"] && ![titles containsObject:@"Remove"],
+          @"DJ History has no queue mutations even before a projection arrives");
+    [table removeFromSuperview];
+}
+
+#ifdef SGR_QUEUE_TEST_CLOCK
+#import "../tabbar/touch.h"
+static void checkPillTouch(QueueSnapshot *snapshot) {
+    player = [QueuePlayer new];
+    player.currentQueue = [snapshot copy];
+    reduceMotion = NO;
+    SGRPlayerQueueController *list = mountSwipeQueue();
+    UITableView *table = list.tableView;
+    NSIndexPath *path = row(3,0);
+    UITableViewCell *cell = [table cellForRowAtIndexPath:path];
+    CGPoint start = [cell convertPoint:CGPointMake(.25 * cell.bounds.size.width, CGRectGetMidY(cell.bounds)) toView:window];
+    CGPoint before = table.contentOffset;
+    UITouch *touch = SGHarnessTouchDown(window, start);
+    // At exactly ten points UIKit begins the pan with zero translation.
+    SGHarnessTouchMove(touch, CGPointMake(start.x + 10, start.y + 2));
+    drainMainQueue();
+    SGHarnessTouchMove(touch, CGPointMake(start.x + 140, start.y + 26));
+    drainMainQueue();
+    SGHarnessTouchUp(touch, CGPointMake(start.x + 140, start.y + 26));
+    drainMainQueue();
+    UIButton *pill = rowButton(cell);
+    [CATransaction flush];
+    until(@"partial reveal animation settles", ^BOOL { return !pill.layer.animationKeys.count && !cell.contentView.layer.animationKeys.count; });
+    [table layoutIfNeeded];
+    [cell layoutIfNeeded];
+    CGPoint point = [cell convertPoint:CGPointMake(.2 * cell.bounds.size.width, CGRectGetMidY(cell.bounds)) toView:window];
+    UIView *hit = [window hitTest:point withEvent:nil];
+    check(CGPointEqualToPoint(before, table.contentOffset) && !player.skippedTo && !player.added, @"diagonal partial swipe does not scroll or play");
+    check(pill && [hit isDescendantOfView:pill], @"settled Add pill receives the tap at 20 percent of the editing row");
+    touch = SGHarnessTouchDown(window, point);
+    SGHarnessTouchUp(touch, point);
+    drainMainQueue();
+    check([SGURIString(player.added.URI) isEqual:@"spotify:track:c"] && !player.skippedTo, @"partial add tap enqueues without skipping");
+    QueueTrack *added = song(@"new", @"Album");
+    [added setValue:player.added.URI forKey:@"URI"];
+    [added setValue:@"queue" forKey:@"provider"];
+    NSArray *next = @[snapshot.nextTracks[0], added, snapshot.nextTracks[1], snapshot.nextTracks[2], snapshot.nextTracks[3]];
+    player.currentQueue.nextTracks = next;
+    [state setValue:next forKey:@"future"];
+    player.delayFetch = YES;
+    state.queueRevision = @"2";
+    [list playerStateDidReport:state];
+    [table layoutIfNeeded];
+    NSIndexPath *addedPath = row(2,1);
+    UITableViewCell *queued = [table cellForRowAtIndexPath:addedPath];
+    check(player.reply && findReorderControl(queued) && [list tableView:table canMoveRowAtIndexPath:addedPath],
+          @"the pending add keeps grips while the new snapshot is outstanding");
+    void (^refresh)(id) = player.reply;
+    player.reply = nil;
+    advanceQueueClock(3);
+    [table layoutIfNeeded];
+    queued = [table cellForRowAtIndexPath:addedPath];
+    check(player.reply && queued.window && [list trackAt:addedPath] == added &&
+          !findReorderControl(queued) && ![list tableView:table canEditRowAtIndexPath:addedPath],
+          @"timeout removes grips without losing the added row before either recovery or refresh completes");
+    player.delayFetch = NO;
+    player.reply(player.currentQueue);
+    player.reply = nil;
+    refresh(player.currentQueue);
+    [table layoutIfNeeded];
+    queued = [table cellForRowAtIndexPath:addedPath];
+    check(findReorderControl(queued) && findReorderControl([table cellForRowAtIndexPath:row(2,0)]),
+          @"both queued rows have grips after the added occurrence is reported");
+    check(dragRow(list, queued, -195, 0) && rowButton(queued) && !player.skippedTo, @"the newly queued occurrence reveals Remove without playing");
+    [rowButton(queued) sendActionsForControlEvents:UIControlEventTouchUpInside];
+    check([player.sentNextTracks isEqual:snapshot.nextTracks], @"Remove leaves the original album occurrence in place");
+    [table removeFromSuperview];
+    reduceMotion = YES;
+}
+#endif
+
+static void checkRowSwipes(void) {
+    reduceMotion = YES;
+    QueueTrack *queued = song(@"q", @"Queued"), *album = song(@"c", @"Album"), *neighbor = song(@"n", @"Neighbor");
+    QueueTrack *autoSong = song(@"a", @"Automatic"), *earlier = song(@"h", @"Earlier");
+    [queued setValue:@"queue" forKey:@"provider"];
+    [autoSong setValue:@"autoplay" forKey:@"provider"];
+    [earlier setValue:@"spotify:episode:past" forKey:@"URI"];
+    for (QueueTrack *track in @[queued, album, neighbor, autoSong])
+        [track setValue:[@"spotify:track:" stringByAppendingString:track.UID] forKey:@"URI"];
+    NSArray *next = @[queued, album, neighbor, autoSong];
+    QueueSnapshot *snapshot = [QueueSnapshot new];
+    snapshot.track = song(@"current", @"Current");
+    snapshot.prevTracks = @[earlier];
+    snapshot.nextTracks = next;
+    checkSwipeCapabilities(snapshot);
+#ifdef SGR_QUEUE_TEST_CLOCK
+    checkPillTouch(snapshot);
+#endif
+    for (NSIndexPath *path in @[row(0,0), row(2,0), row(3,0), row(4,0)]) {
+        BOOL history = path.section == 0;
+        for (NSInteger mode = 0; mode < (path.section == 3 ? 7 : 2); mode++) {
+            player = [QueuePlayer new];
+            player.currentQueue = [snapshot copy];
+            SGRPlayerQueueController *list = mountSwipeQueue();
+            UITableView *table = list.tableView;
+            UITableViewCell *cell = [table cellForRowAtIndexPath:path];
+            check(table.editing && cell.window, @"editing queue displays the swipe target");
+            UIAccessibilityCustomAction *add = voiceAction(cell, @"Add to Queue"), *remove = voiceAction(cell, @"Remove");
+            check(add && (history ? !remove : !!remove), @"VoiceOver offers Add everywhere and Remove only for upcoming tracks");
+            if (history) check(dragRow(list, cell, -130, 0) && !rowButton(cell), @"History consumes trailing swipes without a pill");
+            if (mode == 6) {
+                UIView *grip = findReorderControl(cell);
+                check(grip && !dragRow(list, grip, -300, 0), @"the native reorder grip owns its touch");
+                check(!dragRow(list, cell, 10, 100), @"vertical motion leaves the table free to scroll");
+                check(dragRow(list, cell, -130, 0) && rowButton(cell), @"trailing pill opens before resize");
+                table.frame = CGRectMake(0, 0, 320, 900);
+                [table layoutIfNeeded];
+                [cell layoutIfNeeded];
+                check(CGRectGetWidth(cell.bounds) == 320 && !rowButton(cell) && CGAffineTransformIsIdentity(cell.contentView.transform),
+                      @"width-only resize closes the pill and restores row alignment");
+                UITableViewCell *other = [table cellForRowAtIndexPath:row(3,1)];
+                dragRow(list, cell, 130, 0);
+                dragRow(list, other, -130, 0);
+                check(!rowButton(cell) && rowButton(other), @"only one row stays open");
+                [list tableView:table didSelectRowAtIndexPath:path];
+                check(!player.skippedTo && !rowButton(other), @"tapping another row closes rather than skipping");
+                dragRow(list, cell, 130, 0);
+                [list scrollViewWillBeginDragging:table];
+                check(!rowButton(cell), @"scroll closes actions");
+                dragRow(list, cell, 130, 0);
+                [list tableView:table willBeginReorderingRowAtIndexPath:path];
+                check(!rowButton(cell) && !dragRow(list, other, 130, 0), @"reorder closes and excludes swipes");
+                [list tableView:table didCancelReorderingRowAtIndexPath:path];
+                drainMainQueue();
+                [table layoutIfNeeded];
+                cell = [table cellForRowAtIndexPath:path];
+                check(dragRow(list, cell, 130, 0), @"gesture restored after drop");
+                [list viewWillDisappear:NO];
+                check(!rowButton(cell), @"disappearance closes actions");
+                dragRow(list, cell, 130, 0);
+                [cell prepareForReuse];
+                check(!rowButton(cell) && CGAffineTransformIsIdentity(cell.contentView.transform), @"reuse resets swipe content");
+                [table reloadData];
+                [table layoutIfNeeded];
+                cell = [table cellForRowAtIndexPath:path];
+                dragRow(list, cell, 130, 0);
+                [list tableView:table didSelectRowAtIndexPath:path];
+                check(!player.skippedTo && !rowButton(cell), @"tap on open row closes without skipping");
+                [list tableView:table didSelectRowAtIndexPath:path];
+                check(player.skippedTo == album, @"tap on closed row skips");
+            } else {
+                BOOL deleting = mode == 2 || mode == 3 || mode == 5;
+                SPTPlayerTrack *target = [list trackAt:path];
+                if (mode >= 4) {
+                    UIAccessibilityCustomAction *action = deleting ? remove : add;
+                    check(action.actionHandler(action), @"VoiceOver performs the queue action");
+                } else {
+                    BOOL full = mode % 2, rtl = full;
+                    cell.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+                    CGFloat sign = deleting == rtl ? 1 : -1;
+                    CGPoint offset = table.contentOffset;
+                    CGRect frame = cell.frame;
+                    CALayer *mask = cell.layer.mask;
+                    NSUInteger before = feedbackCount;
+                    check(dragRow(list, cell, sign * (full ? 320 : 130), 6), @"horizontal swipe begins");
+                    check(CGPointEqualToPoint(offset, table.contentOffset), @"horizontal swipe does not scroll");
+                    if (full) check(feedbackCount > before, @"crossing full swipe threshold gives feedback");
+                    else {
+                        UIButton *button = rowButton(cell);
+                        check(button && button.configuration.image && [button.configuration.attributedTitle.string isEqual:deleting ? @"Remove" : @"Add to Queue"] &&
+                              cell.contentView.transform.tx * sign > 0 && CGRectEqualToRect(frame, cell.frame) && cell.layer.mask == mask &&
+                              !player.added && !player.moves, @"partial swipe reveals labeled action without moving cell, replacing mask or committing");
+                        [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+                    }
+                    check(!rowButton(cell) && CGAffineTransformIsIdentity(cell.contentView.transform), @"commit resets row");
+                }
+                if (deleting) check(player.moves == 1 && [player.sentNextTracks isEqual:@[queued, neighbor, autoSong]], @"remove sends exact surviving queue");
+                else check([SGURIString(player.added.URI) isEqual:SGURIString(target.URI)] && !player.moves, @"add submits the swiped URI");
+            }
+            [table removeFromSuperview];
+        }
+    }
+}
+
 static void prepareQueue(void) {
     fetchedCover = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(8, 8)] imageWithActions:^(UIGraphicsImageRendererContext *context) {}];
     player = [QueuePlayer new];
@@ -2142,6 +2612,35 @@ static void run(void) {
         [table.delegate tableView:table willDisplayCell:prepared forRowAtIndexPath:path];
     until(@"prepared row shows fetched cover", ^BOOL { return shown(path) == fetchedCover; });
     check(shown(path) == fetchedCover, @"redisplay of the prepared row retries and shows its failed cover");
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = 1;
+    UIImage *savedCover = fetchedCover;
+    NSCache *covers = [screen valueForKey:@"covers"];
+    NSArray *key = [[[screen valueForKey:@"descriptors"] objectForKey:path] valueForKey:@"sourceSize"];
+    check(covers.countLimit && covers.totalCostLimit && [covers objectForKey:key] == savedCover,
+          @"queue cache has count and decoded-byte budgets");
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+    check(![covers objectForKey:key], @"memory pressure drops cached artwork");
+    void (^checkJPEG)(NSUInteger, NSUInteger) = ^(NSUInteger side, NSUInteger expected) {
+        UIImage *source = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:format]
+            imageWithActions:^(UIGraphicsImageRendererContext *context) {
+                [UIColor.orangeColor setFill];
+                UIRectFill(CGRectMake(0, 0, side, side));
+            }];
+        fetchedCover = [UIImage imageWithData:UIImageJPEGRepresentation(source, .9)];
+        [table.delegate tableView:table willDisplayCell:prepared forRowAtIndexPath:path];
+        until(@"compressed cover prepared", ^BOOL { return [covers objectForKey:key] != nil; });
+        UIImage *thumb = [covers objectForKey:key];
+        check(thumb != fetchedCover && shown(path) == thumb &&
+              CGImageGetWidth(thumb.CGImage) == expected && CGImageGetHeight(thumb.CGImage) == expected,
+              [NSString stringWithFormat:@"44pt row prepares %tu px JPEG at %tu px", side, expected]);
+    };
+    checkJPEG(64, 64);
+    [covers removeAllObjects];
+    checkJPEG(1024, 88);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    check(![covers objectForKey:key], @"background suspension drops cached artwork");
+    fetchedCover = savedCover;
     // The closed Music page lays out the local empty state without fetching a snapshot.
     MusicQueueCheck *music = [[MusicQueueCheck alloc] initMusicStyle];
     player.withoutQueueAPI = NO;
@@ -2249,6 +2748,10 @@ static void run(void) {
     [NSNotificationCenter.defaultCenter postNotificationName:SGDJQueueDidChangeNotification object:nil];
     check([musicList trackAt:first] == djSecond && [musicList trackAt:second] == djFirst &&
           ![musicList tableView:musicTable canEditRowAtIndexPath:second], @"DJ notification shows both duplicate URI occurrences in projection order without editing");
+    [musicTable layoutIfNeeded];
+    UITableViewCell *djRow = [musicTable cellForRowAtIndexPath:first];
+    check(djRow && dragRow(musicList, djRow, 130, 0) && !rowButton(djRow) && dragRow(musicList, djRow, -130, 0) && !rowButton(djRow) &&
+          !voiceAction(djRow, @"Add to Queue") && !voiceAction(djRow, @"Remove"), @"DJ rows deny both queue edits");
     SGDJPlayableSnapshot *shownSet = djSet;
     djSet = [SGDJPlayableSnapshot new];
     djSet.tracks = @[djFirst, djSecond];
@@ -2299,6 +2802,9 @@ static void run(void) {
     [outer removeFromSuperview];
     check(outer.delaysContentTouches && outer.panGestureRecognizer.enabled,
           @"removing Music queue restores outer scroll view touch delay and pan");
+    checkRowSwipes();
+    checkMetadataPresentation();
+    checkAutoplaySwitches();
     printf("queue checks: %d of %d right -- PASS\n", checked, checked);
     fflush(stdout);
     exit(0);

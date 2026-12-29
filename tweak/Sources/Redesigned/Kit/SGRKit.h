@@ -41,3 +41,5 @@
 #import "SGRRepaint.h"
 #import "SGRAccent.h"
 #import "Settings/SGMarquee.h"
+
+#define SGRUnlitRowIdentifier @"spotifyglass.unlitRow"

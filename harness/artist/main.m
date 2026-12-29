@@ -316,7 +316,18 @@ static NSArray<NSArray *> *musicList(void) {
         box(cell.contentView, MockArtistsDNAPageStructuredData.class, cell.contentView.bounds, nil);
         return cell;
     }
-    UIView *content = box(cell.contentView, UIView.class, CGRectMake(0, 0, view.bounds.size.width, height), nil);
+    UIView *content;
+    if ([kind isEqual:@"Components.UI.ListSectionFooter.Button"]) {
+        NSInteger rank = item.count > 3 ? [item[3] integerValue] : 0;
+        content = [SGRCreatorReleaseFixture popularFooter:rank in:cell].subviews.firstObject;
+        content.frame = CGRectMake(0, 0, view.bounds.size.width, height);
+        UIButton *button = (id)box(content, UIButton.class, CGRectMake(150, item.count > 3 ? 48 : 8, 90, 32), kind);
+        [button setTitle:item[2] forState:UIControlStateNormal];
+        if (item.count == 3) return cell;
+        kind = @"Components.UI.RetrievalRowElementUI";
+        item = @[kind, @64, item[3]];
+        height = 64;
+    } else content = box(cell.contentView, UIView.class, CGRectMake(0, 0, view.bounds.size.width, height), nil);
     if ([kind isEqual:@"Components.UI.NavigationButtonHome"]) {
         content.accessibilityIdentifier = kind;
         return cell;
@@ -482,6 +493,27 @@ static void checkArtistTransitions(UINavigationController *nav, UILabel *compact
     nav.delegate = nil;
 }
 
+@interface ArtistTitleProbe : UIView
+@property BOOL traversed;
+@end
+@implementation ArtistTitleProbe
+- (NSArray<UIView *> *)subviews {
+    _traversed = YES;
+    return super.subviews;
+}
+@end
+
+static void checkConcealedTitle(UINavigationController *nav, UIView *control) {
+    ArtistTitleProbe *probe = [ArtistTitleProbe new];
+    [probe addSubview:[UILabel new]];
+    [control insertSubview:probe atIndex:0];
+    probe.traversed = NO;
+    HARNESS_CHECK(SGRLayoutNavigationTitle(nav, control));
+    HARNESS_CHECK(SGRLayoutNavigationTitle(nav, control));
+    HARNESS_CHECK(!probe.traversed && control.layer.mask && control.accessibilityElementsHidden);
+    [probe removeFromSuperview];
+}
+
 static void checkArtistNavigation(UIViewController *host, BOOL rtl) {
     UIViewController *artist = [UIViewController new];
     NSString *name = @"Taylor Swift";
@@ -528,6 +560,7 @@ static void checkArtistNavigation(UIViewController *host, BOOL rtl) {
     [nav.navigationBar layoutIfNeeded];
     UIView *control = veilFind(nav.navigationBar, @"_UINavigationBarTitleControl");
     HARNESS_CHECK(control.window && control.layer.mask && control.accessibilityElementsHidden && !control.userInteractionEnabled);
+    checkConcealedTitle(nav, control);
     HARNESS_CHECK(info.compactTitle == compact && fabs(compact.alpha - 0.5) < 0.001);
     wrapper.frame = CGRectMake(80, 50, 230, 64);
     scroll.contentOffset = CGPointMake(0, distance + 20);
@@ -537,6 +570,7 @@ static void checkArtistNavigation(UIViewController *host, BOOL rtl) {
     [prefs setBool:NO forKey:SGRKeyPageTitleWhenScrolled];
     HARNESS_AWAIT(compact.alpha == 0 && hero.alpha == 1);
     HARNESS_CHECK(control.layer.mask && local.alpha == 0);
+    checkConcealedTitle(nav, control);
     if (old) [prefs setObject:old forKey:SGRKeyPageTitleWhenScrolled];
     else [prefs removeObjectForKey:SGRKeyPageTitleWhenScrolled];
     HARNESS_AWAIT(compact.alpha == 1 && hero.alpha == 0);
@@ -567,6 +601,13 @@ static void checkArtistNavigation(UIViewController *host, BOOL rtl) {
     SGRLayoutCompactTitle(page, info, nil, bar);
     [nav.navigationBar layoutIfNeeded];
     HARNESS_CHECK(!compact.superview && !control.layer.mask && !control.accessibilityElementsHidden);
+    SGRSetPinnedTitleProgress(page, 1);
+    [prefs setBool:NO forKey:SGRKeyPageTitleWhenScrolled];
+    HARNESS_AWAIT(control.layer.mask && control.accessibilityElementsHidden);
+    checkConcealedTitle(nav, control);
+    if (old) [prefs setObject:old forKey:SGRKeyPageTitleWhenScrolled];
+    else [prefs removeObjectForKey:SGRKeyPageTitleWhenScrolled];
+    HARNESS_AWAIT(!control.layer.mask && !control.accessibilityElementsHidden && control.alpha == 1);
     [nav willMoveToParentViewController:nil];
     [nav.view removeFromSuperview];
     [nav removeFromParentViewController];
@@ -845,6 +886,7 @@ static void verifyTitle(UIView *root, BOOL rtl) {
     UIScrollView *scroll = (UIScrollView *)box(page, UIScrollView.class, page.bounds, @"PCFFTabLayoutViewController.overlayScrollView");
     scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     UIView *stack = box(scroll, UIView.class, CGRectMake(0, 0, W, 3000), nil);
+    UICollectionViewCell *likedCell = [NSProcessInfo.processInfo.arguments containsObject:@"verify-sections"] ? earlyLikedRow(page) : nil;
 
     // the header, 568pt with the headline
     BOOL logoCheck = [NSProcessInfo.processInfo.arguments containsObject:@"verify-logos"];
@@ -1039,6 +1081,7 @@ static void verifyTitle(UIView *root, BOOL rtl) {
             checkPhotoDissolve(veilFind(page, @"SGRArtistHero"));
             checkArtistNavigation(root, NO);
             checkArtistNavigation(root, YES);
+            verifyLikedRow(likedCell, page, header, (MockArtistPageController *)root);
             verifySections(page);
         });
         return YES;

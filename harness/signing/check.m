@@ -118,7 +118,7 @@ static void checkWidths(void) {
             HARNESS_FAIL(@"%@: title %.0f pt, value %.0f pt", dir, left, right);
         locales++;
     }
-    HARNESS_CHECK(locales == 10);
+    HARNESS_CHECK(locales == 11);
 }
 
 int main(int argc, const char **argv) {

@@ -11,3 +11,4 @@ static inline NSInteger SGRPageAmbientSpeed(void) {
 }
 
 void SGRLayoutPageAmbient(UIView *owner, UIView *page, UIScrollView *list);
+UIView *SGRBackgroundAmbient(UIView *host);

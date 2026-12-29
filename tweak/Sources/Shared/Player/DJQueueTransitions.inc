@@ -44,8 +44,7 @@ static void driveSegment(SPTPlayerState *state) {
     for (SPTPlayerTrack *t in state.future) {
         if ([SGURIString(t.URI) isEqual:@"spotify:delimiter"]) break;
         if (isCoreQueued(t)) return;
-        NSString *p = t.metadata[@"page_instance_id"], *i = t.metadata[@"interaction_id"];
-        if ((p && skip.page && ![p isEqual:skip.page]) || (i && skip.interaction && ![i isEqual:skip.interaction])) { next = t; break; }
+        if (setRelation(t,skip.page,skip.interaction) == SGDJDifferentSet) { next = t; break; }
     }
     if (next) {
         [skip.stall invalidate]; skip.stall = nil; skip.sentNext = YES; skipForward(next);
@@ -77,12 +76,8 @@ static void skipToNextDJSegment(void) {
     skip.generation = SGDJQueueBeginPick();
     if (!skip.generation) return;
     skip.remote = remote; skip.wasPaused = state.isPaused;
-    skip.page = state.track.metadata[@"page_instance_id"]; skip.interaction = state.track.metadata[@"interaction_id"];
-    for (SPTPlayerTrack *t in state.future) {
-        if ([SGURIString(t.URI) isEqual:@"spotify:delimiter"] || (skip.page && t.metadata[@"page_instance_id"] &&
-            ![t.metadata[@"page_instance_id"] isEqual:skip.page])) break;
-        if (isDJTrack(t)) skip.anchor = t;
-    }
+    skip.page = sSetPage; skip.interaction = sSetInteraction;
+    skip.anchor = segmentAnchor(state);
     sSkip = skip;
     if (!remote) skip.mute = SGPlayerArmDJMute(22);
     __weak SGDJSegmentSkip *weak = skip;

@@ -4,6 +4,7 @@
 #import "Core/SGCore.h"
 #import "Settings/SGPage.h"
 #import "Settings/SGPageStyle.h"
+#import "Shared/SGRowMenu.h"
 #import "ArtistBlock.h"
 
 typedef NS_ENUM(NSInteger, SGArtistSection) {
@@ -61,7 +62,7 @@ typedef NS_ENUM(NSInteger, SGArtistSection) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
-    UITableViewCell *cell = SGDequeueCell(table, @"artist");
+    UITableViewCell *cell = SGDequeueCell(table, path.section == SGArtistSectionAdd ? @"artistPick" : @"artist");
     switch (path.section) {
         case SGArtistSectionSwitch: {
             SGFillCell(cell, SGL(@"settings.artistblock.enable.title", @"Skip blocked artists"), nil, nil, nil);
@@ -88,11 +89,12 @@ typedef NS_ENUM(NSInteger, SGArtistSection) {
                 if (index == featured) item.state = UIMenuElementStateOn;
                 [items addObject:item];
             }];
-            SGEndWithMenu(cell, SGMenuButton(title, names[featured], items), names[featured]);
+            SGEndWithMenu(cell, SGMenuButton(title, names[featured], NO, items), names[featured]);
             break;
         }
         case SGArtistSectionAdd:
             SGFillActionCell(cell, SGL(@"settings.artistblock.add_playing.title", @"Block from what's playing…"), nil, NO);
+            SGRowMenu(cell, SGL(@"settings.artistblock.add_playing.title", @"Block from what's playing…"), nil, [self playingMenu]);
             break;
         default:
             if (!_blocked.count) {
@@ -125,39 +127,35 @@ typedef NS_ENUM(NSInteger, SGArtistSection) {
     [self reload];
 }
 
-- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
-    [table deselectRowAtIndexPath:path animated:YES];
-    if (!SGFlag(SGKeyArtistBlock, NO)) return;
-    if (path.section == SGArtistSectionAdd) {
-        [self pickFromPlaying:[table cellForRowAtIndexPath:path]];
-    }
-}
-
-- (void)pickFromPlaying:(UIView *)source {
-    NSArray<NSDictionary *> *artists = SGPlayingArtists();
-    if (!artists.count) {
-        SGPresentInformation(self, SGL(@"settings.artistblock.nothing_playing.alert.title", @"Nothing playing"),
-                             SGL(@"settings.artistblock.nothing_playing.alert.message", @"Play a track by the artist first, then come back here."));
-        return;
-    }
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:SGL(@"settings.artistblock.pick.action_sheet.title", @"Block")
-                                                                  message:nil
-                                                           preferredStyle:UIAlertControllerStyleActionSheet];
-    [artists enumerateObjectsUsingBlock:^(NSDictionary *artist, NSUInteger index, BOOL *stop) {
-        BOOL blocked = SGArtistBlocked(artist[SGArtistURI]);
-        NSString *title = index == 0 ? artist[SGArtistName] : [NSString stringWithFormat:SGL(@"settings.artistblock.pick.featured.format", @"%@ (featured)"), artist[SGArtistName]];
-        UIAlertAction *action = [UIAlertAction actionWithTitle:title style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-            SGBlockArtist(artist);
-            [self reload];
+// The artists of the track playing, read each time the menu opens.
+- (UIMenu *)playingMenu {
+    __weak typeof(self) weakSelf = self;
+    UIDeferredMenuElement *rows = [UIDeferredMenuElement elementWithUncachedProvider:^(void (^done)(NSArray<UIMenuElement *> *)) {
+        NSArray<NSDictionary *> *artists = SGPlayingArtists();
+        if (!artists.count) {
+            UIAction *none = [UIAction actionWithTitle:SGL(@"settings.artistblock.nothing_playing.alert.title", @"Nothing playing") image:nil identifier:nil handler:^(UIAction *a) {}];
+            none.subtitle = SGL(@"settings.artistblock.nothing_playing.alert.message", @"Play a track by the artist first, then come back here.");
+            none.attributes = UIMenuElementAttributesDisabled;
+            done(@[none]);
+            return;
+        }
+        NSMutableArray<UIAction *> *actions = [NSMutableArray array];
+        [artists enumerateObjectsUsingBlock:^(NSDictionary *artist, NSUInteger index, BOOL *stop) {
+            BOOL blocked = SGArtistBlocked(artist[SGArtistURI]);
+            NSString *title = index == 0 ? artist[SGArtistName] : [NSString stringWithFormat:SGL(@"settings.artistblock.pick.featured.format", @"%@ (featured)"), artist[SGArtistName]];
+            UIAction *action = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *a) {
+                SGBlockArtist(artist);
+                [weakSelf reload];
+            }];
+            if (blocked) {
+                action.attributes = UIMenuElementAttributesDisabled;
+                action.state = UIMenuElementStateOn;
+            }
+            [actions addObject:action];
         }];
-        action.enabled = !blocked;
-        [sheet addAction:action];
+        done(actions);
     }];
-    [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = source;
-    sheet.popoverPresentationController.sourceRect = source.bounds;
-    SGPresentDark(sheet);
-    [self presentViewController:sheet animated:YES completion:nil];
+    return [UIMenu menuWithTitle:SGL(@"settings.artistblock.pick.action_sheet.title", @"Block") children:@[rows]];
 }
 
 - (void)toggled:(UISwitch *)toggle {

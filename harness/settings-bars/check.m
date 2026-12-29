@@ -13,7 +13,7 @@ static NSUInteger countQueries;
 #define class_getName(cls) (nameLookups++, class_getName(cls))
 #define objc_getClassList(buffer, count) (countQueries++, objc_getClassList(buffer, count))
 static dispatch_block_t retry;
-#define dispatch_after(deadline, queue, block) (retry = [block copy])
+#define dispatch_after(deadline, queue, block) ((void)(deadline), (void)(queue), retry = [block copy])
 #import "Settings/SGPageStyle.m"
 #undef objc_copyClassList
 #undef class_getName

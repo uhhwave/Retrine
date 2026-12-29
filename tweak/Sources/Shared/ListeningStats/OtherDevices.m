@@ -65,7 +65,8 @@ void SGListeningRead(void (^done)(NSArray<SGPlay *> *)) {
         useStore(^(SGOtherPlays *store) {
             NSArray *plays = SGStatsSnapshot(local, [store playsBeside:local account:account.key]);
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (version != log.playsGeneration || account != SGAccountScope.current || !SGHidden(SGKeyOtherPlays)) done(log.plays);
+                if (log.loadError) done(nil);
+                else if (version != log.playsGeneration || account != SGAccountScope.current || !SGHidden(SGKeyOtherPlays)) done(log.plays);
                 else done(plays);
             });
         });

@@ -46,11 +46,56 @@ static Recorder *fake;
 }
 @end
 
+static BOOL checkingSnapshots;
+static BOOL expectCacheHit;
+@implementation NSJSONSerialization (ReportCheck)
++ (id)reportJSON:(NSData *)data options:(NSJSONReadingOptions)options error:(NSError **)error {
+    HARNESS_CHECK(!NSThread.isMainThread || !checkingSnapshots);
+    return [self JSONObjectWithData:data options:options error:error];
+}
+@end
+
+@implementation NSFileManager (ReportCheck)
+- (NSArray *)reportFolders:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys
+                   options:(NSDirectoryEnumerationOptions)options error:(NSError **)error {
+    HARNESS_CHECK(!NSThread.isMainThread || !checkingSnapshots);
+    return [self contentsOfDirectoryAtURL:url includingPropertiesForKeys:keys options:options error:error];
+}
+@end
+
+@implementation AVURLAsset (ReportCheck)
++ (instancetype)reportAsset:(NSURL *)url options:(NSDictionary *)options {
+    if (options[AVURLAssetPreferPreciseDurationAndTimingKey]) {
+        HARNESS_CHECK(!NSThread.isMainThread && !expectCacheHit);
+    }
+    return [self URLAssetWithURL:url options:options];
+}
+@end
+
+#define URLAssetWithURL reportAsset
+#import "App/About/SGBugTrimPage.m"
+#undef URLAssetWithURL
+#define contentsOfDirectoryAtURL reportFolders
+#define JSONObjectWithData reportJSON
 #define sharedRecorder testRecorder
 #define UIActivityViewController Sheet
 #import "App/About/Report.m"
 #undef UIActivityViewController
 #undef sharedRecorder
+#undef JSONObjectWithData
+#undef contentsOfDirectoryAtURL
+
+static void afterStorage(dispatch_block_t done) {
+    dispatch_async(reportQueue(), ^{ dispatch_async(dispatch_get_main_queue(), done); });
+}
+
+static void afterCallbackStorage(dispatch_block_t done) {
+    dispatch_async(dispatch_get_main_queue(), ^{ afterStorage(done); });
+}
+
+static void afterMedia(dispatch_block_t done) {
+    dispatch_async(mediaQueue(), ^{ dispatch_async(dispatch_get_main_queue(), done); });
+}
 
 @implementation SGPage
 @end
@@ -66,10 +111,15 @@ UIColor *SGCardBackground(void) { return UIColor.blackColor; }
 UIFont *SGTitleFont(void) { return [UIFont preferredFontForTextStyle:UIFontTextStyleBody]; }
 UIImageView *SGChevronView(void) { return nil; }
 void SGInsetForBars(UITableView *table) {}
-void SGFillCell(UITableViewCell *cell, NSString *title, NSString *subtitle, UIColor *color, NSString *symbol) {}
+void SGFillCell(UITableViewCell *cell, NSString *title, NSString *subtitle, UIColor *color, NSString *symbol) {
+    cell.accessibilityValue = subtitle;
+}
 UITableViewCell *SGDequeueCell(UITableView *table, NSString *identifier) { return [UITableViewCell new]; }
 UIViewController *SGTopController(void) { return nil; }
-void SGPresentDark(UIViewController *controller) {}
+static UIAlertController *lastAlert;
+void SGPresentDark(UIViewController *controller) {
+    if ([controller isKindOfClass:UIAlertController.class]) lastAlert = (UIAlertController *)controller;
+}
 BOOL SGDiagnosticsCanPresentFrom(UIViewController *page) { return YES; }
 static Completion exported;
 void SGExportDiagnosticsToURL(NSURL *url, Completion completion) { exported = completion; }
@@ -256,8 +306,48 @@ static void trimBarAndPageState(void) {
     NSURL *missing = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"missing-trim.mov"]];
     SGBugTrimPage *page = [[SGBugTrimPage alloc] initWithRecordingURL:missing];
     [page loadViewIfNeeded];
-    HARNESS_CHECK(!page.exporting && page.trimBar.duration == 0.0);
+    afterMedia(^{
+        HARNESS_CHECK(!page.exporting && page.trimBar.duration == 0.0);
+        HARNESS_CHECK(![[page valueForKey:@"saveItem"] isEnabled]);
+        UILabel *badge = [page valueForKey:@"durationBadge"];
+        HARNESS_CHECK([badge.text isEqual:@"Could not read this recording."]);
+    });
 }
+
+static void checkCache(NSURL *url, dispatch_block_t done) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:1700000000];
+    NSData *movie = [NSData dataWithContentsOfURL:url];
+    NSData *bad = [NSMutableData dataWithLength:movie.length];
+    HARNESS_CHECK([fm setAttributes:@{NSFileModificationDate:date} ofItemAtPath:url.path error:nil]);
+    SGBugTrimLoadDurations(@[url], ^(NSDictionary *first) {
+        HARNESS_CHECK(NSThread.isMainThread && [first[url] doubleValue] > 0);
+        expectCacheHit = YES;
+        SGBugTrimLoadDurations(@[url], ^(NSDictionary *same) {
+            expectCacheHit = NO;
+            HARNESS_CHECK([same isEqual:first]);
+            HARNESS_CHECK([bad writeToURL:url atomically:YES]);
+            HARNESS_CHECK([fm setAttributes:@{NSFileModificationDate:date} ofItemAtPath:url.path error:nil]);
+            SGBugTrimLoadDurations(@[url], ^(NSDictionary *replaced) {
+                HARNESS_CHECK([replaced[url] isEqual:@0]);
+                HARNESS_CHECK([movie writeToURL:url atomically:NO]);
+                SGBugTrimLoadDurations(@[url], ^(NSDictionary *restored) {
+                    HARNESS_CHECK([restored isEqual:first]);
+                    NSFileHandle *file = [NSFileHandle fileHandleForWritingAtPath:url.path];
+                    HARNESS_CHECK([file writeData:bad error:nil] && [file closeAndReturnError:nil]);
+                    HARNESS_CHECK([fm setAttributes:@{NSFileModificationDate:date} ofItemAtPath:url.path error:nil]);
+                    SGBugTrimLoadDurations(@[url], ^(NSDictionary *modified) {
+                        HARNESS_CHECK([modified[url] isEqual:@0]);
+                        HARNESS_CHECK([movie writeToURL:url atomically:YES]);
+                        done();
+                    });
+                });
+            });
+        });
+    });
+}
+
+static void trimExports(Page *page, NSURL *movieURL, NSIndexPath *recPath, NSTimeInterval originalDuration);
 
 static void trimExportAndRecordings(void) {
     // 1. Report recordings section + swipe-to-delete removes both file and report.json entry.
@@ -267,13 +357,10 @@ static void trimExportAndRecordings(void) {
     NSURL *folder = reportFolder(identifier);
     NSURL *movieURL = [folder URLByAppendingPathComponent:@"recording-sample.mov"];
     writeSampleMovie(movieURL, 60, 30); // 2.0s video
-    NSTimeInterval originalDuration = SGBugTrimVideoDuration(movieURL);
-    HARNESS_CHECK(originalDuration >= 1.8 && originalDuration <= 2.2);
-
-    appendRecording(identifier, movieURL.lastPathComponent);
+    HARNESS_CHECK(appendRecording(identifier, movieURL.lastPathComponent));
+    checkingSnapshots = YES;
     [page recordingSaved:movieURL.lastPathComponent];
-    HARNESS_CHECK([page tableView:page.tableView numberOfRowsInSection:SGReportSectionRecordings] == 1);
-    HARNESS_CHECK([page tableView:page.tableView titleForHeaderInSection:SGReportSectionRecordings] != nil);
+    HARNESS_CHECK([page tableView:page.tableView numberOfRowsInSection:SGReportSectionRecordings] == 0);
     NSIndexPath *recPath = [NSIndexPath indexPathForRow:0 inSection:SGReportSectionRecordings];
     HARNESS_CHECK([page tableView:page.tableView canEditRowAtIndexPath:recPath]);
     HARNESS_CHECK(![page tableView:page.tableView canEditRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:SGReportSectionActions]]);
@@ -281,8 +368,23 @@ static void trimExportAndRecordings(void) {
     // 2. SGBugTrimPage loads the valid recording cleanly.
     SGBugTrimPage *trimPage = [[SGBugTrimPage alloc] initWithRecordingURL:movieURL];
     [trimPage loadViewIfNeeded];
-    HARNESS_CHECK(trimPage.trimBar.duration >= 1.8 && trimPage.trimBar.duration <= 2.2);
-    HARNESS_CHECK(!trimPage.exporting);
+    HARNESS_CHECK(trimPage.trimBar.duration == 0);
+    afterStorage(^{
+        afterMedia(^{
+            NSTimeInterval duration = trimPage.trimBar.duration;
+            HARNESS_CHECK(duration >= 1.8 && duration <= 2.2);
+            HARNESS_CHECK(!trimPage.exporting);
+            HARNESS_CHECK([page tableView:page.tableView numberOfRowsInSection:SGReportSectionRecordings] == 1);
+            HARNESS_CHECK([page tableView:page.tableView titleForHeaderInSection:SGReportSectionRecordings] != nil);
+            UITableViewCell *cell = [page tableView:page.tableView cellForRowAtIndexPath:recPath];
+            HARNESS_CHECK([cell.accessibilityValue containsString:@"0:0"]);
+            checkCache(movieURL, ^{ trimExports(page, movieURL, recPath, duration); });
+        });
+    });
+}
+
+static void trimExports(Page *page, NSURL *movieURL, NSIndexPath *recPath, NSTimeInterval originalDuration) {
+    NSURL *folder = movieURL.URLByDeletingLastPathComponent;
 
     // 3. Full-range export is a no-op (didReplace == NO, no error, file intact).
     NSData *originalBytes = [NSData dataWithContentsOfURL:movieURL];
@@ -294,8 +396,10 @@ static void trimExportAndRecordings(void) {
         // 4. Trimmed export atomically replaces the file and leaves no temp files behind.
         SGBugTrimExportInPlace(movieURL, (SGBugTrimRange){0.4, 1.4}, ^(BOOL didTrim, NSError *trimErr) {
             HARNESS_CHECK(didTrim && !trimErr);
-            NSTimeInterval trimmedDuration = SGBugTrimVideoDuration(movieURL);
-            HARNESS_CHECK(trimmedDuration >= 0.6 && trimmedDuration <= 1.5);
+            SGBugTrimLoadDurations(@[movieURL], ^(NSDictionary *durations) {
+                NSTimeInterval trimmedDuration = [durations[movieURL] doubleValue];
+                HARNESS_CHECK(trimmedDuration >= 0.6 && trimmedDuration <= 1.5);
+            });
             NSArray<NSString *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder.path error:nil];
             for (NSString *f in files) {
                 HARNESS_CHECK(![f hasPrefix:@"recording-trim-"]);
@@ -310,13 +414,18 @@ static void trimExportAndRecordings(void) {
                 HARNESS_CHECK([[NSData dataWithContentsOfURL:corruptURL] isEqual:corruptBytes]);
 
                 // 6. Swipe-to-delete removes both the file on disk and report.json entry.
+                [page reloadList];
                 [page tableView:page.tableView commitEditingStyle:UITableViewCellEditingStyleDelete forRowAtIndexPath:recPath];
-                HARNESS_CHECK(![NSFileManager.defaultManager fileExistsAtPath:movieURL.path]);
-                HARNESS_CHECK(recordingsIn(readMeta(folder)).count == 0);
-                HARNESS_CHECK([page tableView:page.tableView numberOfRowsInSection:SGReportSectionRecordings] == 0);
-
-                puts("report: ok");
-                exit(0);
+                afterStorage(^{
+                    afterMedia(^{
+                        checkingSnapshots = NO;
+                        HARNESS_CHECK(![NSFileManager.defaultManager fileExistsAtPath:movieURL.path]);
+                        HARNESS_CHECK(recordingsIn(readMeta(folder)).count == 0);
+                        HARNESS_CHECK([page tableView:page.tableView numberOfRowsInSection:SGReportSectionRecordings] == 0);
+                        puts("report: ok");
+                        exit(0);
+                    });
+                });
             });
         });
     });
@@ -333,26 +442,85 @@ static void deleteNavigation(void) {
     HARNESS_CHECK(nav.presenter.dismissed);
 }
 
-static void failedDraftWrite(void) {
+static void failedDraftWrite(dispatch_block_t done) {
     Page *page = [[Page alloc] initWithReport:nil];
     UITextView *editor = page.editor;
     editor.text = @"saved";
-    HARNESS_CHECK([page saveText]);
-    NSURL *folder = reportFolder([page ensureReport]);
-    NSFileManager *fm = NSFileManager.defaultManager;
-    NSNumber *mode = [fm attributesOfItemAtPath:folder.path error:nil][NSFilePosixPermissions];
-    HARNESS_CHECK(mode && [fm setAttributes:@{NSFilePosixPermissions: @0500} ofItemAtPath:folder.path error:nil]);
-    editor.text = @"unsaved draft";
-    [page textViewDidEndEditing:editor];
-    [page send];
-    BOOL restored = [fm setAttributes:@{NSFilePosixPermissions: mode} ofItemAtPath:folder.path error:nil];
-    HARNESS_CHECK(restored && [readMeta(folder)[@"text"] isEqual:@"saved"]);
-    HARNESS_CHECK(!exported && !page.sheet && [editor.text isEqual:@"unsaved draft"]);
-    [page send];
-    HARNESS_CHECK(exported && [readMeta(folder)[@"text"] isEqual:@"unsaved draft"]);
-    exported(nil);
-    HARNESS_CHECK([page.sheet.items containsObject:@"unsaved draft"]);
-    exported = nil;
+    [page saveText:^(BOOL saved) {
+        HARNESS_CHECK(saved);
+        NSURL *folder = reportFolder([page ensureReport]);
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSNumber *mode = [fm attributesOfItemAtPath:folder.path error:nil][NSFilePosixPermissions];
+        HARNESS_CHECK(mode && [fm setAttributes:@{NSFilePosixPermissions: @0500} ofItemAtPath:folder.path error:nil]);
+        editor.text = @"unsaved draft";
+        [page textViewDidEndEditing:editor];
+        [page send];
+        afterStorage(^{
+            BOOL restored = [fm setAttributes:@{NSFilePosixPermissions: mode} ofItemAtPath:folder.path error:nil];
+            HARNESS_CHECK(restored && [readMeta(folder)[@"text"] isEqual:@"saved"]);
+            HARNESS_CHECK(!exported && !page.sheet && [editor.text isEqual:@"unsaved draft"]);
+            [page send];
+            afterStorage(^{
+                HARNESS_CHECK(exported && [readMeta(folder)[@"text"] isEqual:@"unsaved draft"]);
+                exported(nil);
+                afterStorage(^{
+                    HARNESS_CHECK([page.sheet.items containsObject:@"unsaved draft"]);
+                    exported = nil;
+                    done();
+                });
+            });
+        });
+    }];
+}
+
+static void brokenMetadata(Page *b, NSURL *folder) {
+    NSURL *file = [folder URLByAppendingPathComponent:@"report.json"];
+    NSData *bad = [@"broken" dataUsingEncoding:NSUTF8StringEncoding];
+    HARNESS_CHECK([bad writeToURL:file atomically:YES]);
+    b.editor.text = @"ignore";
+    [b saveText:^(BOOL saved) {
+        HARNESS_CHECK(!saved && !appendRecording(folder.lastPathComponent, @"bad.mov"));
+        HARNESS_CHECK([[NSData dataWithContentsOfURL:file] isEqual:bad]);
+        NSFileManager *fm = NSFileManager.defaultManager;
+        HARNESS_CHECK([fm removeItemAtURL:file error:nil]);
+        [b saveText:^(BOOL written) {
+            HARNESS_CHECK(!written && ![fm fileExistsAtPath:file.path]);
+            HARNESS_CHECK([fm removeItemAtURL:folder error:nil]);
+            [b viewWillDisappear:NO];
+            afterStorage(^{
+                HARNESS_CHECK(![fm fileExistsAtPath:folder.path]);
+                trimRangeMath();
+                trimBarAndPageState();
+                trimExportAndRecordings();
+            });
+        }];
+    }];
+}
+
+static void sharedMetadata(Page *a, Page *b, NSURL *folder, NSMutableDictionary *expected) {
+    UITextView *first = [a valueForKey:@"text"];
+    first.text = @"draft";
+    UITextView *second = [b valueForKey:@"text"];
+    second.text = @"latest";
+    [b saveText:^(BOOL saved) {
+        HARNESS_CHECK(saved && appendRecording(folder.lastPathComponent, @"two.mov"));
+        a.sheet.completionWithItemsHandler(nil, YES, nil, nil);
+        afterCallbackStorage(^{
+            NSDictionary *disk = readMeta(folder);
+            HARNESS_CHECK([disk[@"shared"] length] && [first.text isEqual:@"draft"]);
+            expected[@"shared"] = disk[@"shared"];
+            expected[@"recordings"] = @[@"one.mov", @"two.mov"];
+            expected[@"text"] = @"latest";
+            HARNESS_CHECK([disk isEqual:expected]);
+            [a saveText:nil];
+            [b viewWillDisappear:NO];
+            expected[@"text"] = @"draft";
+            afterStorage(^{
+                HARNESS_CHECK([readMeta(folder) isEqual:expected]);
+                brokenMetadata(b, folder);
+            });
+        });
+    }];
 }
 
 static void metadata(void) {
@@ -362,58 +530,54 @@ static void metadata(void) {
     [a viewWillDisappear:NO];
     HARNESS_CHECK(allReports().count == count);
     first.text = @"original";
-    [a saveText];
-    NSString *identifier = [a ensureReport];
-    NSURL *folder = reportFolder(identifier);
-    NSURL *file = [folder URLByAppendingPathComponent:@"report.json"];
-    Page *b = [[Page alloc] initWithReport:identifier];
-    UITextView *second = b.editor;
-    NSMutableDictionary *expected = [readMeta(folder) mutableCopy];
-    HARNESS_CHECK(expected[@"created"] && expected[@"mod"] && expected[@"spotify"] && expected[@"ios"]);
-    expected[@"unknown"] = @[@42];
-    writeMeta(folder, expected);
-    [a send];
-    HARNESS_CHECK(exported);
-    NSURL *movie = [folder URLByAppendingPathComponent:@"one.mov"];
-    HARNESS_CHECK([@"one" writeToURL:movie atomically:YES encoding:NSUTF8StringEncoding error:nil]);
-    appendRecording(identifier, @"one.mov");
-    [b recordingSaved:@"one.mov"];
-    second.text = @"newer";
-    [b saveText];
-    exported(nil);
-    HARNESS_CHECK([a.sheet.items containsObject:movie] && [a.sheet.items containsObject:@"newer"]);
-    first.text = @"draft";
-    second.text = @"latest";
-    [b saveText];
-    appendRecording(identifier, @"two.mov");
-    a.sheet.completionWithItemsHandler(nil, YES, nil, nil);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSDictionary *disk = readMeta(folder);
-        HARNESS_CHECK([disk[@"shared"] length] && [first.text isEqual:@"draft"]);
-        expected[@"shared"] = disk[@"shared"];
-        expected[@"recordings"] = @[@"one.mov", @"two.mov"];
-        expected[@"text"] = @"latest";
-        HARNESS_CHECK([disk isEqual:expected]);
-        [a saveText];
-        [b viewWillDisappear:NO];
-        expected[@"text"] = @"draft";
-        HARNESS_CHECK([readMeta(folder) isEqual:expected]);
-        NSData *bad = [@"broken" dataUsingEncoding:NSUTF8StringEncoding];
-        HARNESS_CHECK([bad writeToURL:file atomically:YES]);
-        second.text = @"ignore";
-        [b saveText];
-        appendRecording(identifier, @"bad.mov");
-        HARNESS_CHECK([[NSData dataWithContentsOfURL:file] isEqual:bad]);
-        NSFileManager *fm = NSFileManager.defaultManager;
-        HARNESS_CHECK([fm removeItemAtURL:file error:nil]);
-        [b saveText];
-        HARNESS_CHECK(![fm fileExistsAtPath:file.path]);
-        HARNESS_CHECK([fm removeItemAtURL:folder error:nil]);
-        [b viewWillDisappear:NO];
-        HARNESS_CHECK(![fm fileExistsAtPath:folder.path]);
-        trimRangeMath();
-        trimBarAndPageState();
-        trimExportAndRecordings();
+    [a saveText:^(BOOL saved) {
+        HARNESS_CHECK(saved);
+        NSString *identifier = [a ensureReport];
+        NSURL *folder = reportFolder(identifier);
+        Page *b = [[Page alloc] initWithReport:identifier];
+        UITextView *second = b.editor;
+        NSMutableDictionary *expected = [readMeta(folder) mutableCopy];
+        HARNESS_CHECK(expected[@"created"] && expected[@"mod"] && expected[@"spotify"] && expected[@"ios"]);
+        expected[@"unknown"] = @[@42];
+        HARNESS_CHECK(writeMeta(folder, expected));
+        [a send];
+        afterStorage(^{
+            HARNESS_CHECK(exported);
+            NSURL *movie = [folder URLByAppendingPathComponent:@"one.mov"];
+            HARNESS_CHECK([@"one" writeToURL:movie atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+            HARNESS_CHECK(appendRecording(identifier, @"one.mov"));
+            [b recordingSaved:@"one.mov"];
+            second.text = @"newer";
+            [b saveText:nil];
+            exported(nil);
+            afterStorage(^{
+                HARNESS_CHECK([a.sheet.items containsObject:movie] && [a.sheet.items containsObject:@"newer"]);
+                sharedMetadata(a, b, folder, expected);
+            });
+        });
+    }];
+}
+
+static void failedAttachment(void) {
+    fake = [Recorder new];
+    Page *page = [[Page alloc] initWithReport:nil];
+    [page record];
+    fake.isRecording = YES;
+    stopReportRecording();
+    [fake finish];
+    NSURL *folder = fake.output.URLByDeletingLastPathComponent;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSNumber *mode = [fm attributesOfItemAtPath:folder.path error:nil][NSFilePosixPermissions];
+    HARNESS_CHECK(mode && [fm setAttributes:@{NSFilePosixPermissions:@0500} ofItemAtPath:folder.path error:nil]);
+    lastAlert = nil;
+    afterCallbackStorage(^{
+        HARNESS_CHECK([fm setAttributes:@{NSFilePosixPermissions:mode} ofItemAtPath:folder.path error:nil]);
+        HARNESS_CHECK(!SGReportRecordingActive() && lastAlert.message.length);
+        HARNESS_CHECK([[page valueForKey:@"recordingStatus"] isEqual:lastAlert.message]);
+        HARNESS_CHECK([lastAlert.message isEqual:@"Could not save the report."]);
+        HARNESS_CHECK(!recordingsIn(readMeta(folder)).count);
+        HARNESS_CHECK([[NSString stringWithContentsOfURL:fake.output encoding:NSUTF8StringEncoding error:nil] isEqual:@"movie"]);
+        failedDraftWrite(^{ metadata(); });
     });
 }
 
@@ -425,14 +589,13 @@ static void earlyRecording(void) {
     stopReportRecording();
     stopReportRecording();
     [fake finish];
-    dispatch_async(dispatch_get_main_queue(), ^{
+    afterCallbackStorage(^{
         HARNESS_CHECK(!SGReportRecordingActive());
         HARNESS_CHECK([readMeta(fake.output.URLByDeletingLastPathComponent)[@"recordings"] isEqual:@[fake.output.lastPathComponent]]);
         fake.start(nil);
         dispatch_async(dispatch_get_main_queue(), ^{
             HARNESS_CHECK(!SGReportRecordingActive() && fake.stops == 1);
-            failedDraftWrite();
-            metadata();
+            failedAttachment();
         });
     });
 }
@@ -456,7 +619,7 @@ static void interrupted(void) {
     Completion old = fake.start;
     id<RPScreenRecorderDelegate> delegate = fake.delegate;
     [delegate screenRecorder:(RPScreenRecorder *)fake didStopRecordingWithPreviewViewController:nil error:nil];
-    dispatch_async(dispatch_get_main_queue(), ^{
+    afterCallbackStorage(^{
         HARNESS_CHECK(!SGReportRecordingActive() && !fake.stops);
         [page record];
         stopReportRecording();
@@ -465,7 +628,7 @@ static void interrupted(void) {
         dispatch_async(dispatch_get_main_queue(), ^{
             HARNESS_CHECK(SGReportRecordingActive() && !fake.stops);
             fake.start([NSError errorWithDomain:@"test" code:1 userInfo:nil]);
-            dispatch_async(dispatch_get_main_queue(), ^{
+            afterCallbackStorage(^{
                 HARNESS_CHECK(!SGReportRecordingActive() && !fake.stops);
                 [page send];
                 HARNESS_CHECK(!exported && allReports().count == count);
@@ -490,7 +653,7 @@ static void pending(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         HARNESS_CHECK(SGReportRecordingActive() && [fake.output.URLByDeletingLastPathComponent.path isEqual:folder.path]);
         [fake finish];
-        dispatch_async(dispatch_get_main_queue(), ^{
+        afterCallbackStorage(^{
             HARNESS_CHECK(!SGReportRecordingActive() && fake.stops == 1);
             HARNESS_CHECK([readMeta(folder)[@"recordings"] isEqual:@[fake.output.lastPathComponent]]);
             interrupted();

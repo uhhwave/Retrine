@@ -14,10 +14,61 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Player.h"
+#import "PlayerPan.h"
+#import <UIKit/UIGestureRecognizerSubclass.h>
 
 static NSString *const kListIdentifier = @"scrolling_npv_collection_view_accessibility_identifier";
 
 static __weak UIScrollView *sg_loggedList;
+
+// A regular-width collapse resizes the page beside the player. Both the list and
+// the overlay can start it; a sideways drag must reach neither, even briefly.
+@interface SGRPanelDrag : UIGestureRecognizer
+@end
+
+@implementation SGRPanelDrag {
+    CGPoint _start;
+}
+- (BOOL)shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+    UICollectionView *list = (id)self.view;
+    return other == list.panGestureRecognizer || SGRPlayerAncestorPan(list, other);
+}
+- (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other { return NO; }
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UIView *list = self.view;
+    if (!SGRPlayerIPadRegular(list) || SGRPlayerTwoColumns() ||
+        list.bounds.size.width >= list.window.safeAreaLayoutGuide.layoutFrame.size.width ||
+        [event touchesForGestureRecognizer:self].count != 1) {
+        self.state = UIGestureRecognizerStateFailed;
+        return;
+    }
+    _start = [touches.anyObject locationInView:nil];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    CGPoint point = [touches.anyObject locationInView:nil];
+    CGFloat dx = fabs(point.x - _start.x), dy = fabs(point.y - _start.y);
+    static const CGFloat kDirectionTravelPt = 8;
+    if (MAX(dx, dy) < kDirectionTravelPt) return;
+    self.state = dx > dy ? UIGestureRecognizerStateRecognized : UIGestureRecognizerStateFailed;
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    self.state = UIGestureRecognizerStateFailed;
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    self.state = UIGestureRecognizerStateFailed;
+}
+@end
+
+static void reservePanelDrag(UICollectionView *list) {
+    if (list.window.traitCollection.userInterfaceIdiom != UIUserInterfaceIdiomPad ||
+        ![list.accessibilityIdentifier isEqualToString:kListIdentifier]) return;
+    for (UIGestureRecognizer *gesture in list.gestureRecognizers)
+        if ([gesture isKindOfClass:SGRPanelDrag.class]) return;
+    SGRPanelDrag *drag = [SGRPanelDrag new];
+    drag.cancelsTouchesInView = NO;
+    drag.delaysTouchesEnded = NO;
+    [list addGestureRecognizer:drag];
+}
 
 @interface SGRNPVLayoutBox : NSObject
 @property (nonatomic, weak) UICollectionViewCompositionalLayout *layout;
@@ -179,6 +230,7 @@ static void holdAtTop(UIScrollView *list) {
     NSString *before = self.accessibilityIdentifier;
     %orig;
     if (![before isEqualToString:kListIdentifier] && [identifier isEqualToString:kListIdentifier]) {
+        reservePanelDrag(self);
         hideTopEdge(self);
         expandHeaderIfNeeded(self);
     }
@@ -187,6 +239,7 @@ static void holdAtTop(UIScrollView *list) {
 - (void)didMoveToWindow {
     %orig;
     if (self.window) {
+        reservePanelDrag(self);
         hideTopEdge(self);
         expandHeaderIfNeeded(self);
     }

@@ -1,4 +1,4 @@
-// Presets and headphones, the two rows under the effects' switch on the Audio effects page.
+// Presets and headphones on the Audio effects page.
 //
 //     AudioEffectsPresets.m       the built-in presets, the user's own, and the GraphicEQ line check
 //     AutoEq.m                    AutoEq's index of headphones, cached, and a headphone's GraphicEQ applied
@@ -41,6 +41,28 @@ void SGDSPApplyValues(NSDictionary<NSString *, id> *values);
 // within its range, a switch a flag): the digest of the values about to be applied equals the digest of
 // SGDSPCurrentValues() once they are, until something changes, whether or not a key was set explicitly.
 NSString *SGDSPValuesDigest(NSDictionary<NSString *, id> *values);
+
+#pragma mark - per-track presets
+
+#define SGKeyDSPTrackPresets @"spotifyglass.audioTracks"
+#define SGKeyDSPGenrePresets @"spotifyglass.audioGenres"
+#define SGKeyDSPAutoSwitch @"spotifyglass.audioAutoSwitch"
+#define SGKeyDSPTrackBaseline @"spotifyglass.audioTrackBaseline"
+#define SGDSPTrackPresetsChangedNotification @"SGDSPTrackPresetsChangedNotification"
+
+// Track entries: URI → {title, artist, preset}. Genre entries: normalized tag → preset.
+BOOL SGDSPValidPresetMap(NSDictionary *map, BOOL tracks, NSDictionary *catalog);
+NSString *SGDSPGenreTag(NSString *text);
+NSDictionary *SGDSPPlayingTrack(void);
+void SGDSPTrackChanged(NSString *uri, NSString *title, NSString *artist, NSDictionary *metadata, NSDictionary *context);
+BOOL SGDSPAutoSwitch(void);
+void SGDSPSetAutoSwitch(BOOL enabled);
+BOOL SGDSPSetTrackPreset(NSDictionary *track, id selection);
+BOOL SGDSPSetGenrePreset(NSString *genre, id selection);
+BOOL SGDSPFollowingPreset(void);
+void SGDSPLeaveTrackPreset(void);
+void SGDSPRestoreUnderlyingReverb(NSNumber *amount);
+void SGDSPReloadTrackPresets(void);
 
 #pragma mark - preset files
 

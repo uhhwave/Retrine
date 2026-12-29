@@ -12,6 +12,118 @@ static void layoutSection(UICollectionViewCell *cell) {
     [cell layoutIfNeeded];
 }
 
+@interface LikedFixtureList : UICollectionView
+@property (nonatomic) BOOL scanned;
+@property (nonatomic, strong) UICollectionViewCell *popular;
+@end
+@implementation LikedFixtureList
+- (NSArray<UICollectionViewCell *> *)visibleCells {
+    self.scanned = YES;
+    return self.popular ? @[self.popular] : @[];
+}
+@end
+
+static UICollectionViewCell *earlyLikedRow(UIView *page) {
+    LikedFixtureList *list = [[LikedFixtureList alloc] initWithFrame:CGRectMake(0, 0, 320, 64)
+                                               collectionViewLayout:[UICollectionViewFlowLayout new]];
+    [page addSubview:list];
+    UICollectionViewCell *cell = (id)box(list, _TtC12Element_List18CollectionViewCell.class, list.bounds, nil);
+    UIView *row = box(cell.contentView, UIView.class, cell.bounds, @"Components.UI.LikedSongs.Row");
+    box(row, UIButton.class, CGRectMake(12, 8, 48, 48), @"artist-avatar");
+    label(row, row.bounds, @"12 liked songs", 15, UIColor.whiteColor, nil);
+    layoutSection(cell);
+    HARNESS_CHECK(!SGRArtistLikedLabelForPage(page));
+    HARNESS_CHECK([row.subviews.firstObject isKindOfClass:UIVisualEffectView.class]);
+    return cell;
+}
+
+static void verifyLikedRow(UICollectionViewCell *cell, UIView *page, UIView *header, MockArtistPageController *root) {
+    LikedFixtureList *list = (id)cell.superview;
+    UIView *row = cell.contentView.subviews.firstObject;
+    HARNESS_CHECK([SGRArtistLikedLabelForPage(page) isEqual:@"12 liked songs"] && SGRArtistLikedRowForPage(page) == row);
+    list.popular = [[UICollectionViewCell alloc] initWithFrame:list.bounds];
+    UIView *loaded = box(list.popular.contentView, UIView.class, list.bounds, @"Components.UI.RetrievalRowElementUI_Loaded");
+    UIImageView *art = (id)box(loaded, UIImageView.class, CGRectMake(0, 0, 40, 40), nil);
+    art.image = veilRedStill();
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    id style = [prefs objectForKey:SGRKeyArtistLikedStyle], hidden = [prefs objectForKey:SGRKeyArtistHideLikedPill];
+    SGSetInt(SGRKeyArtistLikedStyle, SGRArtistLikedStylePill);
+    list.scanned = NO;
+    layoutSection(cell);
+    HARNESS_CHECK(!list.scanned);
+    UIView *avatar = SGRFindByIdentifier(row, @"artist-avatar", NULL);
+    UIView *card = row.subviews.firstObject;
+    HARNESS_CHECK([card isKindOfClass:UIVisualEffectView.class] && CGRectContainsRect(card.frame, CGRectInset(avatar.frame, -4, -4)));
+    extern NSURL *artistHarnessRoute;
+    NSURL *savedRoute = artistHarnessRoute;
+    [page bringSubviewToFront:list];
+    list.center = CGPointMake(CGRectGetMidX(page.bounds), CGRectGetMidY(page.bounds));
+    UIWindow *window = cell.window;
+    __block BOOL selected = NO;
+    UIControl *action = [UIControl new];
+    [action addAction:[UIAction actionWithHandler:^(UIAction *sender) {
+        selected = YES;
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [row addSubview:action];
+    for (NSNumber *x in @[@36, @160]) {
+        artistHarnessRoute = nil;
+        selected = NO;
+        action.enabled = YES;
+        CGPoint point = [cell convertPoint:CGPointMake(x.doubleValue, 32) toView:window];
+        UIView *target = [window hitTest:point withEvent:nil];
+        HARNESS_CHECK([target isDescendantOfView:cell] && [list touchesShouldCancelInContentView:target]);
+        HARNESS_CHECK(!target.isAccessibilityElement && target.accessibilityElementsHidden);
+        SGHarnessTap(window, point);
+        HARNESS_AWAIT(selected);
+        HARNESS_CHECK(!artistHarnessRoute);
+        action.enabled = NO;
+        selected = NO;
+        SGHarnessTap(window, point);
+        HARNESS_AWAIT([artistHarnessRoute.absoluteString isEqual:@"spotify:user:_:collection:artist:7n2wHs1TKAczGzO7Dd2rGr"]);
+        HARNESS_CHECK(!selected);
+    }
+    [action removeFromSuperview];
+    artistHarnessRoute = savedRoute;
+    list.scanned = NO;
+    SGSetInt(SGRKeyArtistLikedStyle, SGRArtistLikedStyleCovers);
+    SGSetEnabled(SGRKeyArtistHideLikedPill, YES);
+    layoutSection(cell);
+    HARNESS_CHECK(!list.scanned);
+    SGSetEnabled(SGRKeyArtistHideLikedPill, NO);
+    UICollectionViewLayoutAttributes *fit = [UICollectionViewLayoutAttributes layoutAttributesForCellWithIndexPath:discPath(0)];
+    fit.frame = cell.bounds;
+    [cell preferredLayoutAttributesFittingAttributes:fit];
+    HARNESS_CHECK(!list.scanned && !SGRArtistLikedForPage(page).covers.count);
+    layoutSection(cell);
+    HARNESS_CHECK(list.scanned && SGRArtistLikedForPage(page).covers.firstObject == art.image);
+    HARNESS_CHECK(CGRectContainsRect(row.subviews.firstObject.frame, CGRectInset(avatar.frame, -4, -4)));
+    list.scanned = NO;
+    layoutSection(cell);
+    HARNESS_CHECK(!list.scanned);
+    SGSetInt(SGRKeyArtistLikedStyle, SGRArtistLikedStyleHeader);
+    layoutSection(cell);
+    HARNESS_CHECK(!list.scanned && !SGRArtistLikedForPage(page).covers.count);
+    UIView *more = SGRFindByIdentifier(header, @"Components.UI.ContextMenuButton*", NULL);
+    NSString *identifier = more.accessibilityIdentifier;
+    NSURL *original = root.fixtureURI;
+    root.fixtureURI = [NSURL URLWithString:@"spotify:artist:1Xyo4u8uXC1ZmMpatF05PJ"];
+    more.accessibilityIdentifier = @"Components.UI.ContextMenuButton-1Xyo4u8uXC1ZmMpatF05PJ";
+    HARNESS_CHECK(!SGRArtistLikedLabelForPage(page) && !SGRArtistLikedRowForPage(page));
+    [header setNeedsLayout];
+    [header layoutIfNeeded];
+    layoutSection(cell);
+    HARNESS_CHECK(!SGRArtistLikedLabelForPage(page) && !SGRArtistLikedRowForPage(page));
+    [list removeFromSuperview];
+    [prefs setObject:style forKey:SGRKeyArtistLikedStyle];
+    [prefs setObject:hidden forKey:SGRKeyArtistHideLikedPill];
+    SGPrefsChanged();
+    more.accessibilityIdentifier = identifier;
+    root.fixtureURI = original;
+    [header setNeedsLayout];
+    [header layoutIfNeeded];
+    HARNESS_CHECK(!SGRArtistLikedLabelForPage(page));
+}
+
 static CGFloat sectionLinear(CGFloat value) {
     return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4);
 }

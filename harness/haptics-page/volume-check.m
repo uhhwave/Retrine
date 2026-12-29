@@ -43,15 +43,15 @@ int main(void) {
         SGInstallVolumeFeedback(slider);
         slider.value = 0.5;
         [slider sendActionsForControlEvents:UIControlEventTouchDown];
-        move(slider, 0.563);
-        move(slider, 0.562);
-        move(slider, 0.57);
+        move(slider, 0.602);
+        move(slider, 0.598);
+        move(slider, 0.61);
         move(slider, 1);
         move(slider, 1);
         move(slider, 0);
         move(slider, 0);
         [slider sendActionsForControlEvents:UIControlEventTouchUpInside];
-        if (!expect(@[@"impact:0.70", @"tick", @"impact:0.60", @"impact:0.60", @"impact:0.80"])) return 1;
+        if (!expect(@[@"impact:0.70", @"tick", @"impact:1.00", @"impact:0.60", @"impact:0.80"])) return 1;
         // Passing directly from max to zero still reaches a different end, and must tap there too.
         [taps removeAllObjects];
         slider.value = 0.1;
@@ -71,11 +71,11 @@ int main(void) {
         strength = 0.5;
         slider.value = 0.5;
         [slider sendActionsForControlEvents:UIControlEventTouchDown];
-        move(slider, 0.57);
+        move(slider, 0.61);
         move(slider, 1);
         [slider sendActionsForControlEvents:UIControlEventTouchCancel];
         move(slider, 0);
-        if (!expect(@[@"impact:0.35", @"impact:0.25", @"impact:0.30"])) return 1;
+        if (!expect(@[@"impact:0.35", @"impact:0.25", @"impact:0.50"])) return 1;
         NSLog(@"PASS volume detents, endpoints, Controls off, strength and cancellation");
     }
     return 0;

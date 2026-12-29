@@ -125,12 +125,16 @@ NSArray<NSURL *> *SGSingModelURLs(void) {
 NSURL *SGSingModelURL(void) { return SGSingModelURLs().firstObject; }
 
 NSString *SGSingModelIdentity(NSArray<NSURL *> *urls) {
-    static NSArray<NSURL *> *last;
-    static NSString *identity;
+    // Combined asks for its own and for its voice model's by turns.
+    static NSMutableDictionary<NSArray<NSURL *> *, NSString *> *known;
     static NSUInteger generation;
     if (!urls.count) return nil;
     SGModelStore *store = SGSingModels();
-    if (generation == store.generation && [urls isEqual:last]) return identity;
+    if (generation != store.generation) {
+        generation = store.generation;
+        known = nil;
+    }
+    if (known[urls]) return known[urls];
     NSMutableArray *names = [NSMutableArray array];
     for (NSURL *url in urls) {
         NSString *name = nil;
@@ -146,9 +150,8 @@ NSString *SGSingModelIdentity(NSArray<NSURL *> *urls) {
         }
         [names addObject:name];
     }
-    last = [urls copy];
-    generation = store.generation;
-    return identity = [names componentsJoinedByString:@"+"];
+    if (!known) known = [NSMutableDictionary dictionary];
+    return known[[urls copy]] = [names componentsJoinedByString:@"+"];
 }
 
 double SGSingModelProgress(void) { return SGSingModels().progress; }

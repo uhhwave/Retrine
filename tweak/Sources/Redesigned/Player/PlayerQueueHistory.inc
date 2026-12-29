@@ -105,6 +105,8 @@ static NSUInteger lastIndexOf(NSArray<SPTPlayerTrack *> *tracks, SPTPlayerTrack 
     if (state != SGPlayerState() || _reordering) return;
     id source = SGPublishedPlayer();
     if (dj != _djOwned || _reportPlayer != source) {
+        [self resetSwipe];
+        _lastQueueWritable = NO;
         _pendingMove = nil;
         _reportPlayer = source;
         _djOwned = dj;

@@ -5,11 +5,11 @@
 
 // The keys of a preset and of the tab handed back.
 extern NSString *const SGTabTitle;     // NSString
-extern NSString *const SGTabURI;       // NSString, a spotify: URI
+extern NSString *const SGTabURI;       // NSString, a Spotify page or Retrine action
 extern NSString *const SGTabIcon;      // NSString, an Encore glyph or an SF Symbol
 extern NSString *const SGTabIconSet;   // SGTabIconSetSymbols (TabIcons.h) for an SF Symbol, absent for Encore
 
-// `presets` carry Encore icons; those Spotify's router has nowhere to send are left out. `add` is given
+// Presets without a route are left out. `add` is given
 // the tab when Add is tapped, then the sheet goes; Cancel hands back nothing.
 void SGPresentAddTabSheet(UIViewController *owner, NSArray<NSDictionary *> *presets, void (^add)(NSDictionary *tab));
 // The same sheet as Edit Tab, over `tab` (the keys above): Save hands the tab back as it now is, and a Remove

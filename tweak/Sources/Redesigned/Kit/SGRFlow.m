@@ -1,3 +1,4 @@
+#import "Core/SGPrefs.h"
 #import "SGRFlow.h"
 
 enum { kDiscs = 5 };
@@ -32,7 +33,7 @@ static const CGFloat kShadeFrom = 0.45, kShadeBottom = 0.35;
 // frame anything else asked for: 21% of an iPhone 13 Pro's GPU with the player open and 34% under the lyrics page at
 // 120 Hz, against 1.4% held still. A disc's edge is some 180 pt wide and passes at about 20 pt a second, so a step this
 // long changes a pixel by a level or two of 255, and half a pixel to a point is far finer than anything in it.
-static const NSTimeInterval kStepsPerSecond = 15;
+static const NSTimeInterval kStepsPerSecond = 15, kSmoothStepsPerSecond = 30;
 static const CGFloat kDrawScale = 0.5;
 
 static NSDictionary *noActions(void) {
@@ -190,9 +191,10 @@ static BOOL readRGB(CGColorRef color, CGFloat rgb[3]) {
 - (void)start {
     if (self.bounds.size.width < 1 || _steps) return;
     _since = CACurrentMediaTime();
+    NSTimeInterval rate = SGFlag(SGRKeyFlowSmooth, NO) ? kSmoothStepsPerSecond : kStepsPerSecond;
     __weak SGRFlowLayer *weakSelf = self;
-    _steps = [NSTimer timerWithTimeInterval:1 / kStepsPerSecond repeats:YES block:^(NSTimer *timer) { [weakSelf step]; }];
-    _steps.tolerance = 0.2 / kStepsPerSecond;
+    _steps = [NSTimer timerWithTimeInterval:1 / rate repeats:YES block:^(NSTimer *timer) { [weakSelf step]; }];
+    _steps.tolerance = 0.2 / rate;
     // Common modes: the lyrics page scrolls over it.
     [NSRunLoop.mainRunLoop addTimer:_steps forMode:NSRunLoopCommonModes];
     [self step];

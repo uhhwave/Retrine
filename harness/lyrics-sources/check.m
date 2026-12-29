@@ -66,6 +66,7 @@ NSURL *SGLyricsURL(NSString *base, NSDictionary<NSString *, NSString *> *query) 
 BOOL SGLocalFileIs(NSString *uri) { return NO; }
 NSDictionary<NSString *, id> *SGLocalFileInfo(NSString *uri) { return nil; }
 static id (^sg_answer)(NSURL *url, id body);
+static NSTimeInterval (^sg_takes)(NSURL *url);
 void SGLyricsGetJSON(NSURL *url, NSDictionary *headers, void (^done)(id root)) {
     CHECK(![url.host isEqualToString:@"lrclib.net"]); // LRCLIB must use the bounded transport.
     done(sg_answer(url, nil));
@@ -105,17 +106,27 @@ static NSUInteger sg_sourceRequests;
 void SGLyricsSourceRequest(NSURL *url, NSDictionary *headers, NSData *body, void (^done)(NSData *, NSInteger)) {
     CHECK(NSThread.isMainThread);
     sg_sourceRequests++;
-    NSInteger status = 200;
-    id answer;
-    if ([url.host isEqualToString:@"lrclib.net"]) {
-        CHECK([headers[@"User-Agent"] hasPrefix:@"Retrine "] && !body);
-        answer = sg_answer(url, nil);
-        if (!answer && [url.path isEqual:@"/api/get"]) status = 404;
-    } else answer = sg_sourceAnswer(url, headers, body, &status);
-    NSData *data = [answer isKindOfClass:NSData.class] ? answer :
-        [answer isKindOfClass:NSString.class] ? [answer dataUsingEncoding:NSUTF8StringEncoding] :
-        answer ? [NSJSONSerialization dataWithJSONObject:answer options:NSJSONWritingFragmentsAllowed error:nil] : nil;
-    done(data, status);
+    void (^respond)(void) = ^{
+        NSInteger status = 200;
+        id answer;
+        if ([url.host isEqualToString:@"lrclib.net"]) {
+            CHECK([headers[@"User-Agent"] hasPrefix:@"Retrine "] && !body);
+            answer = sg_answer(url, nil);
+            if (!answer && [url.path isEqual:@"/api/get"]) status = 404;
+        } else answer = sg_sourceAnswer(url, headers, body, &status);
+        NSData *data = [answer isKindOfClass:NSData.class] ? answer :
+            [answer isKindOfClass:NSString.class] ? [answer dataUsingEncoding:NSUTF8StringEncoding] :
+            answer ? [NSJSONSerialization dataWithJSONObject:answer options:NSJSONWritingFragmentsAllowed error:nil] : nil;
+        done(data, status);
+    };
+    if (sg_takes && [url.host isEqualToString:@"lrclib.net"]) {
+        NSTimeInterval wait = sg_takes(url);
+        if (wait > 0) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), respond);
+            return;
+        }
+    }
+    respond();
 }
 void SGLyricsSourceRequestIn(SGLyricsRequestContext *context, NSURL *url, NSDictionary *headers, NSData *body, void (^done)(NSData *, NSInteger)) {
     SGLyricsSourceRequest(url, headers, body, ^(NSData *data, NSInteger status) {
@@ -268,6 +279,150 @@ static void checkReadingAndSearch(void) {
     SGLyricsResult *got = awaitReply(^(void (^done)(id)) { SGLrcLibGetID(@2, done); }, nil);
     CHECK(got.karaokeLines.count == 1 && [got.provider isEqualToString:@"LRCLIB"]);
     printf("LRCLIB: bounded transport, 100-record input/20-result output, 256 KiB/4000-line caps, ranking and pinned lookup passed\n");
+}
+
+static SGLyricsResult *lrclibAnswer(SGLyricsQuery *query, BOOL *answeredAtOnce);
+
+static NSDictionary *lrclibCopy(NSInteger number, NSInteger seconds, NSString *text, BOOL words) {
+    NSMutableString *lrc = [NSMutableString string], *file = [NSMutableString stringWithString:@"version: '1.0'\nlines:\n"];
+    NSInteger ms = 1000;
+    for (NSString *row in [text componentsSeparatedByString:@"\n"]) {
+        [lrc appendFormat:@"[00:%02ld.00]%@\n", (long)ms / 1000, row];
+        [file appendFormat:@"- text: %@\n  start_ms: %ld\n  end_ms: %ld\n  words:\n", row, (long)ms, (long)ms + 1000];
+        NSArray<NSString *> *each = [row componentsSeparatedByString:@" "];
+        for (NSUInteger i = 0; i < each.count; i++) {
+            [file appendFormat:@"  - text: '%@%@'\n    start_ms: %ld\n    end_ms: %ld\n", each[i], i + 1 < each.count ? @" " : @"", (long)(ms + 100 * i), (long)(ms + 100 * i + 100)];
+        }
+        ms += 1000;
+    }
+    NSMutableDictionary *copy = [@{@"id": @(number), @"trackName": @"a", @"artistName": @"b", @"duration": @(seconds), @"plainLyrics": text, @"syncedLyrics": lrc} mutableCopy];
+    if (words) [copy addEntriesFromDictionary:@{@"hasWordSync": @YES, @"lyricsfile": file}];
+    return copy;
+}
+
+static NSString *queryParam(NSURL *url, NSString *name) {
+    for (NSURLQueryItem *item in [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems)
+        if ([item.name isEqualToString:name]) return item.value;
+    return nil;
+}
+
+static void checkLrcLibCopies(void) {
+    SGLyricsQuery *query = [SGLyricsQuery new];
+    query.trackID = @"4uLU6hMCjMI75M1A2tKUQC";
+    query.title = @"a";
+    query.artist = @"b";
+    query.album = @"c";
+    query.seconds = 200;
+    __block NSDictionary *exact = nil;
+    __block NSArray *all = nil, *named = nil;
+    NSMutableArray<NSString *> *asked = [NSMutableArray array];
+    sg_answer = ^id(NSURL *url, id body) {
+        NSString *kind = [url.path hasSuffix:@"/get"] ? @"get" : queryParam(url, @"q") ? @"all" : queryParam(url, @"album_name") ? @"album" : @"names";
+        [asked addObject:kind];
+        return [kind isEqualToString:@"get"] ? exact : [kind isEqualToString:@"names"] ? named : all;
+    };
+    NSMutableArray<SGLyricsResult *> *early = [NSMutableArray array];
+    query.soFar = ^(SGLyricsResult *result) { [early addObject:result]; };
+    SGLyricsResult *(^answer)(NSString *) = ^SGLyricsResult *(NSString *requests) {
+        [asked removeAllObjects];
+        [early removeAllObjects];
+        query.requestContext = [SGLyricsRequestContext new];
+        SGLyricsResult *got = lrclibAnswer(query, nil);
+        NSString *made = [asked componentsJoinedByString:@" "];
+        if (![made isEqualToString:requests]) fprintf(stderr, "lrclib asked '%s', expected '%s' (wordTimed=%d)\n", made.UTF8String, requests.UTF8String, got.wordTimed);
+        CHECK([made isEqualToString:requests]);
+        return got;
+    };
+    NSString *(^first)(SGLyricsResult *) = ^NSString *(SGLyricsResult *result) { return SGKaraokeLineText(result.karaokeLines.firstObject); };
+
+    NSString *text = @"we lit the lamp\nby the old door";
+    NSDictionary *line = lrclibCopy(1, 200, text, NO), *word = lrclibCopy(2, 201, text, YES);
+    exact = line;
+    all = named = @[word];
+    query.preferWords = NO;
+    CHECK(!answer(@"get").wordTimed && !early.count);
+    query.preferWords = YES;
+    CHECK(answer(@"get all").wordTimed && early.count == 1 && early[0].synced && !early[0].wordTimed);
+    all = @[line];
+    CHECK(answer(@"get all names").wordTimed);
+    named = @[];
+    SGLyricsResult *got = answer(@"get all names");
+    CHECK(got.synced && !got.wordTimed);
+    exact = word;
+    CHECK(answer(@"get").wordTimed && !early.count);
+    exact = @{@"id": @1, @"duration": @200, @"instrumental": @YES};
+    CHECK(answer(@"get").instrumental);
+    query.album = nil;
+    exact = line;
+    all = nil;
+    named = @[word];
+    CHECK(answer(@"get names").wordTimed);
+    query.album = @"c";
+
+    query.preferWords = NO;
+    exact = nil;
+    NSString *longer = @"we lit the big green lamp\nby the old brown door";
+    all = @[lrclibCopy(3, 200, longer, NO), lrclibCopy(4, 200, text, NO), lrclibCopy(5, 200, @"We lit the lamp,\nby the old door!", NO)];
+    CHECK([first(answer(@"get album")).lowercaseString hasPrefix:@"we lit the lamp"]);
+    all = @[lrclibCopy(3, 200, longer, NO), lrclibCopy(4, 202, text, NO), lrclibCopy(5, 202, text, NO)];
+    CHECK([first(answer(@"get album")) hasPrefix:@"we lit the big"]);
+    all = @[lrclibCopy(6, 200, @"we l** the lamp\nby the old door", NO), lrclibCopy(7, 200, @"we l** the lamp\nby the old door", NO), lrclibCopy(4, 202, text, NO)];
+    CHECK([first(answer(@"get album")) isEqualToString:@"we lit the lamp"]);
+
+    NSString *song = @"the lamp is on the table and the night is long and cold\nyou walk along the river with a letter in your hand\nand all the windows of the town are dark until the dawn\n"
+        "the bells are ringing for the boats that never left the shore\nI hear the rain is falling on the roofs above the square\nand you are counting every light that you have ever seen";
+    NSString *near = [song stringByReplacingOccurrencesOfString:@"the town" withString:@"this place"];
+    NSString *other = @"and you can have the summer in a bottle of the sea\nthe drums are on the mountain and the wolves are all in love\nyou said the train is never on the track that I have made\n"
+        "the garden has a secret and the garden has a gate\nI know that all your brothers are in trouble with the king\nand on the other side of it the gold is in the well";
+    query.preferWords = YES;
+    exact = lrclibCopy(8, 200, song, NO);
+    all = @[exact, lrclibCopy(9, 200, song, NO), lrclibCopy(10, 200, near, YES)];
+    got = answer(@"get all");
+    CHECK(got.wordTimed && [SGKaraokeLineText(got.karaokeLines[2]) containsString:@"this place"]);
+    all = @[exact, lrclibCopy(9, 200, song, NO), lrclibCopy(11, 200, other, YES)];
+    named = @[];
+    got = answer(@"get all names");
+    CHECK(!got.wordTimed && [first(got) hasPrefix:@"the lamp is on"]);
+    all = named = @[lrclibCopy(11, 200, other, YES)];
+    got = answer(@"get all names");
+    CHECK(!got.wordTimed && [first(got) hasPrefix:@"the lamp is on"]);
+
+    exact = word;
+    all = @[word];
+    sg_takes = ^NSTimeInterval(NSURL *url) { return [url.path hasSuffix:@"/get"] ? 2.6 : 0.05; };
+    NSDate *from = NSDate.date;
+    CHECK(answer(@"all").wordTimed && -from.timeIntervalSinceNow > 1.9 && -from.timeIntervalSinceNow < 2.6);
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.8]];
+    CHECK([asked.lastObject isEqualToString:@"get"] && !early.count);
+    sg_takes = nil;
+    // Cancelling an in-flight lookup must release the query, parent context, and done/soFar captures.
+    __weak id weakQuery = nil, weakParent = nil, weakDoneToken = nil, weakSoFarToken = nil;
+    __block BOOL cancelledDelivered = NO;
+    @autoreleasepool {
+        SGLyricsQuery *cancelQuery = [SGLyricsQuery new];
+        cancelQuery.trackID = @"4uLU6hMCjMI75M1A2tKUQC";
+        cancelQuery.title = @"a";
+        cancelQuery.artist = @"b";
+        cancelQuery.album = @"c";
+        cancelQuery.seconds = 200;
+        cancelQuery.preferWords = YES;
+        SGLyricsRequestContext *cancelParent = [SGLyricsRequestContext new];
+        cancelQuery.requestContext = cancelParent;
+        NSObject *doneToken = [NSObject new], *soFarToken = [NSObject new];
+        cancelQuery.soFar = ^(SGLyricsResult *result) { (void)soFarToken; };
+        weakQuery = cancelQuery;
+        weakParent = cancelParent;
+        weakDoneToken = doneToken;
+        weakSoFarToken = soFarToken;
+        sg_takes = ^NSTimeInterval(NSURL *url) { return 0.02; };
+        SGLrcLibAsk(cancelQuery, ^(SGLyricsResult *result) { (void)doneToken; cancelledDelivered = YES; });
+        [cancelParent cancelRequests];
+    }
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.06]];
+    sg_takes = nil;
+    CHECK(!cancelledDelivered && !weakQuery && !weakParent && !weakDoneToken && !weakSoFarToken);
+    query.preferWords = NO;
+    printf("LRCLIB copies: word search, consensus ranking, other-song guard and head start passed\n");
 }
 
 // LRCLIB decodes and builds every result off main and answers back on it, so this runs the main queue
@@ -960,12 +1115,20 @@ static void checkTTMLRoles(void) {
         "<span ttm:role='x-roman'><span>ROMAN</span></span>!</span></p></tt>").firstObject;
     CHECK([SGKaraokeLineText(line) isEqual:@"Hello world!"] && line.words.count == 1);
     CHECK([SGKaraokeLineText(line.backing) isEqual:@"Oh yeah!"] && line.backing.words.count == 1);
+
+    SGKaraokeLine *nested = SGTTMLLines(@"<tt><p begin='1' end='5'>"
+        "<span begin='1' end='2'>le<span role='x-bg'><span begin='1' end='2'>echo</span>"
+        "<span> back<span role='x-roman'>hidden</span></span></span>ad</span>"
+        "<span> and <span>more</span><span role='x-translation'><span>hidden</span></span> </span>"
+        "<span begin='4' end='5'>again</span></p></tt>").firstObject;
+    CHECK([SGKaraokeLineText(nested) isEqual:@"lead and more again"]);
+    CHECK([SGKaraokeLineText(nested.backing) isEqual:@"echo back"]);
 }
 
 static void checkTTMLVariants(void) {
     SGKaraokeLine *spread = SGTTMLLines(@"<tt><p begin='1' end='5'><span begin='1' end='2'>red</span>, one two "
         "<span begin='4' end='4.5'>boat</span> three<span>x</span></p></tt>").firstObject;
-    CHECK([SGKaraokeLineText(spread) isEqual:@"red, one two boat three"]);
+    CHECK([SGKaraokeLineText(spread) isEqual:@"red, one two boat threex"]);
     CHECK(spread.words.count == 5 && spread.words[1].start == 2000 && spread.words[1].end == 3000 &&
         spread.words[2].end == 4000 && spread.words[4].start == 4500 && spread.words[4].end == 5000);
     SGKaraokeLine *backing = SGTTMLLines(@"<tt><p begin='1' end='5'>red<span role='x-bg' begin='3' end='4'>(ooh)</span></p></tt>").firstObject;
@@ -1133,6 +1296,17 @@ static void checkMalformedTiming(void) {
     for (NSUInteger i = 0; i < 20000; i++) [repeated appendString:@"[00:00]"];
     [repeated appendString:@"Hi"];
     CHECK(!SGLyricsLRCResult(repeated));
+    NSString *stamps = [@"" stringByPaddingToLength:7 * 150 withString:@"[00:01]" startingAtIndex:0];
+    NSString *verse = [@"" stringByPaddingToLength:1024 withString:@"日" startingAtIndex:0];
+    NSString *row = [stamps stringByAppendingString:verse];
+    NSString *expanded = [NSString stringWithFormat:@"%@\n%@", row, row];
+    CHECK(!SGLyricsLRCResult(expanded) && !SGLyricsStrictLRCResult(expanded));
+    NSString *oversized = [@"" stringByPaddingToLength:8192 withString:@"日" startingAtIndex:0];
+    CHECK(!SGLyricsLRCResult([@"[00:01]" stringByAppendingString:oversized]));
+    CHECK(!SGKaraokeEstimatedLines(@[@0], @[oversized]));
+    SGLyricsResult *chorus = SGLyricsLRCResult(@"[00:01][00:03]日本");
+    CHECK(chorus.karaokeLines.count == 2 && chorus.karaokeLines.lastObject.words.count == 2);
+    CHECK([SGKaraokeLineText(chorus.karaokeLines.lastObject) isEqual:@"日本"]);
     // The one stamp and its conversion to milliseconds the two LRC parsers share (LyricsSources.h): a
     // fraction of no digit, of one (tenths), of two (hundredths) and of three (thousandths).
     for (NSArray *each in @[@[@"[01:02]", @62000], @[@"[01:02.3]", @62300], @[@"[01:02.35]", @62350],
@@ -1969,6 +2143,7 @@ int main(int argc, char **argv) {
                   @{@"id": @5, @"trackName": @"a", @"artistName": @"b", @"syncedLyrics": @"", @"plainLyrics": @"y\nz"}];
         got = lrclibAnswer(query, nil);
         CHECK(got && !got.synced);
+        checkLrcLibCopies();
 
         for (int i = 1; i < argc; i++) checkLive(@(argv[i]));
         printf("lyrics-sources: all checks passed\n");

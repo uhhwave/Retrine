@@ -89,16 +89,26 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
 @property (nonatomic, strong) NSURL *staged, *resume;
 @property (nonatomic, strong) NSURLSessionDownloadTask *task;
 @property (nonatomic) long long received;
-@property (nonatomic) BOOL here, resumed, restart;
+@property (nonatomic) BOOL here, resumed, restart, verified;
 @property (nonatomic) int attempts;
 @property (nonatomic, copy) NSString *error;
+- (BOOL)matchesTask:(NSURLSessionTask *)task restoring:(BOOL)restoring;
 @end
 @implementation SGModelPiece
+- (BOOL)matchesTask:(NSURLSessionTask *)task restoring:(BOOL)restoring {
+    if (_here) return NO;
+    if (!_task && restoring) {
+        _task = (NSURLSessionDownloadTask *)task;
+        _resumed = YES;
+    }
+    return _task && _task.taskIdentifier == task.taskIdentifier;
+}
 @end
 
 @interface SGModelSession : NSObject <NSURLSessionDownloadDelegate>
 @property (nonatomic, weak) SGModelStore *store;
 @property (nonatomic, strong) NSURLSession *session;
+@property (nonatomic, strong) dispatch_group_t recovery;
 @property (nonatomic, copy) void (^eventsDone)(void);
 @end
 
@@ -155,6 +165,7 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
         NSError *error;
         if (![files moveItemAtURL:location toURL:piece.staged error:&error])
             piece.error = [NSString stringWithFormat:SGL(@"settings.dj.model.keep_error", @"%@ could not be kept (%@)"), file.path, error.localizedDescription];
+        else piece.verified = YES;
     });
 }
 
@@ -166,7 +177,7 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
     dispatch_async(dispatch_get_main_queue(), ^{
         void (^done)(void) = self.eventsDone;
         self.eventsDone = nil;
-        if (done) done();
+        if (done) dispatch_group_notify(self.recovery, dispatch_get_main_queue(), done);
     });
 }
 @end
@@ -174,7 +185,7 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
 @implementation SGModelStore {
     const SGModelFiles *_models;
     NSString *_key, *_error, *_repo;
-    NSMutableArray<NSNumber *> *_removals;
+    NSMutableDictionary<NSURL *, SGModelPiece *> *_cancelling;
     NSArray<NSURL *> *_urls;
     NSArray<NSNumber *> *_missing;
     NSMutableSet<NSURL *> *_devTold;
@@ -199,8 +210,7 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
     _key = [key copy];
     _folder = [SGDataRoot(NSApplicationSupportDirectory) URLByAppendingPathComponent:folder isDirectory:YES];
     if (!_folder) return nil;
-    _removals = [NSMutableArray array];
-    for (NSInteger i = 0; i < count; i++) [_removals addObject:@0];
+    _cancelling = [NSMutableDictionary dictionary];
     _knownModel = NSNotFound;
     _cellularModel = NSNotFound;
     _devTold = [NSMutableSet set];
@@ -362,6 +372,7 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
     NSOperationQueue *queue = [NSOperationQueue new];
     queue.maxConcurrentOperationCount = 1;
     SGModelSession *session = _sessions[cellular] = [SGModelSession new];
+    session.recovery = dispatch_group_create();
     session.store = self;
     session.session = [NSURLSession sessionWithConfiguration:config delegate:session delegateQueue:queue];
     return session;
@@ -395,12 +406,7 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
 
 - (SGModelPiece *)pieceFor:(NSURLSessionTask *)task {
     SGModelPiece *piece = _pieces[task.taskDescription];
-    if (!piece || piece.here) return nil;
-    if (!piece.task && _restoring) {
-        piece.task = (NSURLSessionDownloadTask *)task;
-        piece.resumed = YES;
-    }
-    return piece.task && piece.task.taskIdentifier == task.taskIdentifier ? piece : nil;
+    return [piece matchesTask:task restoring:_restoring] ? piece : nil;
 }
 
 - (long long)bytesInModel:(NSInteger)model {
@@ -412,10 +418,9 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
 - (void)report {
     if (!_running) return;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    double progress = (double)[self bytesInModel:NSNotFound] / _runBytes;
-    if (now - _reported < 0.25 && progress < 1) return;
+    _progressNow = (double)[self bytesInModel:NSNotFound] / _runBytes;
+    if (now - _reported < 0.25 && _progressNow < 1) return;
     _reported = now;
-    _progressNow = progress;
     [self announce];
 }
 
@@ -456,6 +461,43 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
     [self announce];
 }
 
+- (void)accept:(SGModelPiece *)piece {
+    piece.here = YES;
+    piece.received = piece.file.size;
+    NSString *run = _runID;
+    [self report];
+    if (_runID == run) [self installIfReady:piece.model];
+}
+
+- (void)request:(SGModelPiece *)piece {
+    NSData *resume = [NSData dataWithContentsOfURL:piece.resume];
+    [NSFileManager.defaultManager removeItemAtURL:piece.resume error:nil];
+    [self ask:piece resumeData:resume];
+}
+
+- (void)recoverOrRequest:(SGModelPiece *)piece {
+    if (sizeOf(piece.staged) != piece.file.size) {
+        [self request:piece];
+        return;
+    }
+    NSString *run = _runID;
+    dispatch_group_t recovery = _running.recovery;
+    dispatch_group_enter(recovery);
+    [_running.session.delegateQueue addOperationWithBlock:^{
+        BOOL valid = [sha256Of(piece.staged) isEqualToString:@(piece.file.sha256)];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_runID == run) {
+                if (valid) [self accept:piece];
+                else {
+                    [NSFileManager.defaultManager removeItemAtURL:piece.staged error:nil];
+                    [self request:piece];
+                }
+            }
+            dispatch_group_leave(recovery);
+        });
+    }];
+}
+
 - (void)completed:(NSURLSessionTask *)task error:(NSError *)error {
     SGModelPiece *piece = [self pieceFor:task];
     if (!piece) return;
@@ -469,11 +511,8 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
         _error = piece.error;
         [self cancel];
     } else if (!error && sizeOf(piece.staged) == piece.file.size) {
-        piece.here = YES;
-        piece.received = piece.file.size;
-        NSString *run = _runID;
-        [self report];
-        if (_runID == run) [self installIfReady:piece.model];
+        if (piece.verified) [self accept:piece];
+        else [self recoverOrRequest:piece];
     } else {
         NSData *resume = error.userInfo[NSURLSessionDownloadTaskResumeData];
         if (++piece.attempts <= kRetries) [self ask:piece resumeData:resume];
@@ -488,13 +527,39 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
 - (void)requestMissing:(NSArray<NSNumber *> *)models {
     NSString *run = _runID;
     for (SGModelPiece *piece in _pieces.allValues) {
-        if (piece.here || piece.task) continue;
-        NSData *resume = [NSData dataWithContentsOfURL:piece.resume];
-        [NSFileManager.defaultManager removeItemAtURL:piece.resume error:nil];
-        [self ask:piece resumeData:resume];
+        if (piece.here || piece.task || _cancelling[piece.resume]) continue;
+        [self recoverOrRequest:piece];
     }
     [self report];
     for (NSNumber *model in models) if (_runID == run) [self installIfReady:model.integerValue];
+}
+
+- (void)finishCancellation:(SGModelPiece *)piece data:(NSData *)data {
+    if (_cancelling[piece.resume] != piece) return;
+    [_cancelling removeObjectForKey:piece.resume];
+    if ([self isComplete:piece.model]) return;
+    if (data) [data writeToURL:piece.resume atomically:YES];
+    SGModelPiece *next = _pieces[[_runID stringByAppendingString:piece.name]];
+    if (next && !next.here && !next.task && !_restoring) [self recoverOrRequest:next];
+}
+
+- (void)cancelPiece:(SGModelPiece *)piece recovery:(dispatch_group_t)recovery {
+    NSURLSessionDownloadTask *task = piece.task;
+    if (!task || task.state == NSURLSessionTaskStateCompleted) {
+        [self finishCancellation:piece data:nil];
+        return;
+    }
+    if (_cancelling[piece.resume] != piece) {
+        [task cancel];
+        return;
+    }
+    dispatch_group_enter(recovery);
+    [task cancelByProducingResumeData:^(NSData *data) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self finishCancellation:piece data:data];
+            dispatch_group_leave(recovery);
+        });
+    }];
 }
 
 - (void)start:(NSArray<NSNumber *> *)models restoring:(NSString *)identifier {
@@ -517,8 +582,6 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
             piece.name = [NSString stringWithFormat:@"%@/%@", model->folder, piece.file.path];
             piece.staged = [stage URLByAppendingPathComponent:piece.file.path];
             piece.resume = [self resumeFile:i of:model];
-            piece.here = sizeOf(piece.staged) == piece.file.size;
-            piece.received = piece.here ? piece.file.size : 0;
             _pieces[[_runID stringByAppendingString:piece.name]] = piece;
         }
     }
@@ -535,25 +598,33 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
     _running = [self sessionOverCellular:self.overCellular];
     [self watchNetwork];
     NSString *run = _runID;
-    [self announce];
-    if (_runID != run) return;
     if (!_restoring) {
-        [self requestMissing:models];
+        [self announce];
+        if (_runID == run) [self requestMissing:models];
         return;
     }
+    NSDictionary<NSString *, SGModelPiece *> *restored = _pieces;
+    dispatch_group_t recovery = _running.recovery;
+    dispatch_group_enter(recovery);
     [_running.session getAllTasksWithCompletionHandler:^(NSArray<NSURLSessionTask *> *tasks) {
         dispatch_async(dispatch_get_main_queue(), ^{
             for (NSURLSessionTask *task in tasks) {
                 if (![task.taskDescription hasPrefix:run]) continue;
-                SGModelPiece *piece = [self pieceFor:task];
-                if (!piece) [task cancel];
+                SGModelPiece *piece = restored[task.taskDescription];
+                if (![piece matchesTask:task restoring:YES]) [task cancel];
                 else piece.received = MIN(task.countOfBytesReceived, piece.file.size);
             }
-            if (self->_runID != run) return;
-            self->_restoring = NO;
-            [self requestMissing:models];
+            if (self->_runID == run) {
+                self->_restoring = NO;
+                [self requestMissing:models];
+            } else {
+                for (SGModelPiece *piece in restored.allValues)
+                    if (!piece.here) [self cancelPiece:piece recovery:recovery];
+            }
+            dispatch_group_leave(recovery);
         });
     }];
+    [self announce];
 }
 
 - (void)carryOn {
@@ -599,25 +670,17 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
     if (self.overCellular) return;
     NSInteger model = self.chosen;
     [self cancel];
-    NSUInteger generation = _generation;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (self.generation != generation || self.chosen != model || self.downloading) return;
-        self->_cellularModel = model;
-        [self download];
-    });
+    if (self.chosen != model || self.downloading) return;
+    _cellularModel = model;
+    [self download];
 }
 
 - (void)cancel {
     for (SGModelPiece *piece in _pieces.allValues) {
-        NSURLSessionDownloadTask *task = piece.task;
-        if (!task || piece.here || task.state == NSURLSessionTaskStateCompleted) continue;
-        NSNumber *removals = _removals[piece.model];
-        [task cancelByProducingResumeData:^(NSData *data) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (data && [self->_removals[piece.model] isEqual:removals] && ![self isComplete:piece.model])
-                    [data writeToURL:piece.resume atomically:YES];
-            });
-        }];
+        if (piece.here || (!_restoring && (!piece.task || piece.task.state == NSURLSessionTaskStateCompleted))) continue;
+        // Discovery owns the restored tasks until it can account for every piece, including absent ones.
+        _cancelling[piece.resume] = piece;
+        if (!_restoring) [self cancelPiece:piece recovery:_running.recovery];
     }
     if (_running) for (NSNumber *part in self.missing) {
         [NSUserDefaults.standardUserDefaults setInteger:(NSInteger)[self bytesInModel:part.integerValue] forKey:_models[part.integerValue].pausedKey];
@@ -636,7 +699,8 @@ static NSURL *noteIn(NSURL *folder) { return [folder URLByAppendingPathComponent
 }
 
 - (void)removeModel:(NSInteger)index {
-    _removals[index] = @(_removals[index].unsignedIntegerValue + 1);
+    const SGModelFiles *model = &_models[index];
+    for (int i = 0; i < model->count; i++) [_cancelling removeObjectForKey:[self resumeFile:i of:model]];
     long long freed = 0;
     SGModelRemoveFiles([self filesOf:index], &freed);
     [NSUserDefaults.standardUserDefaults removeObjectForKey:_models[index].pausedKey];

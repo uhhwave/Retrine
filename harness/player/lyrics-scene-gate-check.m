@@ -323,6 +323,9 @@ void SGKaraokeRequestLyrics(NSString *trackID) {
 double SGPlayerSpeed(void) { return 1.0; }
 
 // Lyrics translation / AI / Sing / PiP / tools stubs for SGRKaraokeView.m
+NSString *SGLyricsTranslationRecordKey(NSString *track, NSString *language) {
+    return track.length && language.length ? [NSString stringWithFormat:@"%@|%@", track, language] : nil;
+}
 void SGLyricsSyncSavedTranslation(NSString *track, NSString *language, NSArray<SGKaraokeLine *> *lines) {
     NSDictionary<NSString *, NSString *> *saved = g_savedTranslations[track];
     if (!saved) return;
@@ -678,6 +681,8 @@ static NSArray<UIView *> *karaokeRowViews(SGRKaraokeView *karaoke) {
 }
 
 @interface SGRKaraokeView (GateTap)
+- (void)replaceWith:(NSArray<SGKaraokeLine *> *)lines;
+- (CGFloat)heightOfLine:(NSUInteger)index;
 - (void)showPress:(BOOL)down;
 - (void)tapped:(UITapGestureRecognizer *)tap;
 @end
@@ -691,6 +696,34 @@ static NSArray<UIView *> *karaokeRowViews(SGRKaraokeView *karaoke) {
     return [self.row.superview convertPoint:self.row.center toView:view];
 }
 @end
+
+static void checkCorrectedReplacement(SGRKaraokeView *karaoke) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSDictionary *previous = [defaults volatileDomainForName:NSArgumentDomain];
+    NSMutableDictionary *fixture = [previous mutableCopy];
+    NSString *correction = @"A much longer local correction that wraps over several lines instead of a single word";
+    NSString *oversized = [@"" stringByPaddingToLength:4097 withString:@"x" startingAtIndex:0];
+    fixture[SGRKeyLyricsLineCorrections] = @{g_trackURI:@{@"0|Short|0":correction, @"5000|Original|0":oversized}};
+    [defaults setVolatileDomain:fixture forName:NSArgumentDomain];
+    SGKaraokeLine *source = makeLine(@"Short", nil);
+    SGKaraokeLine *original = makeLine(@"Original", nil);
+    original.start = original.words.firstObject.start = 5000;
+    original.end = original.words.firstObject.end = 10000;
+    g_linesByTrack[g_trackURI] = @[source, original];
+    g_holdKaraokeCompletions = YES;
+    [karaoke replaceWith:g_linesByTrack[g_trackURI]];
+    waitForHeldKaraokeCompletion();
+    g_holdKaraokeCompletions = NO;
+    releaseHeldKaraokeCompletions();
+    NSArray<SGKaraokeLine *> *shown = [karaoke valueForKey:@"shownLines"];
+    [defaults setVolatileDomain:previous forName:NSArgumentDomain];
+    UIView *row = [karaoke valueForKey:@"shown"][@0];
+    HARNESS_CHECK([row.accessibilityLabel isEqualToString:correction]);
+    HARNESS_CHECK([SGKaraokeLineText(source) isEqualToString:@"Short"]);
+    HARNESS_CHECK(fabs([karaoke heightOfLine:0] - CGRectGetHeight(row.bounds)) < 1 / karaoke.window.traitCollection.displayScale);
+    HARNESS_CHECK(shown.count == 2 && [SGKaraokeLineText(shown[1]) isEqualToString:@"Original"]);
+    HARNESS_CHECK([SGKaraokeLineText(original) isEqualToString:@"Original"] && original.timing == SGKaraokeTimingLine);
+}
 
 static void checkTapHighlight(SGRKaraokeView *karaoke, UIView *row) {
     GateLineTap *tap = [GateLineTap new];
@@ -764,6 +797,58 @@ static UIView *buildPlayerHierarchy(GateHostView *host, UIView **outCover) {
 
 #pragma mark - Tests
 
+static void checkCompactPanel(UIWindow *window) {
+    SGRSetPlayerLineCompact();
+    _TtC19NowPlaying_ViewImpl24NowPlayingViewController *player = [_TtC19NowPlaying_ViewImpl24NowPlayingViewController new];
+    UIView *host = player.view;
+    host.frame = CGRectMake(0, 0, 394, 769);
+    [window addSubview:host];
+    UIView *stack = [[UIView alloc] initWithFrame:CGRectMake(35, 395, 324, 120)];
+    stack.accessibilityIdentifier = @"npv.bottomStackView";
+    [host addSubview:stack];
+    UIView *title = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 324, 24)];
+    title.accessibilityIdentifier = @"now-playing-title-label";
+    [stack addSubview:title];
+    UIView *artist = [[UIView alloc] initWithFrame:CGRectMake(0, 24, 324, 20)];
+    artist.accessibilityIdentifier = @"now-playing-subtitle-label";
+    [stack addSubview:artist];
+    UIView *slider = [[UIView alloc] initWithFrame:CGRectMake(0, 75, 324, 20)];
+    slider.accessibilityIdentifier = @"SPTNowPlayingSliderV2";
+    [stack addSubview:slider];
+    UIView *tilt = [[UIView alloc] initWithFrame:CGRectMake(66, 84, 262, 262)];
+    UIView *cover = [[UIView alloc] initWithFrame:tilt.bounds];
+    [tilt addSubview:cover];
+    [host addSubview:tilt];
+    UIView *previousCover = g_showingCover;
+    g_showingCover = cover;
+    publishTrack(@"spotify:track:panel", @"Panel line", nil, nil);
+    [player viewDidLayoutSubviews];
+    UIView *line = findLyricLineIn(host);
+    HARNESS_CHECK([line.accessibilityLabel isEqualToString:@"Panel line"]);
+
+    tilt.frame = CGRectMake(112, 84, 170, 170);
+    cover.frame = tilt.bounds;
+    g_showingCover = nil;
+    UIView *preview = [[_TtC22Lyrics_NPVContainerKit19LyricsContainerView alloc] initWithFrame:CGRectMake(32, 280, 330, 50)];
+    CALayer *original = [CALayer layer];
+    original.frame = preview.bounds;
+    original.backgroundColor = UIColor.blackColor.CGColor;
+    preview.layer.mask = original;
+    [host addSubview:preview];
+    [preview layoutSubviews];
+    CGRect slot = SGRPlayerLyricLineIn(stack);
+    HARNESS_CHECK(!CGRectIsNull(slot) && CGRectGetMinY(slot) >= CGRectGetMaxY(artist.frame)
+                  && CGRectGetMaxY(slot) < CGRectGetMidY(slider.frame));
+    HARNESS_CHECK(preview.layer.mask && preview.layer.mask != original && CGRectIsEmpty(preview.layer.mask.bounds)
+                  && preview.accessibilityElementsHidden);
+    publishTrackWithoutLyrics(@"spotify:track:panel-unsynced");
+    [player viewDidLayoutSubviews];
+    HARNESS_CHECK(preview.layer.mask == original && !preview.accessibilityElementsHidden);
+    [host removeFromSuperview];
+    g_showingCover = previousCover;
+    SGRSetPlayerLineSmall(YES);
+}
+
 static void runLyricLineOffChecks(UIWindowScene *scene) {
         installSpies();
         g_linesByTrack = [NSMutableDictionary dictionary];
@@ -808,6 +893,18 @@ static void runLyricLineOffChecks(UIWindowScene *scene) {
         HARNESS_CHECK(g_previewSetNeedsLayout == 0);
         [foreignPreview removeFromSuperview];
         g_trackedPreview = nil;
+
+        _TtC19NowPlaying_ViewImpl24NowPlayingViewController *other = [_TtC19NowPlaying_ViewImpl24NowPlayingViewController new];
+        [windowB addSubview:other.view];
+        [other viewDidLayoutSubviews];
+        [npvB viewDidLayoutSubviews];
+        for (NSString *name in @[@"SGRPlayerTouchWatcher", @"SGRPlayerWake"]) {
+            NSUInteger count = 0;
+            for (UIGestureRecognizer *gesture in hostB.gestureRecognizers)
+                if ([gesture isKindOfClass:NSClassFromString(name)]) ++count;
+            HARNESS_CHECK(count == 1);
+        }
+        [other.view removeFromSuperview];
 
         puts("lyrics scene gate (line off): B4 single cover reconcile and Note 2 preview ancestry passed");
         fflush(stdout);
@@ -1130,6 +1227,7 @@ static void runSceneGateChecks(UIWindowScene *scene) {
         HARNESS_CHECK(g_karaokeMeasureDispatches == 1);
         HARNESS_CHECK(karaokeRowViews(karaoke).count == 1);
         HARNESS_CHECK(karaokeRowViews(karaoke)[0] != initialRowPtr);
+        checkCorrectedReplacement(karaoke);
 
         // --- 7. B3 regression: Karaoke reattachment in inactive window & transition-delayed activation ---
         // Detach while active -> rows dropped, _detached pending.
@@ -1265,6 +1363,7 @@ static void runSceneGateChecks(UIWindowScene *scene) {
         puts("lyrics: native requests still loading after grace keep split eligibility until lines or a miss");
         HarnessStopClock();
 
+        checkCompactPanel(windowB);
         puts("lyrics scene gate: multi-scene isolation, B1 karaoke restyle/size, B2 no-lyrics grace/close, B3 karaoke reattach/transition passed");
         fflush(stdout);
         exit(0);

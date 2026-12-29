@@ -1,6 +1,16 @@
 #import "SGPlace.h"
 #import "TrackPlayback.h"
 
+@interface SPTPlayerContextPage : NSObject
+@property (nonatomic, copy) NSArray<SPTPlayerTrack *> *tracks;
+@end
+@interface SPTPlayerContext (SGPlace)
+@property (nonatomic, copy) NSArray<SPTPlayerContextPage *> *pages;
+@end
+@interface SPTPlayerTrack (SGPlace)
++ (instancetype)trackWithURI:(NSURL *)uri andUID:(NSString *)uid;
+@end
+
 @implementation SGPlace {
     NSString *_uid;
     NSNumber *_repeatingContext, *_repeatingTrack;
@@ -52,3 +62,30 @@ static BOOL startsAgain(NSString *context) {
     return YES;
 }
 @end
+
+BOOL SGPlayContext(NSString *address) {
+    id<SGContextPlayer> player = SGPlayer();
+    Class cls = NSClassFromString(@"SPTPlayerContext");
+    NSURL *uri = address.length ? [NSURL URLWithString:address] : nil;
+    if (![player respondsToSelector:@selector(playContext:options:)] || ![cls respondsToSelector:@selector(contextForURI:)] || !uri) return NO;
+    SPTPlayerContext *context = [cls contextForURI:uri];
+    if (!context) return NO;
+    [player playContext:context options:[NSClassFromString(@"SPTPlayOptions") new]];
+    return YES;
+}
+
+// The song goes along in the context so the player need not ask the server what is in it.
+BOOL SGPlaySong(NSString *address) {
+    id<SGContextPlayer> player = SGPlayer();
+    NSURL *uri = address.length ? [NSURL URLWithString:address] : nil;
+    if (![player respondsToSelector:@selector(playContext:options:)] || !uri) return NO;
+    SPTPlayerContextPage *page = [NSClassFromString(@"SPTPlayerContextPage") new];
+    SPTPlayerTrack *track = [NSClassFromString(@"SPTPlayerTrack") trackWithURI:uri andUID:NSUUID.UUID.UUIDString];
+    SPTPlayerContext *context = [NSClassFromString(@"SPTPlayerContext") new];
+    if (!page || !track || !context) return NO;
+    page.tracks = @[track];
+    context.URI = uri;
+    context.pages = @[page];
+    [player playContext:context options:[NSClassFromString(@"SPTPlayOptions") new]];
+    return YES;
+}

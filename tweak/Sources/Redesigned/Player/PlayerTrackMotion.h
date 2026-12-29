@@ -33,7 +33,7 @@ typedef struct { BOOL cover, text; } SGRTrackContent;
 @property(nonatomic, readonly) UIView *oldCover;
 @property(nonatomic, readonly) UIView *oldText;
 - (instancetype)initWithCover:(UIView *)cover metadata:(UIView *)metadata width:(CGFloat)width backwards:(BOOL)backwards
-                  leavingCover:(UIView *)oldCover text:(UIView *)oldText
+                  leavingCover:(UIView *)oldCover crossfadeLayer:(CALayer *)crossfadeLayer text:(UIView *)oldText
                     whileValid:(BOOL (^)(void))valid arriving:(SGRTrackContent (^)(void))arriving;
 - (void)cancel;
 @end

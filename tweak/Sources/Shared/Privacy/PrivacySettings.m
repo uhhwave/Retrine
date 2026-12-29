@@ -21,7 +21,7 @@ SGModSection *SGPrivacyCountersSection(dispatch_block_t reset) {
         return @(SGBlockedCount(nil)).stringValue;
     })];
     [counts addObject:SGEraseRow(SGL(@"settings.privacy.reset_telemetry.action", @"Reset the telemetry counters"), nil, ^{
-        SGAskToErase(SGL(@"settings.privacy.reset_telemetry.confirm", @"Reset the telemetry counters?"), SGL(@"settings.privacy.reset.note", @"They start again from 0."), SGL(@"common.reset", @"Reset"), ^{
+        SGAskToErase(SGL(@"settings.privacy.reset_telemetry.confirm", @"Reset the Telemetry Counters?"), SGL(@"settings.privacy.reset.note", @"They start again from 0."), SGL(@"common.reset", @"Reset"), ^{
             SGResetBlocked();
             reset();
         });

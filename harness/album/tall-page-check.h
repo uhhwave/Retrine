@@ -770,6 +770,10 @@ static void checkTallPage(UIWindow *window, BOOL unused) {
         AlbumPageFixture show = makeAlbumPageFixture(bottomBandedStaticCover());
         __attribute__((objc_precise_lifetime)) FixtureShowController *showOwner = [FixtureShowController new];
         showOwner.view = show.page;
+        show.page.traitOverrides.displayScale = kRenderScale;
+        UIView *search = [[UIView alloc] initWithFrame:CGRectMake(0, -112, 390, 48)];
+        search.accessibilityIdentifier = @"Components.Header.UI.Toolbar.SearchField";
+        [show.scroll addSubview:search];
         show.scroll.contentInset = UIEdgeInsetsMake(112, 0, 0, 0);
         show.scroll.contentOffset = CGPointMake(0, -64);
         layoutAlbumFixture(show); layoutAlbumFixture(show);

@@ -86,15 +86,22 @@ static void timedIdleChecks(UIWindow *window) {
 
     // External scrub into the instrumental. No more reports: CA runs the dots, the page must
     // wake itself for their half-second collapse and then start the next line's word sweep.
-    SGHarnessStartClock(27000, 1, -1, 0);
+    // Hold inside the collapse interval so a late display callback cannot skip it.
+    const double holdMs = 29750;
+    SGHarnessStartClock(27000, 1, holdMs, 0);
     [view playerStateDidReport:SGPlayerState()];
     check(extrasWait(^BOOL { return [[view valueForKey:@"openBreak"] integerValue] == 1 && link.paused; }),
           @"seek into the break installs the dots and parks the link");
+    NSTimer *wake = [view valueForKey:@"boundaryWake"];
+    double scheduled = SGKaraokePositionMs() + wake.fireDate.timeIntervalSinceNow * 1000;
+    check(wake.valid && fabs(scheduled - 29500) <= (link.targetTimestamp - link.timestamp) * 1000 + 5,
+          [NSString stringWithFormat:@"parked break schedules a frame for collapse (wake %.1f ms)", scheduled]);
     view.collapseClock = -1;
     check(extrasWait(^BOOL { return view.collapseClock >= 0; }),
           @"break collapses before the next line without another player report");
     double clock = view.collapseClock;
-    check(clock >= 29500 && clock < 30000, @"break collapse is on its own displayed timestamp");
+    check(clock >= 29500 && clock < 30000, [NSString stringWithFormat:@"break collapse is on its own displayed timestamp (%.1f ms)", clock]);
+    SGHarnessStartClock(SGKaraokePositionMs(), 1, -1, 0);
     check(extrasWait(^BOOL { return (row().accessibilityTraits & UIAccessibilityTraitSelected) != 0; }),
           @"word line selected at the end of the break");
     check(!row().layer.shouldRasterize, @"the same line renders live as it comes into focus for its sweep");

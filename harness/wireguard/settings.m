@@ -8,7 +8,7 @@
 #import "Core/SGPrefs.h"
 
 @interface SGWGSettingsController (WGSettingsHarness)
-- (void)importText:(NSString *)text fromPasteboard:(BOOL)fromPasteboard;
+- (void)importText:(NSString *)text fromPasteboard:(UIPasteboard *)pasteboard;
 - (void)saveConnection;
 - (void)reloadState;
 @end
@@ -80,6 +80,7 @@ static NSString *savedKindFixture = @"wireguard";
 static BOOL supportedOSFixture = YES;
 static atomic_bool hasProfileFixture;
 static dispatch_block_t duringSnapshot;
+static dispatch_block_t duringImport;
 static BOOL importSucceedsFixture;
 static SGWGFailureReason currentFailureFixture = SGWGFailureNone;
 static SGWGFailureReason preflightFailureFixture = SGWGFailureNone;
@@ -142,6 +143,7 @@ SGWGFailureReason SGWGReadSettingsSnapshot(NSString *kind, OSStatus *status, BOO
     return reason;
 }
 BOOL SGWGImportProfile(NSString *text, NSString **reason) {
+    if (duringImport) duringImport();
     if (!importSucceedsFixture) return NO;
     hasProfileFixture = YES;
     alternateProfile = [text isEqual:@"alternate"];
@@ -154,6 +156,53 @@ NSURLSession *SGWGTunnelSession(id<NSURLSessionDelegate> delegate) { return nil;
 NSString *SGWGDiagnosticsReport(NSDictionary *checks) { return @"fixture"; }
 NSString *SGWGRedactText(NSString *text) { return text; }
 NSArray *SGWGScanTransportClasses(void) { return @[]; }
+
+@interface FixturePasteboard : NSObject
+@property(nonatomic, copy) NSArray *items;
+@property(nonatomic) NSInteger changeCount;
+@end
+
+@implementation FixturePasteboard
+- (void)setItems:(NSArray *)items {
+    _items = [items copy];
+    _changeCount++;
+}
+- (NSInteger)numberOfItems { return self.items.count; }
+- (NSString *)string { return self.items.firstObject[@"public.utf8-plain-text"]; }
+@end
+
+static void checkClipboardImport(SGWGSettingsController *page) {
+    FixturePasteboard *board = [FixturePasteboard new];
+    void (^paste)(void) = ^{ [page importText:nil fromPasteboard:(id)board]; };
+    NSDictionary *image = @{@"public.png": [NSData data]};
+    NSDictionary *profile = @{@"public.utf8-plain-text": @"original"};
+    NSDictionary *invalid = @{@"public.utf8-plain-text": @"unrelated"};
+    NSDictionary *oversized = @{@"public.utf8-plain-text":
+        [@"" stringByPaddingToLength:65537 withString:@"x" startingAtIndex:0]};
+    importSucceedsFixture = YES;
+    for (NSArray *items in @[@[image], @[oversized], @[profile, image]]) {
+        board.items = items;
+        paste();
+        HARNESS_CHECK([board.items isEqual:items]);
+    }
+    importSucceedsFixture = NO;
+    for (NSDictionary *item in @[invalid, profile]) {
+        board.items = @[item];
+        paste();
+        HARNESS_CHECK([board.items isEqual:@[item]]);
+    }
+    importSucceedsFixture = YES;
+    for (NSDictionary *replacement in @[invalid, profile]) {
+        board.items = @[profile];
+        duringImport = ^{ board.items = @[replacement]; };
+        paste();
+        duringImport = nil;
+        HARNESS_CHECK([board.items isEqual:@[replacement]]);
+    }
+    board.items = @[profile];
+    paste();
+    HARNESS_CHECK(board.items.count == 0);
+}
 
 static void checkPendingRecovery(void) {
     SGHarnessBeginTimerCapture();
@@ -232,7 +281,7 @@ static void checkSnapshotRaces(SGWGSettingsController *page, dispatch_block_t do
             // The pre-import result has reached the main queue, but must not replace the loading row.
             HARNESS_CHECK([page tableView:page.tableView numberOfRowsInSection:2] == 1);
         };
-        [page importText:@"[Interface]\n" fromPasteboard:NO];
+        [page importText:@"[Interface]\n" fromPasteboard:nil];
         afterSnapshots(page, ^{
             HARNESS_CHECK(kind.selectedSegmentIndex == 0);
             HARNESS_CHECK([page tableView:page.tableView numberOfRowsInSection:2] == 7);
@@ -336,12 +385,13 @@ static void checkSnapshotRaces(SGWGSettingsController *page, dispatch_block_t do
         toggle.on = NO;
         [toggle sendActionsForControlEvents:UIControlEventValueChanged];
         HARNESS_CHECK(!enabled && SGRestartCount() == 1);
-        [page importText:@"alternate" fromPasteboard:NO];
+        [page importText:@"alternate" fromPasteboard:nil];
         toggle.on = YES;
         [toggle sendActionsForControlEvents:UIControlEventValueChanged];
         HARNESS_CHECK(enabled && SGRestartCount() == 1);
-        [page importText:@"original" fromPasteboard:NO];
+        [page importText:@"original" fromPasteboard:nil];
         HARNESS_CHECK(SGRestartCount() == 0);
+        checkClipboardImport(page);
         if ([NSProcessInfo.processInfo.arguments containsObject:@"restart-check"]) {
             puts("PASS WireGuard restart count");
             exit(0);
@@ -374,7 +424,7 @@ static void checkSnapshotRaces(SGWGSettingsController *page, dispatch_block_t do
         importSucceedsFixture = YES;
         kind.selectedSegmentIndex = 0;
         [kind sendActionsForControlEvents:UIControlEventValueChanged];
-        [page importText:@"[Interface]\n" fromPasteboard:NO];
+        [page importText:@"[Interface]\n" fromPasteboard:nil];
         HARNESS_CHECK(kind.selectedSegmentIndex == 0 && hasProfileFixture && alertMessage.length > 0);
 
         // 4. Switching from an enabled external proxy to WireGuard is blocked on engine-missing preflight without overwriting saved kind.

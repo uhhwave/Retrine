@@ -501,6 +501,52 @@ static UIView *partView(UIView *parent, UIView *child, NSString *identifier) {
 }
 @end
 
+@interface RankedFixtureList : UICollectionView
+@property (nonatomic, copy) NSArray<UICollectionViewCell *> *fixtureCells;
+@end
+@implementation RankedFixtureList
+- (NSArray<UICollectionViewCell *> *)visibleCells { return _fixtureCells; }
+@end
+@interface RankedFixtureCell : UICollectionViewCell
+@property NSUInteger passes;
+@end
+@implementation RankedFixtureCell
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _passes++;
+}
+@end
+
+static void rankedSignals(void) {
+    playingBars = @YES;
+    RankedFixtureList *list = [[RankedFixtureList alloc] initWithFrame:window.bounds
+                                                collectionViewLayout:[UICollectionViewFlowLayout new]];
+    [window.rootViewController.view addSubview:list];
+    NSMutableArray *cells = [NSMutableArray array];
+    NSMutableArray<UIView *> *signals = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 3; i++) {
+        RankedFixtureCell *cell = [[RankedFixtureCell alloc] initWithFrame:CGRectMake(0, 80 * i, 300, 64)];
+        [list addSubview:cell];
+        UIView *signal = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 16, 16)];
+        [cell.contentView addSubview:signal];
+        [cells addObject:cell];
+        [signals addObject:signal];
+    }
+    list.fixtureCells = cells;
+    [window layoutIfNeeded];
+    for (NSUInteger i = 0; i < cells.count; i++) {
+        RankedFixtureCell *cell = cells[i];
+        cell.passes = 0;
+        SGRObserveIndicator(cell, signals[i], cell.contentView, nil, list, @"rank");
+    }
+    signals[0].hidden = signals[1].hidden = YES;
+    checkpoint(^{
+        for (RankedFixtureCell *cell in cells) HARNESS_CHECK(cell.passes == 1);
+    });
+    [list removeFromSuperview];
+    playingBars = @NO;
+}
+
 static void artistAndRevision(void) {
     window.rootViewController = [UIViewController new];
     PopularCoverCell *cell = [[PopularCoverCell alloc] initWithFrame:CGRectMake(20,70,240,64)];
@@ -825,6 +871,17 @@ static void checkRowsAndBar(void) {
     turn(); HARNESS_CHECK(!video(lower));
     [hero invalidate];
     HARNESS_AWAIT(video(top).readyForDisplay);
+    NSURL *missing = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"missing-clip.mp4"];
+    SGRHeaderClip *broken = [[SGRHeaderClip alloc] initWithFile:missing appearance:^(BOOL shown, BOOL entrance) {}];
+    [broken showOpeningFrame:top.image];
+    HARNESS_CHECK(broken.layer.contents);
+    // Drain the displaced row player's autoreleases before waiting for its replacement election.
+    @autoreleasepool { [broken updateVisible:YES active:YES mayPlay:YES]; }
+    HARNESS_CHECK(!video(top));
+    HARNESS_AWAIT(video(top).readyForDisplay);
+    [broken updateVisible:YES active:YES mayPlay:YES];
+    HARNESS_CHECK(video(top).readyForDisplay && broken.layer.contents && !broken.layer.sublayers.count);
+    [broken invalidate];
     @autoreleasepool {
         __attribute__((objc_precise_lifetime)) NSObject *owner = [NSObject new];
         @autoreleasepool { [arbiter claim:owner active:YES]; }
@@ -889,6 +946,7 @@ static void checkExtraCovers(void) {
     @autoreleasepool { attachedClose(); }
     @autoreleasepool { checkSheet(); }
     @autoreleasepool { artistAndRevision(); }
+    @autoreleasepool { rankedSignals(); }
     CoverFixtureAwaitRelease();
     HARNESS_CHECK(peakAllocated == 1);
     @autoreleasepool { checkMovingCovers(); }

@@ -342,6 +342,7 @@ static int messages(void) {
     [a URLSession:session dataTask:(id)notice didReceiveData:binary];
     [a URLSession:session dataTask:(id)promo didReceiveData:last];
     [a URLSession:session dataTask:(id)notice didReceiveData:last];
+    if (hide && ![a.events isEqual:@[@"response"]]) return 1;
     [a URLSession:session task:notice didCompleteWithError:nil];
     [a URLSession:session task:promo didCompleteWithError:nil];
     NSMutableData *original = [first mutableCopy], *ordinary = [binary mutableCopy];
@@ -354,6 +355,32 @@ static int messages(void) {
     [c URLSession:session dataTask:(id)list didReceiveData:original];
     if (![c.body isEqual:original]) return 1;
     if (hide) {
+        ProbeTask *large = messageTask(@"FetchMessage");
+        DelegateProbe *stream = [_TtC26Connectivity_HttpClientKit20HttpClientURLSession new];
+        stream.respondInline = YES;
+        NSHTTPURLResponse *unknownLength = [[NSHTTPURLResponse alloc] initWithURL:large.current.URL statusCode:200
+            HTTPVersion:@"HTTP/2" headerFields:@{@"Content-Type": @"application/octet-stream"}];
+        [stream URLSession:session dataTask:(id)large didReceiveResponse:unknownLength completionHandler:^(NSURLSessionResponseDisposition disposition) {}];
+        NSMutableData *expected = [NSMutableData dataWithLength:4 * 1024 * 1024];
+        [stream URLSession:session dataTask:(id)large didReceiveData:[expected copy]];
+        if (![stream.events isEqual:@[@"response"]]) return 1;
+        [stream URLSession:session dataTask:(id)large didReceiveData:binary];
+        [expected appendData:binary];
+        if (![stream.body isEqual:expected]) {
+            printf("FAIL message overflow did not stream the prefix and crossing chunk in order\n");
+            return 1;
+        }
+        [stream URLSession:session dataTask:(id)large didReceiveData:original];
+        [expected appendData:original];
+        if (![stream.body isEqual:expected]) return 1;
+        [stream URLSession:session task:large didCompleteWithError:nil];
+        if (![stream.body isEqual:expected] || stream.error || blockedRequests != 1
+            || ![stream.events isEqual:@[@"response", @"data", @"data", @"data", @"complete"]]
+            || [stream.response valueForHTTPHeaderField:@"Content-Length"]
+            || ![[stream.response valueForHTTPHeaderField:@"Content-Type"] isEqual:@"application/octet-stream"]) {
+            printf("FAIL oversized message was rewritten, replayed or completed incorrectly\n");
+            return 1;
+        }
         for (NSString *url in @[@"https://notspotify.com/purchase", @"https://spotify.com/purchase-history",
                                 @"https://spotify.com.other.test/purchase", @"www.spotify.com/purchase",
                                 @"https://example.test/?return=https://spotify.com/purchase"]) {

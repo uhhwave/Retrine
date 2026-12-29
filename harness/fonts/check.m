@@ -91,14 +91,13 @@ static void awaitRegistrations(unsigned count) {
     pumpUntil(^BOOL { return atomic_load(&sg_registrationEntries) >= count; });
 }
 
-// A file of exactly the catalog's size, which is all SGFontLibraryInstalled asks of it.
-static void install(NSString *identifier) {
+static void prepareFiles(NSString *identifier, NSURL *folder) {
     NSFileManager *files = NSFileManager.defaultManager;
     for (size_t i = 0; i < sizeof kFamilies / sizeof *kFamilies; i++) {
         if (![kFamilies[i].identifier isEqualToString:identifier]) continue;
-        HARNESS_CHECK([files createDirectoryAtURL:familyFolder(identifier) withIntermediateDirectories:YES attributes:nil error:nil]);
+        HARNESS_CHECK([files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil]);
         for (const SGFontFileLine *file = kFamilies[i].files; file < kFamilies[i].files + 5 && file->name; file++) {
-            NSString *path = [familyFolder(identifier) URLByAppendingPathComponent:file->name].path;
+            NSString *path = [folder URLByAppendingPathComponent:file->name].path;
             HARNESS_CHECK([files createFileAtPath:path contents:nil attributes:nil]);
             NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
             HARNESS_CHECK([handle truncateAtOffset:(unsigned long long)file->size error:nil]);
@@ -109,11 +108,74 @@ static void install(NSString *identifier) {
     HARNESS_FAIL(@"%@ is not in the catalog", identifier);
 }
 
-// The download the Free fonts page asks for, finished at once: the family's files are there and the page's
-// completion runs on main, as FontLibrary.m's does when the last file checks out.
+static void install(NSString *identifier) {
+    dispatch_sync(registrationQueue(), ^{
+        prepareFiles(identifier, familyFolder(identifier));
+        HARNESS_CHECK(refreshInstalled(SGFontLibraryFont(identifier), NULL));
+    });
+}
+
 void harnessDownload(NSString *identifier, void (^done)(NSString *error)) {
-    install(identifier);
-    dispatch_async(dispatch_get_main_queue(), ^{ done(nil); });
+    SGFontDownload *download = [[SGFontDownload alloc] initWithFont:SGFontLibraryFont(identifier) completion:^(NSString *error) {
+        HARNESS_CHECK(NSThread.isMainThread && !error && SGFontLibraryInstalled(identifier));
+        done(nil);
+    }];
+    sg_download = download;
+    NSURLSession *session = [download valueForKey:@"session"];
+    [session.delegateQueue addOperationWithBlock:^{
+        prepareFiles(identifier, [download valueForKey:@"incoming"]);
+        [download finish];
+    }];
+}
+
+@interface ProgressTable : UITableView
+@property (nonatomic) BOOL checking;
+@end
+
+@implementation ProgressTable
+- (void)reloadData {
+    if (self.checking) HARNESS_FAIL(@"download progress reloaded %@", self.dataSource);
+    [super reloadData];
+}
+@end
+
+static void checkProgress(void) {
+    UITableViewController *picker = (UITableViewController *)SGAppFontRows().firstObject.page();
+    UITableViewController *library = (UITableViewController *)SGFontLibraryPage();
+    ProgressTable *fonts = [ProgressTable new], *catalog = [ProgressTable new];
+    [picker loadViewIfNeeded];
+    [library loadViewIfNeeded];
+    picker.tableView = fonts;
+    library.tableView = catalog;
+    [picker viewWillAppear:NO];
+    drainRegistrations(registrationQueue());
+    drainRegistrations(harnessImportQueue());
+    catalog.frame = CGRectMake(0, 0, 390, 100);
+    [catalog layoutIfNeeded];
+    NSIndexPath *jua = [NSIndexPath indexPathForRow:[SGFontLibrary() indexOfObject:SGFontLibraryFont(@"jua")] inSection:0];
+    HARNESS_CHECK(![catalog.indexPathsForVisibleRows containsObject:jua] && ![catalog cellForRowAtIndexPath:jua]);
+    __block BOOL progressed = NO;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    id tick = [center addObserverForName:SGFontLibraryProgressNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        HARNESS_CHECK(NSThread.isMainThread && [note.userInfo[@"identifier"] isEqual:@"jua"]);
+        progressed = SGFontLibraryProgress() > 0;
+    }];
+    id change = [center addObserverForName:SGFontLibraryChangedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        HARNESS_FAIL(@"progress announced a library change: %@", note.userInfo);
+    }];
+    sg_download = [[SGFontDownload alloc] initWithFont:SGFontLibraryFont(@"jua") completion:nil];
+    NSURLSession *session = [sg_download valueForKey:@"session"];
+    NSURLSessionDownloadTask *task = [session downloadTaskWithURL:[NSURL URLWithString:@"https://example.invalid/"]];
+    [sg_download setValue:task forKey:@"task"];
+    fonts.checking = catalog.checking = YES;
+    [sg_download URLSession:session downloadTask:task didWriteData:1024 totalBytesWritten:1024 totalBytesExpectedToWrite:NSURLSessionTransferSizeUnknown];
+    pumpUntil(^BOOL { return progressed; });
+    fonts.checking = catalog.checking = NO;
+    [center removeObserver:tick];
+    [center removeObserver:change];
+    SGFontLibraryCancel();
+    pumpUntil(^BOOL { return !SGFontLibraryDownloading(); });
+    [picker viewDidDisappear:NO];
 }
 
 static NSString *rowFamily(UITableViewController *page, NSString *identifier) {
@@ -212,8 +274,8 @@ int main(void) { @autoreleasepool {
     [NSUserDefaults.standardUserDefaults removePersistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
     harnessPickerSequence();
     [NSFileManager.defaultManager removeItemAtURL:libraryFolder() error:nil];
-    install(@"nanumgothic");
-    install(@"lato");
+    prepareFiles(@"nanumgothic", familyFolder(@"nanumgothic"));
+    prepareFiles(@"lato", familyFolder(@"lato"));
 
     __block NSMutableArray<NSString *> *announced = [NSMutableArray array];
     id token = [NSNotificationCenter.defaultCenter addObserverForName:SGFontLibraryChangedNotification object:nil queue:nil
@@ -241,6 +303,10 @@ int main(void) { @autoreleasepool {
     SGFontLibraryRegisterInstalled();
     drainRegistrations(registrationQueue());
     HARNESS_CHECK(announced.count == 2 && atomic_load(&sg_workerCalls) == 7);
+    HARNESS_CHECK(SGFontLibraryInstalled(@"lato"));
+    HARNESS_CHECK([NSData.data writeToURL:removalMarker(@"lato") atomically:YES]);
+    HARNESS_CHECK(SGFontLibraryInstalled(@"lato"));
+    HARNESS_CHECK([NSFileManager.defaultManager removeItemAtURL:removalMarker(@"lato") error:nil]);
 
     // A removal behind a pending registration wins: the family is never published after it.
     [announced removeAllObjects];
@@ -276,6 +342,7 @@ int main(void) { @autoreleasepool {
     [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyAppFont];
     for (NSString *identifier in @[@"nanumgothic", @"lato", @"jua", @"barlow"]) SGFontLibraryRemove(identifier);
     [NSFileManager.defaultManager removeItemAtURL:libraryFolder() error:nil];
+    checkProgress();
 
     // The Font page (FontImport.m) with two Korean families installed, a font of the user's own imported, and
     // Core Text holding every registration: opening it asks for them without waiting, so a block queued on main
@@ -331,7 +398,7 @@ int main(void) { @autoreleasepool {
     HARNESS_CHECK([picker tableView:picker.tableView numberOfRowsInSection:2] == rows);
     [picker viewWillAppear:NO];
     HARNESS_CHECK([picker tableView:picker.tableView numberOfRowsInSection:2] == rows + 1);
-    pumpUntil(^BOOL { return [pickerAnnounced containsObject:@"jua"]; });
+    pumpUntil(^BOOL { return [SGFontLibraryRegisteredFamily(@"jua") isEqual:@"Helvetica"]; });
     [store removeObjectForKey:SGKeyAppFontFiles];
     [store removeObjectForKey:SGKeyAppFontName];
     [NSFileManager.defaultManager removeItemAtURL:importedFolder error:nil];

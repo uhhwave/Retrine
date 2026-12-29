@@ -199,6 +199,15 @@ static void checkCapsule(void) {
             HARNESS_CHECK([bar.view hitTest:[button convertPoint:center toView:bar.view] withEvent:nil] == button);
             [button sendActionsForControlEvents:UIControlEventTouchUpInside];
         }
+        SGSetInt(SGRKeyBarButtonSize, SGRBarButtonSizeCompact);
+        styleNowPlayingBar(container);
+        for (UIButton *button in extras) {
+            CGPoint center = [button convertPoint:CGPointMake(CGRectGetMidX(button.bounds), CGRectGetMidY(button.bounds)) toView:bar.view];
+            HARNESS_CHECK([bar.view hitTest:CGPointMake(center.x + 21.5, center.y - 21.5) withEvent:nil] == button);
+        }
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyBarButtonSize];
+        SGPrefsChanged();
+        styleNowPlayingBar(container);
         extern BOOL sg_harnessLyricsOpened, sg_harnessQueueOpened;
         HARNESS_CHECK(sg_state.options.shufflingContext && sg_state.options.repeatingContext);
         HARNESS_CHECK(sg_harnessLyricsOpened && sg_harnessQueueOpened);

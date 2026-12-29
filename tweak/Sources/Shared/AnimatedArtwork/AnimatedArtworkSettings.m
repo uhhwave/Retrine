@@ -180,12 +180,12 @@ SGModRow *SGArtworkCacheRow(void) {
 // Show the fallback and the OS requirement without making people open the alert.
 SGModRow *SGLockScreenArtworkNeedsRow(void) {
     NSString *requirement = SGL(@"settings.lockscreen.needs_ios26.alert.title", @"Animated artwork requires iOS 26 or later");
-    return SGStatActionRow(SGL(@"settings.lockscreen.artwork.row.title", @"Full-screen artwork"), requirement, ^NSString *{
+    SGModRow *row = SGStatActionRow(SGL(@"settings.lockscreen.artwork.row.title", @"Full-screen artwork"), requirement, ^NSString *{
         return SGL(@"settings.lockscreen.needs_ios26.status", @"Still only");
-    }, ^{
-        NSString *message = [NSString stringWithFormat:SGL(@"settings.lockscreen.needs_ios26.alert.message",
+    }, nil);
+    return SGWithStyle(SGExplainRow(row, requirement, ^NSString *{
+        return [NSString stringWithFormat:SGL(@"settings.lockscreen.needs_ios26.alert.message",
             @"On iOS %@, the Lock Screen shows a still cover even when Canvas plays in Spotify. "
             @"To show the current line instead of the artist, turn on Lock screen lyrics and restart Spotify."), UIDevice.currentDevice.systemVersion];
-        SGPresentInformation(SGTopController(), requirement, message);
-    });
+    }), SGActionStylePlain);
 }

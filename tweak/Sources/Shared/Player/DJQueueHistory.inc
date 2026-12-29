@@ -1,4 +1,3 @@
-static NSString *sSetPage, *sSetInteraction;
 static SPTPlayerTrack *sLastArrival;
 static NSMutableSet *sKnownOccurrences;
 static SPTPlayerState *sProjectionInput, *sProjection;
@@ -37,7 +36,6 @@ static NSString *reportRevision(SPTPlayerState *state) {
     return [state respondsToSelector:NSSelectorFromString(@"queueRevision")] ? [state valueForKey:@"queueRevision"] : nil;
 }
 
-static NSString *usableID(id value) { return [value isKindOfClass:NSString.class] && [value length] ? value : nil; }
 static void setPreviousTarget(id player,SPTPlayerTrack *target) {
     os_unfair_lock_lock(&sPreviousLock);
     sPreviousPlayer = player; sPreviousTarget = target;
@@ -79,10 +77,9 @@ static BOOL observeSet(SPTPlayerState *state) {
     if (!t.UID.length || (!isDJTrack(t) && !isCardRow(t))) { sSetDeterminate = NO; return NO; }
     NSString *page = usableID(t.metadata[@"page_instance_id"]), *interaction = usableID(t.metadata[@"interaction_id"]);
     NSString *key = trackKey(t);
-    BOOL different = (page && sSetPage && ![page isEqual:sSetPage]) ||
-                     (interaction && sSetInteraction && ![interaction isEqual:sSetInteraction]);
-    BOOL landed = different && ![sKnownOccurrences containsObject:key];
-    BOOL comparable = (sSetPage && page) || (sSetInteraction && interaction);
+    SGDJSetRelation relation = setRelation(t,sSetPage,sSetInteraction);
+    BOOL landed = relation == SGDJDifferentSet && ![sKnownOccurrences containsObject:key];
+    BOOL comparable = relation != SGDJUnknownSet;
     if ((sSetPage || sSetInteraction) && !comparable && ![sKnownOccurrences containsObject:key]) {
         sSetDeterminate = NO;
         return NO;
@@ -100,12 +97,10 @@ static BOOL observeSet(SPTPlayerState *state) {
     for (SPTPlayerTrack *past in state.reverse) if (past.UID.length) [sKnownOccurrences addObject:trackKey(past)];
     for (SPTPlayerTrack *next in state.future) {
         if ([SGURIString(next.URI) isEqual:@"spotify:delimiter"]) break;
-        if (next.UID.length && !isCoreQueued(next) &&
-            ((page && [page isEqual:next.metadata[@"page_instance_id"]]) ||
-             (interaction && [interaction isEqual:next.metadata[@"interaction_id"]])) &&
-            (!page || !next.metadata[@"page_instance_id"] || [page isEqual:next.metadata[@"page_instance_id"]]) &&
-            (!interaction || !next.metadata[@"interaction_id"] || [interaction isEqual:next.metadata[@"interaction_id"]]))
-            [sKnownOccurrences addObject:trackKey(next)];
+        if (isCoreQueued(next)) continue;
+        SGDJSetRelation future = setRelation(next,sSetPage,sSetInteraction);
+        if (future == SGDJDifferentSet) break;
+        if (next.UID.length && future == SGDJSameSet) [sKnownOccurrences addObject:trackKey(next)];
     }
     return landed;
 }
@@ -251,8 +246,7 @@ static void leaveDJ(void) {
         BOOL hidden = isHidden(state.track);
         SPTPlayerTrack *paired = state.future.firstObject;
         BOOL knownVoice = isCardRow(state.track) && hidden && sameTrack(state.track,[sCardTracks objectForKey:state.track.UID]) &&
-            [state.track.UID isEqual:paired.UID] && ([sSetPage isEqual:paired.metadata[@"page_instance_id"]] ||
-                [sSetInteraction isEqual:paired.metadata[@"interaction_id"]]);
+            [state.track.UID isEqual:paired.UID] && setRelation(paired,sSetPage,sSetInteraction) == SGDJSameSet;
         skipRemoved = sLastArrival && !backward && !intended && !state.isPaused && !sSkip && (sSetDeterminate || knownVoice) &&
             (isDJTrack(state.track) || (isCardRow(state.track) && hidden)) && !isCoreQueued(state.track) &&
             !manualPrefix(acceptedPhysical(state)) && !manualPrefix(state.future) && (hidden || wasPlayed(state.track.UID));

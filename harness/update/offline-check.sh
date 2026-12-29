@@ -18,7 +18,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -isysroot "$SDK"
     -framework UIKit -framework Foundation -o "$CHECK_APP/Contents/MacOS/check"
 "$CHECK_APP/Contents/MacOS/check" en -spotifyglass.language 1
 "$CHECK_APP/Contents/MacOS/check" ko -spotifyglass.language 2
-for choice in 3 4 5 6 7 8 9 10 11; do
+for choice in 3 4 5 6 7 8 9 10 11 12; do
     "$CHECK_APP/Contents/MacOS/check" en -spotifyglass.language "$choice"
 done
 APP="$OUT/Language.app"
@@ -27,7 +27,7 @@ cp -R "$SRC/../layout/Library/Application Support/Retrine.bundle" "$APP/Contents
 xcrun --sdk macosx clang -fobjc-arc -fblocks -I"$SRC" \
     "$SRC/Core/SGLocalize.m" "$HERE/language-check.m" \
     -framework Foundation -o "$APP/Contents/MacOS/Language"
-for choice in absent 0 2 12 -1; do
+for choice in absent 0 2 13 -1; do
     "$APP/Contents/MacOS/Language" "$choice" ko ko
 done
 "$APP/Contents/MacOS/Language" 1 en ko
@@ -60,5 +60,7 @@ done
 "$APP/Contents/MacOS/Language" absent it it-IT
 "$APP/Contents/MacOS/Language" 11 zh-Hant ko
 "$APP/Contents/MacOS/Language" absent zh-Hant zh-Hant
-"$APP/Contents/MacOS/Language" 12 es es-MX
+"$APP/Contents/MacOS/Language" 12 de ko
+"$APP/Contents/MacOS/Language" absent de de-DE
+"$APP/Contents/MacOS/Language" 13 es es-MX
 "$APP/Contents/MacOS/Language" 0 en fr-FR

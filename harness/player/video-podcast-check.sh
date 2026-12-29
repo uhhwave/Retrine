@@ -21,7 +21,7 @@ margins = header[header.index("#pragma mark - the player's margins and rhythm"):
 footer = (player / "PlayerFooter.x").read_text()
 f_const = footer[footer.index("static const CGFloat kRowAboveSafeArea"):footer.index('// "airplayaudio"')]
 f_layout = footer[footer.index("#pragma mark - lower down"):footer.index("static void placeQueueGlyph(")]
-(out / "vp-footer.inc").write_text(f_const + "\n" + f_layout)
+(out / "vp-footer.inc").write_text(f_const + "\nstatic UIView *SGRPlayerDeviceNameIn(UIView *row) { return nil; }\n" + f_layout)
 f_hooks_start = footer.index("%group SGRFooterVideoHooks")
 f_hooks_end = footer.index("%ctor", f_hooks_start)
 f_hooks = footer[f_hooks_start:f_hooks_end]

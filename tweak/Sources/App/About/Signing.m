@@ -65,13 +65,13 @@ static void showFix(void) {
         @"Why: this build is installed as %@ but signed under the App ID %@. iOS opens the now "
         @"playing card by the App ID, so it asks for an app that is not there. Nothing else in the "
         @"mod is affected."), appID, bundleID, appID];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:SGL(@"settings.signing.mismatch.alert.title", @"The lock screen cannot open Spotify")
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:SGL(@"settings.signing.mismatch.alert.title", @"The Lock Screen Cannot Open Spotify")
                                                                   message:message
                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"settings.signing.action.copy_bundle_id", @"Copy the bundle id") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"settings.signing.action.copy_bundle_id", @"Copy the Bundle ID") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         UIPasteboard.generalPasteboard.string = appID;
     }]];
-    if (SGRepoURL) [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"settings.signing.action.read_more", @"Read more") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    if (SGRepoURL) [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"settings.signing.action.read_more", @"Read More") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         SGOpenURL([SGRepoURL stringByAppendingString:@"#%EC%84%9C%EB%AA%85%EA%B3%BC-%EB%B2%88%EB%93%A4-id"]);
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:nil]];

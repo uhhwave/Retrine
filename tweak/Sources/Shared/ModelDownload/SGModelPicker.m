@@ -286,11 +286,11 @@ static UIView *separator(void) {
         }
         case SGModelDownloading: {
             if (store.waiting && !store.overCellular) {
-                SGModelAsk((SGL(@"settings.dj.model.cellular_title", @"Download over cellular?")), [NSString stringWithFormat:SGL(@"settings.dj.model.cellular_message", @"The download waits for Wi-Fi. Over cellular or a Low Data Mode network it uses up to %@ of your plan."),
+                SGModelAsk((SGL(@"settings.dj.model.cellular_title", @"Download Over Cellular?")), [NSString stringWithFormat:SGL(@"settings.dj.model.cellular_message", @"The download waits for Wi-Fi. Over cellular or a Low Data Mode network it uses up to %@ of your plan."),
                                                         store.downloadText], SGL(@"settings.dj.model.cellular", @"Use cellular"), NO, ^{ [store downloadOverCellular]; });
                 break;
             }
-            SGModelAsk((SGL(@"settings.dj.model.pause_title", @"Pause the download?")), SGL(@"settings.dj.model.pause_message", @"What has come in is kept, so the next download carries on from it."), SGL(@"settings.dj.model.pause", @"Pause"), NO, ^{ [store cancel]; });
+            SGModelAsk((SGL(@"settings.dj.model.pause_title", @"Pause the Download?")), SGL(@"settings.dj.model.pause_message", @"What has come in is kept, so the next download carries on from it."), SGL(@"settings.dj.model.pause", @"Pause"), NO, ^{ [store cancel]; });
             break;
         }
         case SGModelReady:
@@ -309,12 +309,12 @@ static UIView *separator(void) {
         self->_changed();
     };
     if (!_store.downloading) choose();
-    else SGModelAsk((SGL(@"settings.dj.model.stop", @"Stop the download?")), self.switchMessage, SGL(@"settings.dj.model.switch", @"Switch"), NO, choose);
+    else SGModelAsk((SGL(@"settings.dj.model.stop", @"Stop the Download?")), self.switchMessage, SGL(@"settings.dj.model.switch", @"Switch"), NO, choose);
 }
 
 - (void)removeTapped {
     BOOL partial = _store.state != SGModelReady && !self.update;
-    SGModelAsk(partial ? (SGL(@"settings.dj.model.remove_paused", @"Remove the paused download?")) : self.removeTitle,
+    SGModelAsk(partial ? (SGL(@"settings.dj.model.remove_paused", @"Remove the Paused Download?")) : self.removeTitle,
                partial ? [NSString stringWithFormat:SGL(@"settings.dj.model.free", @"It frees %@. A new download starts from the beginning."), SGModelBytes(_store.pausedBytes)] : self.removeMessage,
                SGL(@"settings.dj.model.remove", @"Remove"), YES, ^{
                    [self willRemove];

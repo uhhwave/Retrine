@@ -39,8 +39,7 @@ static BOOL wanted(UIView *list) {
     SPTPlayerState *state = SGPlayerState();
     NSString *playing = SGURIString(state.track.URI);
     CGSize size = list.bounds.size;
-    // A narrow window on an iPad is upright too, and has none of an iPhone's proportions.
-    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone
+    return SGRPlayerStylesFitDevice()
         && ([playing hasPrefix:@"spotify:track:"] || [playing hasPrefix:@"spotify:local:"])
         && size.width > 0 && size.width < kWidest && size.width < size.height
         && !SGRPlayerPageOpen() && !SGRPlayerVideoShowing() && !SGIsDJSession(state)
@@ -123,6 +122,9 @@ static SGRSkinView *make(void) {
         case SGRPlayerStyleRecord: return [SGRSkinRecord new];
         case SGRPlayerStyleHandheld: return [SGRSkinHandheld new];
         case SGRPlayerStyleWater: return [SGRSkinWater new];
+        case SGRPlayerStyleAmp: return [SGRSkinAmp new];
+        case SGRPlayerStyleMedia9: return [SGRSkinMedia9 new];
+        case SGRPlayerStyleMedia11: return [SGRSkinMedia11 new];
         case SGRPlayerStyleStandard: break;
     }
     return nil;
@@ -161,6 +163,9 @@ static void place(UIScrollView *list) {
     sg_skin = skin;
     CGRect frame = {{0, -list.adjustedContentInset.top}, list.bounds.size};
     if (!CGRectEqualToRect(skin.frame, frame)) skin.frame = frame;
+    // In a language read from right to left the list is a mirror, and turns only its own cells back.
+    BOOL mirror = [list convertPoint:CGPointMake(1, 0) toView:nil].x < [list convertPoint:CGPointZero toView:nil].x;
+    if (mirror != (skin.transform.a < 0)) skin.transform = CGAffineTransformMakeScale(mirror ? -1 : 1, 1);
     if (skin.superview != list) [list addSubview:skin];
     else if (list.subviews.lastObject != skin) [list bringSubviewToFront:skin];
     SGGestureAttach(skin);   // the double tap is on the cover, which is under a style
@@ -213,8 +218,7 @@ static void place(UIScrollView *list) {
 %end
 
 static void readStyle(void) {
-    NSInteger choice = SGInt(SGRKeyPlayerStyle, SGRPlayerStyleStandard);
-    sg_style = choice > SGRPlayerStyleStandard && choice <= SGRPlayerStyleWater ? choice : SGRPlayerStyleStandard;
+    sg_style = SGRPlayerStylePicked();
     static SGRSkinWatcher *watcher;
     if (watcher || sg_style == SGRPlayerStyleStandard) return;
     watcher = [SGRSkinWatcher new];
@@ -226,7 +230,7 @@ static void readStyle(void) {
 }
 
 void SGRPlayerSkinFollowStyle(void) {
-    if (!SGRedesignedUI() || UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return;
+    if (!SGRedesignedUI() || !SGRPlayerStylesFitDevice()) return;
     readStyle();
     sg_following = YES;
     place(playerList());
@@ -234,6 +238,6 @@ void SGRPlayerSkinFollowStyle(void) {
 }
 
 %ctor {
-    if (!SGRedesignedUI() || UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return;
+    if (!SGRedesignedUI() || !SGRPlayerStylesFitDevice()) return;
     readStyle();
 }

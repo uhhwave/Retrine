@@ -1,3 +1,5 @@
+#import "Shared/LockScreenLyrics/LockScreenLyrics.h"
+
 // Actual automatic chain + actual OpenAI provider memo/parser; only HTTP and credentials are fixtures.
 static id autoRetryReply(NSArray *values) {
     NSMutableArray *rows = [NSMutableArray arrayWithCapacity:values.count];
@@ -13,7 +15,7 @@ static NSArray *autoRetryProvider(NSString *track, NSArray *lines) {
     waitFor(^BOOL { return calls == 1; }); return result;
 }
 static NSArray *autoRetryChain(NSString *track, NSArray *lines) {
-    NSUInteger revision = SGRAutoTranslationClaim(track, @"ko"); CHECK(revision);
+    NSUInteger revision = SGRAutoTranslationClaim(track, @"ko", lines); CHECK(revision);
     NSUInteger token = SGLyricsBeginTranslation(track, @"ko"); CHECK(token);
     SGRAutoTranslationRegister(track, @"ko", token);
     __block NSUInteger calls = 0; __block NSArray *result;
@@ -27,6 +29,42 @@ static NSArray *autoRetryChain(NSString *track, NSArray *lines) {
     });
     waitFor(^BOOL { return calls == 1; }); return result;
 }
+static void checkHeadlessReplacement(void) {
+    NSString *track = @"headless-replacement";
+    NSArray *first = aiLines(@[@"Shared words", @"First version"]);
+    NSArray *replacement = @[@"Shared words", @"Replacement version"];
+    NSArray<SGKaraokeLine *> *second = aiLines(replacement);
+    deviceAvailable = YES;
+    [NSUserDefaults.standardUserDefaults setObject:@[@(SGRAutoTranslatorOnDevice)] forKey:SGRKeyLyricsAutoTranslationOrder];
+    SGRAutoTranslationSettingsChanged();
+    // A warm analysis makes the second delivery reach the busy job before the first reply is released.
+    __block BOOL analyzed = NO;
+    SGRAnalyzeLyricsLanguage(second, @"ko", ^(BOOL foreign, NSString *language) { CHECK(foreign); analyzed = YES; });
+    waitFor(^BOOL { return analyzed; });
+    heldDeviceReplies = [NSMutableArray array];
+    __block NSArray *installed = first;
+    SGRAutoTranslateWithoutView(track, first, ^BOOL { return installed == first; }, ^{});
+    waitFor(^BOOL { return heldDeviceReplies.count == 1; });
+    installed = second;
+    __block BOOL loaded = NO;
+    SGRAutoTranslateWithoutView(track, second, ^BOOL { return installed == second; }, ^{ loaded = YES; });
+    waitFor(^BOOL { return loaded; });
+    CHECK(heldDeviceReplies.count == 1);
+    SGRAutoTranslated finishFirst = heldDeviceReplies[0];
+    finishFirst(@[@"shared answer", @"old answer"], nil);
+    waitFor(^BOOL { return heldDeviceReplies.count == 2; });
+    SGRAutoTranslated finishSecond = heldDeviceReplies[1];
+    finishSecond(@[@"replacement answer"], nil);
+    waitFor(^BOOL { return !SGRTranslationJobRunning(track, @"ko"); });
+    CHECK([second[0].translation isEqual:@"shared answer"] && [second[1].translation isEqual:@"replacement answer"]);
+    CHECK(!SGRAutoTranslationClaim(track, @"ko", aiLines(replacement)));
+    CHECK(heldDeviceReplies.count == 2);
+    heldDeviceReplies = nil;
+    __block BOOL deleted = NO;
+    SGLyricsDeleteTranslationWithCompletion(track, @"ko", ^(NSError *error) { CHECK(!error); deleted = YES; });
+    waitFor(^BOOL { return deleted; });
+}
+
 static void checkAutoRetry(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSArray *keys = @[SGKeyLyricsOpenAIBaseURL, SGKeyLyricsOpenAIModel, SGRKeyLyricsAutoTranslationOrder];
@@ -62,7 +100,7 @@ static void checkAutoRetry(void) {
         CHECK(status.phase == (partial.boolValue ? SGRAutoTranslationPhasePartial : SGRAutoTranslationPhaseFailed));
         CHECK(partial.boolValue ? ([first[1] isEqual:@"first translation"] && ![first[2] length]) : !first);
         CHECK([lines[0].translation isEqual:@"keep existing translation"]);
-        CHECK(!SGRAutoTranslationClaim(track, @"ko"));
+        CHECK(!SGRAutoTranslationClaim(track, @"ko", lines));
         // A second identity already has a provider memo. Retry must not globally disable/clear it.
         NSArray<SGKaraokeLine *> *otherLines = aiLines(texts); otherLines[0].translation = @"other existing";
         aiReplies = [@[autoRetryReply(@[@"ignore", @"other first", @"other second"])] mutableCopy];
@@ -92,8 +130,16 @@ static void checkAutoRetry(void) {
         NSArray<SGKaraokeLine *> *ordinary = aiLines(texts); ordinary[0].translation = @"keep existing translation";
         autoRetryChain(track, ordinary);
         CHECK(!aiReplies.count && SGRAutoTranslationProgressFor(track, @"ko").phase == SGRAutoTranslationPhaseComplete);
+        CHECK(!SGRAutoTranslationClaim(track, @"ko", aiLines(texts)));
+        NSArray *replacement = @[@"Already translated source", @"Blue robot", @"Updated words"];
+        NSArray<SGKaraokeLine *> *newLines = aiLines(replacement);
+        newLines[0].translation = @"keep existing translation";
+        aiReplies = [@[autoRetryReply(@[@"ignore", @"first", @"new translation"])] mutableCopy];
+        CHECK([autoRetryChain(track, newLines)[2] isEqual:@"new translation"]);
+        CHECK(!SGRAutoTranslationClaim(track, @"ko", aiLines(replacement)));
         SGRAutoTranslationSettingsChanged();
     }
+    checkHeadlessReplacement();
     for (NSString *key in keys) { if (saved[key] == NSNull.null) [defaults removeObjectForKey:key]; else [defaults setObject:saved[key] forKey:key]; }
     testKeys = savedKeys; openAIKeys = savedCredentials; testLanguage = savedLanguage;
     bingEnabled = savedBing; deviceAvailable = savedDevice; autoRetryEnabled = savedAuto; aiReplies = nil;

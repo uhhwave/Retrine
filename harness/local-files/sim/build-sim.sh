@@ -15,7 +15,7 @@ rm -rf "$OUT/gen" "$OUT/EditInfoHarness.app"; mkdir -p "$OUT/gen" "$OUT/EditInfo
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -Wall \
     -I"$SRC" -I"$SRC/Shared/LocalFiles" -isysroot "$SDK" -Wno-deprecated-declarations \
-    "$HERE/main.m" "$HERE/../../scene.m" "$OUT/gen/EditInfoMenu.m" "$LOCAL/LocalFiles.m" "$LOCAL/LocalInfoLookup.m" "$LOCAL/LocalInfoReview.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGViewTree.m" \
+    "$HERE/main.m" "$HERE/../../scene.m" "$OUT/gen/EditInfoMenu.m" "$LOCAL/LocalFiles.m" "$LOCAL/LocalInfoLookup.m" "$LOCAL/LocalInfoReview.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGBackdropLuma.m" "$SRC/Core/SGViewTree.m" \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     "$SRC/Settings/SGPageStyle.m" "$SRC/../../harness/shared/settings-bars.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGLocalize.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework UniformTypeIdentifiers -framework Foundation -framework ImageIO \

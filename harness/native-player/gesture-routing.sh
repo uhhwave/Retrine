@@ -8,6 +8,6 @@ trap 'rm -rf "$out"' EXIT
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target "$(uname -m)-apple-ios26.0-macabi" -isysroot "$sdk" \
     -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" -fobjc-arc \
-    -Wall -Werror -I"$src" -I"$src/Shared/Gestures" "$out/Gestures.m" gesture-routing.m \
-    -framework Foundation -framework UIKit -o "$out/check"
-"$out/check"
+    -Wall -Werror -I"$src" -I"$src/Shared/Gestures" "$out/Gestures.m" "$src/Shared/Gestures/GestureZones.m" gesture-routing.m \
+    -framework Foundation -framework UIKit -o "$out/gesture-routing"
+"$out/gesture-routing"

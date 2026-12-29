@@ -66,7 +66,7 @@ SGModRow *SGTrimSilenceRow(void) {
 SGModRow *SGTrimSavedRow(void) {
     return SGSearchIdentified(SGStatRow(SGL(@"settings.trim_silence.saved", @"Time saved by trimming"), ^{
         double total = [NSUserDefaults.standardUserDefaults doubleForKey:SGKeyTrimSilenceSaved] + SGPlayerTrimTimeSaved() - sg_saved;
-        return [NSString stringWithFormat:SGL(@"settings.sponsorblock.seconds", @"%.0f s"), total];
+        return SGLTimeSaved(total);
     }), SGKeyTrimSilenceSaved);
 }
 

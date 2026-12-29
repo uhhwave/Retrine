@@ -11,7 +11,7 @@ static NSString *const kOrders = @"retrine.library.pinOrder";
 static NSHashTable *lists;
 static dispatch_queue_t updates;
 static NSMutableDictionary<NSString *, NSArray<NSString *> *> *orders;
-static NSMutableDictionary<NSData *, NSNumber *> *removedCounts;
+static SGRLibraryRemovals *removedCounts;
 static NSArray<NSString *> *wholeOrder;
 static SGAccountScope *account;
 
@@ -25,6 +25,7 @@ static void save(NSArray<NSString *> *order) {
 
 @interface SGPinnedList : NSObject
 @property (nonatomic) SGPinList kind;
+@property (nonatomic) SGPinHidden hidden;
 @property (nonatomic, copy) BOOL (^next)(NSData *);
 @property (nonatomic, copy) NSArray<SGPin *> *pins;
 @end
@@ -34,7 +35,7 @@ static void accountChanged(void) {
         SGAccountScope *current = SGAccountScope.current;
         if (account == current) return;
         if (account) [lists removeAllObjects];
-        [removedCounts removeAllObjects];
+        removedCounts = [SGRLibraryRemovals new];
         account = current;
         wholeOrder = nil;
     }
@@ -51,13 +52,13 @@ static void accountChanged(void) {
             if (replay && (!account || ![lists containsObject:self])) return NO;
             if ([lists containsObject:self]) {
                 NSArray<SGPin *> *pins;
-                BOOL whole;
+                NSArray<NSString *> *complete;
                 NSArray *stored = account ? orders[account.key] : nil;
-                changed = SGPinOrderAnswer(answer, stored, &pins, &whole);
+                changed = SGPinOrderAnswer(answer, stored, _hidden, &pins, &complete);
                 _answer = answer;
                 _pins = pins;
-                if (!replay && _kind == SGPinListWhole && whole && pins.count) {
-                    wholeOrder = [pins valueForKey:@"uri"];
+                if (!replay && _kind == SGPinListWhole && complete.count) {
+                    wholeOrder = complete;
                     if (stored) save(wholeOrder);
                 }
             }
@@ -93,21 +94,36 @@ static void showOrder(void) {
     NSData *listKey = filtering ? SGRLibraryFilterListKey(payload) : nil;
     uint64_t skip = filtering ? SGRLibraryRequestSkip(payload) : 0;
     uint64_t priorRemoved = 0;
-    if (filtering && listKey && skip > 0) {
+    __weak SGRLibraryRemovals *history = nil;
+    if (listKey) {
         @synchronized (lists) {
             accountChanged();
-            priorRemoved = removedCounts[listKey].unsignedLongLongValue;
+            history = removedCounts;
+            priorRemoved = [removedCounts beforeSkip:skip list:listKey];
         }
         if (priorRemoved > 0) {
             payload = SGRLibraryShiftRequestSkip(payload, priorRemoved) ?: payload;
         }
     }
 
+    BOOL (^display)(NSData *) = next;
+    if (filtering) {
+        display = ^BOOL(NSData *answer) {
+            NSUInteger droppedMain = 0;
+            NSData *filtered = SGRLibraryFilterAnswer(answer, hideLiked, hideEpisodes, hideLocal,
+                                                      priorRemoved, &droppedMain, NULL);
+            if (listKey) {
+                @synchronized (lists) { [history record:droppedMain atSkip:skip priorRemoved:priorRemoved list:listKey]; }
+            }
+            return next(filtered ?: answer);
+        };
+    }
     SGPinnedList *list = nil;
     if (kind != SGPinListOther) {
         list = [SGPinnedList new];
         list.kind = kind;
-        list.next = next;
+        list.hidden = (SGPinHidden){hideLiked, hideEpisodes, hideLocal};
+        list.next = display;
         @synchronized (lists) {
             accountChanged();
             [lists addObject:list];
@@ -115,18 +131,8 @@ static void showOrder(void) {
     }
 
     return %orig(service, method, payload, ^BOOL(NSData *answer) {
-        if (![answer isKindOfClass:NSData.class]) return list ? list.next(answer) : next(answer);
-        NSData *effective = answer;
-        if (filtering) {
-            NSUInteger droppedMain = 0;
-            NSData *filtered = SGRLibraryFilterAnswer(answer, hideLiked, hideEpisodes, hideLocal,
-                                                      skip > 0 ? priorRemoved : 0, &droppedMain, NULL);
-            if (listKey && skip == 0) {
-                @synchronized (lists) { removedCounts[listKey] = @(droppedMain); }
-            }
-            if (filtered) effective = filtered;
-        }
-        return list ? [list take:effective replay:NO] : next(effective);
+        if (![answer isKindOfClass:NSData.class]) return next(answer);
+        return list ? [list take:answer replay:NO] : display(answer);
     });
 }
 %end
@@ -312,7 +318,7 @@ static NSArray<UIAccessibilityCustomAction *> *movesOf(UICollectionViewCell *cel
     if (!SGRedesignedUI()) return;
     lists = [NSHashTable weakObjectsHashTable];
     orders = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kOrders] mutableCopy] ?: [NSMutableDictionary dictionary];
-    removedCounts = [NSMutableDictionary dictionary];
+    removedCounts = [SGRLibraryRemovals new];
     updates = dispatch_queue_create("retrine.library.pinOrder", DISPATCH_QUEUE_SERIAL);
     [NSNotificationCenter.defaultCenter addObserverForName:SGAccountDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
         accountChanged();

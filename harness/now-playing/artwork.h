@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "../harness-wait.h"
 #import "Shared/LockScreenLyrics/LockScreenLyrics.h"
-@class SPTPlayerState, SGKaraokeLine;
+@class SPTPlayerState, SGKaraokeLine, UIImage;
 @protocol SGPlayerStateObserver;
 extern __weak id<SGPlayerStateObserver> harnessFirstReportObserver;
 void check(BOOL ok, NSString *what);
@@ -18,6 +18,7 @@ void harnessPosition(NSInteger position);
 void harnessReport(NSString *uri, NSString *title);
 void harnessReportState(id source, SPTPlayerState *snapshot);
 void harnessMetadata(NSDictionary *metadata);
+void harnessActivityCover(NSString *key, UIImage *image);
 NSDictionary *harnessSystem(void);
 NSUInteger harnessSets(void);
 void artworkChecks(void);

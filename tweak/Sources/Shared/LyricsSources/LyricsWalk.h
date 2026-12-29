@@ -8,6 +8,7 @@
 @property (nonatomic) BOOL wordWindow, waitingForPriority;
 @property (nonatomic) BOOL concurrent, finished, instrumental;
 @property (nonatomic) BOOL budgetReached;
+@property (nonatomic) BOOL previewing;
 @property (nonatomic) BOOL deferred;
 @property (nonatomic, strong) NSMutableSet<NSString *> *started, *inFlight;
 @property (nonatomic, strong) dispatch_source_t hedgeTimer, budgetTimer, pickTimer;
@@ -59,9 +60,11 @@ BOOL SGLyricsWalkIsAnotherSong(SGLyricsWalk *walk, NSString *key, SGLyricsResult
 BOOL SGLyricsWalkCanJoin(SGLyricsWalk *walk, NSString *key);
 
 BOOL SGLyricsCurrentWalk(SGLyricsWalk *walk);
+void SGLyricsCancelInvocations(SGLyricsWalk *walk);
 SGLyricsResult *SGLyricsFetchedSnapshot(SGLyricsResult *fresh);
 BOOL SGLyricsCompleteSync(SGLyricsResult *answer);
 SGKaraokeTiming SGLyricsSheetTiming(NSArray<SGKaraokeLine *> *lines);
+BOOL SGLyricsTimingAllowed(NSString *key, SGKaraokeTiming timing);
 NSComparisonResult SGLyricsCompareLines(NSArray<SGKaraokeLine *> *candidate, NSArray<SGKaraokeLine *> *incumbent);
 BOOL SGLyricsOutrankedLineSource(SGLyricsWalk *walk, SGLyricsProvider *provider);
 NSArray<NSString *> *SGLyricsBlockers(SGLyricsWalk *walk);

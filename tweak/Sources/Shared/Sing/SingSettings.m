@@ -2,7 +2,8 @@
 // (SGSingCard.m: the song, what Sing is doing, the vocals and the rest traced live, play and pause, the vocals'
 // level and its three stops), Sing's switch, which turns the mic on and off at once, Ignore heat warnings, the voice
 // model (SGSingModelPicker.m: Best quality, Light, Instruments or Combined, its download and its removal), the
-// drums', the bass's and the rest's levels with Instruments or Combined, a link to Stage (StageSettings.m), and Runs on under
+// drums', the bass's and the rest's levels with Instruments or Combined (whose second model runs while the page is open or one
+// of them is off 100%), a link to Stage (StageSettings.m), and Runs on under
 // Advanced. While the page is on screen with Spotify in front, the card's reads of its lines keep Sing separating
 // the playing song even at As sung, where it otherwise rests (SGSingReadLevels), so what the card shows and what
 // its slider sets are heard at once; popped, covered or in the background, the page no longer counts.
@@ -44,15 +45,137 @@ BOOL SGSingButtonShown(void) {
     return SGFlag(SGKeySingButton, SGSingOSSupported());
 }
 
-static SGModRow *savedRow(void) {
-    return SGStatActionRow(SGL(@"settings.karaoke.saved.title", @"Saved Karaoke"),
-                           SGL(@"settings.karaoke.saved.subtitle", @"Songs you've sung before start sooner and use less battery."),
-                           ^NSString *{ return SGSingCacheSummary() ?: SGL(@"settings.karaoke.saved.none", @"None"); }, ^{
-        if (!SGSingCacheSummary()) return;
-        SGModelAsk(SGL(@"settings.karaoke.saved.delete", @"Delete saved Karaoke?"),
-                   SGL(@"settings.karaoke.saved.message", @"The voice model will process each song again the next time you sing it. Your songs in Spotify will stay."),
-                   SGL(@"common.delete", @"Delete"), YES, ^{ SGSingForgetSongs(); });
+static NSString *formatDuration(double seconds) {
+    NSInteger total = MAX(0, (NSInteger)llround(seconds));
+    return [NSString stringWithFormat:@"%ld:%02ld", (long)(total / 60), (long)(total % 60)];
+}
+
+static NSString *formatLimitMB(NSInteger mb) {
+    if (mb >= 1024 && (mb % 1024) == 0) {
+        return [NSString stringWithFormat:SGL(@"settings.karaoke.saved.limit_gb", @"%ld GB"), (long)(mb / 1024)];
+    }
+    return [NSString stringWithFormat:SGL(@"settings.karaoke.saved.limit_mb", @"%ld MB"), (long)mb];
+}
+
+@interface SGSingSavedPage : SGModPage
+@end
+
+@implementation SGSingSavedPage {
+    NSArray<SGSingMaskManifestEntry *> *_entries;
+}
+
+- (void)reloadEntries {
+    _entries = SGSingCacheEntries();
+    [self updateIntro:nil sections:[self buildSections]];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reloadEntries];
+}
+
+- (NSArray<SGModSection *> *)buildSections {
+    __weak typeof(self) weakSelf = self;
+    SGModRow *save = SGSwitchRow(SGL(@"settings.karaoke.saved.save.title", @"Save karaoke masks"),
+                                 SGL(@"settings.karaoke.saved.save.subtitle", @"Stores separated masks locally on this iPhone. Audio is never saved."),
+                                 SGKeySingMasksSave);
+    save.defaultOn = YES;
+    save.changed = ^(BOOL on) { SGSingMasksSettingsChanged(); };
+
+    SGModRow *use = SGSwitchRow(SGL(@"settings.karaoke.saved.use.title", @"Use saved masks"),
+                                SGL(@"settings.karaoke.saved.use.subtitle", @"Reuses saved masks so songs you've sung before prepare faster."),
+                                SGKeySingMasksUse);
+    use.defaultOn = YES;
+    use.changed = ^(BOOL on) { SGSingMasksSettingsChanged(); };
+
+    NSArray<NSNumber *> *limits = @[@250, @500, @1024, @2048];
+    NSMutableArray<NSString *> *limitLabels = [NSMutableArray arrayWithCapacity:limits.count];
+    for (NSNumber *mb in limits) [limitLabels addObject:formatLimitMB(mb.integerValue)];
+    SGModRow *limit = SGMenuRow(SGL(@"settings.karaoke.saved.limit.title", @"Storage limit"), limitLabels, ^NSString *{
+        return formatLimitMB(SGSingMasksLimitMB());
+    }, ^(NSInteger index) {
+        if (index < 0 || index >= (NSInteger)limits.count) return;
+        SGSetInt(SGKeySingMasksLimitMB, limits[index].integerValue);
+        SGSingMasksSettingsChanged();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            [weakSelf reloadEntries];
+        });
     });
+    limit.searchIdentifier = SGKeySingMasksLimitMB;
+
+    NSMutableArray<SGModSection *> *sections = [NSMutableArray array];
+    [sections addObject:SGNotedSection(nil, @[save, use, limit],
+        [NSString stringWithFormat:SGL(@"settings.karaoke.saved.limit_footer", @"Saves the voice model's masks, not audio. Above %@, songs you haven't sung in the longest time are removed first."),
+         formatLimitMB(SGSingMasksLimitMB())])];
+
+    NSMutableArray<SGModRow *> *trackRows = [NSMutableArray array];
+    for (SGSingMaskManifestEntry *entry in _entries) {
+        NSString *title = entry.title.length ? entry.title : (entry.track.length ? entry.track : entry.filename);
+        NSMutableArray<NSString *> *parts = [NSMutableArray array];
+        if (entry.artist.length) [parts addObject:entry.artist];
+        if (entry.savedSeconds > 0.5) [parts addObject:formatDuration(entry.savedSeconds)];
+        NSString *sizeText = [NSByteCountFormatter stringFromByteCount:entry.bytes countStyle:NSByteCountFormatterCountStyleFile];
+        if (sizeText.length) [parts addObject:sizeText];
+        NSString *subtitle = [parts componentsJoinedByString:@" · "];
+        NSString *filename = entry.filename;
+        SGModRow *row = SGActionRow(title, subtitle, ^{
+            SGModelAsk(SGL(@"settings.karaoke.saved.delete_one.title", @"Delete saved song?"),
+                       SGL(@"settings.karaoke.saved.delete_one.message", @"The voice model will process this song again the next time you sing it."),
+                       SGL(@"common.delete", @"Delete"), YES, ^{
+                SGSingForgetSong(filename, ^{ [weakSelf reloadEntries]; });
+            });
+        });
+        SGWithStyle(row, SGActionStylePlain);
+        [trackRows addObject:row];
+    }
+    if (trackRows.count) {
+        [sections addObject:SGSection(SGL(@"settings.karaoke.saved.tracks.header", @"Saved Songs"), trackRows)];
+    }
+
+    SGModRow *clear = SGStatActionRow(SGL(@"settings.karaoke.saved.clear", @"Clear Saved Karaoke"), nil, ^NSString *{
+        return SGSingCacheSummary() ?: SGL(@"settings.karaoke.saved.none", @"None");
+    }, ^{
+        if (!SGSingCacheSummary()) return;
+        SGModelAsk(SGL(@"settings.karaoke.saved.delete", @"Delete Saved Karaoke?"),
+                   SGL(@"settings.karaoke.saved.message", @"The voice model will process each song again the next time you sing it. Your songs in Spotify will stay."),
+                   SGL(@"common.delete", @"Delete"), YES, ^{
+            SGSingForgetSongs();
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                [weakSelf reloadEntries];
+            });
+        });
+    });
+    SGWithStyle(clear, _entries.count ? SGActionStyleErase : SGActionStylePlain);
+    [sections addObject:SGSection(nil, @[clear])];
+    return sections;
+}
+
+- (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
+    return _entries.count > 0 && indexPath.section == 1 && indexPath.row < (NSInteger)_entries.count;
+}
+
+- (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (editingStyle != UITableViewCellEditingStyleDelete) return;
+    if (indexPath.section != 1 || indexPath.row < 0 || indexPath.row >= (NSInteger)_entries.count) return;
+    NSString *filename = _entries[indexPath.row].filename;
+    __weak typeof(self) weakSelf = self;
+    SGSingForgetSong(filename, ^{ [weakSelf reloadEntries]; });
+}
+
+@end
+
+static UIViewController *savedPage(void) {
+    SGSingSavedPage *page = [[SGSingSavedPage alloc] initWithTitle:SGL(@"settings.karaoke.saved.title", @"Saved Karaoke")
+                                                             intro:nil sections:@[] footer:nil];
+    [page reloadEntries];
+    return page;
+}
+
+static SGModRow *savedRow(void) {
+    SGModRow *row = SGPageRow(SGL(@"settings.karaoke.saved.title", @"Saved Karaoke"), ^UIViewController *{ return savedPage(); });
+    row.subtitle = SGL(@"settings.karaoke.saved.subtitle", @"Songs you've sung before start sooner and use less battery.");
+    row.value = ^NSString *{ return SGSingCacheSummary() ?: SGL(@"settings.karaoke.saved.none", @"None"); };
+    return row;
 }
 
 UIViewController *SGSingSettingsPage(void) {
@@ -120,7 +243,13 @@ UIViewController *SGSingSettingsPage(void) {
         SGNotedSection(model.title, @[model],
                        SGL(@"settings.karaoke.model.footer", @"Each model is downloaded and kept on its own, and Karaoke needs only the chosen one. Combined runs both Best quality and Instruments. A switch takes effect "
                        @"without restarting Spotify: the model loads in a few seconds, and the song plays as it is until it is in.")),
-        SGNotedSection(SGL(@"settings.karaoke.model.instruments", @"Instruments"), @[instrument(SGL(@"settings.karaoke.drums", @"Drums"), SGKeySingDrums), instrument(SGL(@"settings.karaoke.bass", @"Bass"), SGKeySingBass), instrument(SGL(@"settings.karaoke.other", @"Other"), SGKeySingOther)],
+        SGNotedSection(SGL(@"settings.karaoke.model.instruments", @"Instruments"), @[
+            instrument(SGL(@"settings.karaoke.drums", @"Drums"), SGKeySingDrums),
+            instrument(SGL(@"settings.karaoke.bass", @"Bass"), SGKeySingBass),
+            instrument(SGL(@"settings.karaoke.guitar", @"Guitar"), SGKeySingGuitar),
+            instrument(SGL(@"settings.karaoke.piano", @"Piano"), SGKeySingPiano),
+            instrument(SGL(@"settings.karaoke.other", @"Other"), SGKeySingOther),
+        ],
                        SGL(@"settings.karaoke.levels.footer", @"How loud each part plays while Karaoke is on: 0% takes it out, 100% leaves it as recorded. Other is "
                        @"everything but the vocals, the drums and the bass.")),
         SGNotedSection(nil, @[savedRow()], SGL(@"settings.karaoke.saved.footer", @"Saves the voice model's results, not audio. Above 500 MB, songs you haven't sung in the longest time are removed first.")),

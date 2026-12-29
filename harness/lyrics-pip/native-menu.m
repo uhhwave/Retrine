@@ -40,6 +40,9 @@ BOOL SGPlayerMenuReplaced(UIViewController *menu) { return NO; }
 BOOL SGHidden(NSString *key) { return [NSUserDefaults.standardUserDefaults boolForKey:key]; }
 void SGSetEnabled(NSString *key, BOOL on) { [NSUserDefaults.standardUserDefaults setBool:on forKey:key]; }
 void SGDSPApply(NSString *effect) {}
+BOOL SGDSPFollowingPreset(void) { return NO; }
+void SGDSPLeaveTrackPreset(void) {}
+void SGDSPRestoreUnderlyingReverb(NSNumber *amount) {}
 
 static UIViewController *sheet(BOOL header) {
     UIViewController *menu = [UIViewController new];

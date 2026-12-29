@@ -32,7 +32,7 @@ static BOOL otherVersion(void) {
 }
 
 static SGProblem eevee(void) {
-    return @[SGL(@"settings.environment.eevee.title", @"EeveeSpotify is injected too"),
+    return @[SGL(@"settings.environment.eevee.alert.title", @"EeveeSpotify Is Injected Too"),
              SGL(@"settings.environment.eevee.message", @"Retrine already blocks ads and brings lyrics, and EeveeSpotify hooks the same parts of Spotify. With both, Spotify can freeze as it starts or show the wrong lyrics. Sign Spotify again without EeveeSpotify.")];
 }
 
@@ -47,7 +47,7 @@ static SGProblem version(void) {
     NSArray<NSString *> *likely = SGSpotifyLikelyWorksVersions;
     NSString *also = !likely.count ? @""
         : [NSString stringWithFormat:SGL(@"settings.environment.version.likely_suffix", @" Likely to work: %@."), [likely componentsJoinedByString:@", "]];
-    return @[[NSString stringWithFormat:SGL(@"settings.environment.version.mismatch.title", @"Spotify %@ is not supported"), SGSpotifyVersion()],
+    return @[[NSString stringWithFormat:SGL(@"settings.environment.version.mismatch.title", @"Spotify %@ Is Not Supported"), SGSpotifyVersion()],
              [NSString stringWithFormat:SGL(@"settings.environment.version.mismatch.message", @"Supported Spotify versions: %@.%@ On other versions, some changes may not work and some screens may look wrong or crash."),
                  [SGSpotifySupportedVersions componentsJoinedByString:@", "], also]];
 }
@@ -73,30 +73,32 @@ static BOOL withoutAppChanges(void) {
 }
 
 static SGProblem appChanges(void) {
-    return @[SGL(@"settings.environment.app_changes.title", @"Installed without Retrine's app changes"),
+    return @[SGL(@"settings.environment.app_changes.title", @"Installed Without Retrine's App Changes"),
              [NSString stringWithFormat:SGL(@"settings.environment.app_changes.message", @"Some of what Retrine does needs changes to the app that only its IPA build makes. Without them, %@. Build the IPA with Retrine instead of injecting its .deb."),
                  joined(missingAppChanges(), SGL(@"settings.environment.app_changes.and", @"and"))]];
 }
 
 static SGProblem fellBack(void) {
-    return @[SGL(@"settings.environment.fallback.title", @"The redesign did not start"),
+    return @[SGL(@"settings.environment.fallback.title", @"The Redesign Did Not Start"),
              [NSString stringWithFormat:SGL(@"settings.environment.fallback.message", @"Spotify did not get going with the redesign on iOS %@, so it is back in Native and Redesigned UI is off. Retrine Settings can turn it on again."),
                  UIDevice.currentDevice.systemVersion]];
 }
 
 // One problem is the alert's title and message; several are a paragraph each under a count.
 static void tell(NSArray<SGProblem> *list) {
-    NSString *title = list.count == 1 ? list[0][0] : [NSString stringWithFormat:SGL(@"settings.environment.multiple_problems.alert.title", @"%lu things to know"), (unsigned long)list.count];
+    NSString *title = list.count == 1 ? list[0][0] : [NSString stringWithFormat:SGL(@"settings.environment.multiple_problems.alert.title", @"%lu Things to Know"), (unsigned long)list.count];
     NSMutableArray<NSString *> *paragraphs = [NSMutableArray array];
     for (SGProblem problem in list) {
-        [paragraphs addObject:list.count == 1 ? problem[1] : [NSString stringWithFormat:@"%@.\n%@", problem[0], problem[1]]];
+        [paragraphs addObject:list.count == 1 ? problem[1] : [NSString stringWithFormat:@"%@\n%@", problem[0], problem[1]]];
     }
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
                                                                   message:[paragraphs componentsJoinedByString:@"\n\n"]
                                                            preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:nil]];
     SGPresentDark(alert);
-    [SGTopController() presentViewController:alert animated:YES completion:nil];
+    [SGTopController() presentViewController:alert animated:YES completion:^{
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyRedesignFellBack];
+    }];
 }
 
 // What another tweak, installed over the same Spotify before Retrine, left in the app's storage that Retrine
@@ -141,7 +143,7 @@ static void publishCleanupSize(NSString *size) {
 }
 
 static void showCleanup(NSArray<NSURL *> *leftovers, NSString *size) {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:SGL(@"settings.environment.leftovers.alert.title", @"A previous tweak left %@ on this iPhone"), size]
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:SGL(@"settings.environment.leftovers.alert.title", @"A Previous Tweak Left %@ on This iPhone"), size]
                                                                   message:SGL(@"settings.environment.leftovers.alert.message", @"Its Karaoke voice model and its saved lock screen videos are still in Spotify's storage, and Retrine uses neither. Your listening history and audio effects stay.")
                                                            preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.delete", @"Delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {

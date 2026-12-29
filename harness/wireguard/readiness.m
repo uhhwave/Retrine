@@ -1047,16 +1047,21 @@ static void checkOfflineRefusedDuringStart(void) {
         CHECK(fireRecovery() == 0 && notices == 0);
     });
 
-    // Release startup with permanent SGWGStartRefused: blocked state, visible reason,
-    // immediate recovery notification, and re-armed recovery timer without any other lifecycle event.
     dispatch_semaphore_signal(cont);
     waitFor(^BOOL{ return !gStarting && gBlockAll; });
     drain();
     CHECK(SGWGCurrentState() == SGWGStateBlocked && !SGWGHealthy() && !SGWGReady());
     CHECK(SGWGCurrentFailureReason() == SGWGFailureEngineStartRefused);
     CHECK(notices == 1);
-    dispatch_sync(gQueue, ^{ CHECK(fireRecovery() == 1); });
-    puts("PASS permanent startup refusal after offline pause restores blocked state, recovery notice, and timer");
+    dispatch_sync(gQueue, ^{ CHECK(!fireRecovery()); });
+    [NSNotificationCenter.defaultCenter postNotificationName:@"UIApplicationDidBecomeActiveNotification" object:nil];
+    dispatch_sync(gQueue, ^{
+        CHECK(fireRecovery() && notices == 2);
+        presenterAvailable = YES;
+        CHECK(fireRecovery() && notices == 3 && presentedNotice);
+        CHECK(!fireRecovery() && !SGWGRecoveryPresentationCompletion(NULL));
+    });
+    puts("PASS permanent startup refusal stops repairs but retries foreground notice until shown");
 }
 
 int main(int argc, char **argv) {
@@ -1407,7 +1412,7 @@ int main(int argc, char **argv) {
                 }
                 CHECK(SGWGActiveThisLaunch() && SGWGGuardsInstalled() && !SGWGReady());
                 unsigned scans = nativeScans, checks = admissions;
-                dispatch_sync(gQueue, ^{ fireRecovery(); });
+                dispatch_sync(gQueue, ^{ CHECK(!fireRecovery()); });
                 CHECK(nativeScans == scans && admissions == checks && !transports);
                 CHECK(SGWGCurrentState() == SGWGStateBlocked);
                 CHECK(SGWGCurrentFailureReason() == SGWGFailureImageUUIDMismatch);
@@ -1427,6 +1432,7 @@ int main(int argc, char **argv) {
             }
             if (getenv("SGWG_TEST_SAVE_PASSWORD")) {
                 CHECK(SGWGCurrentState() == SGWGStateBlocked && !gBlockAll && gCredentialStatus == errSecItemNotFound);
+                dispatch_sync(gQueue, ^{ CHECK(!fireRecovery()); });
                 CHECK(SGWGCurrentFailureReason() == SGWGFailureProxyPasswordMissing);
                 CHECK(!SGWGSaveConnection(gKind, @"127.0.0.1", @"1080", @"fixture", @"not\nvalid", nil));
                 CHECK(!SGWGSaveConnection(gKind, @"127.0.0.1", @"1080", @"fixture",
@@ -1519,6 +1525,7 @@ int main(int argc, char **argv) {
                 });
                 puts("PASS presentation failure retries, shown outage has no notice wakes, new outage re-arms");
             }
+            [NSNotificationCenter.defaultCenter postNotificationName:@"UIApplicationWillResignActiveNotification" object:nil];
             dispatch_sync(gQueue, ^{
                 CHECK(fireRecovery() == 0);
                 // A Foundation ABI mismatch cannot be repaired by native slot scans.
@@ -1530,7 +1537,7 @@ int main(int argc, char **argv) {
                 CHECK(fireRecovery() == 1);
                 CHECK(nativeScans > scans && !SGWGGuardsInstalled());
                 scans = nativeScans;
-                fireRecovery();
+                CHECK(!fireRecovery());
                 CHECK(nativeScans == scans && !SGWGReady());
             });
             puts("PASS external proxy start; periodic scans limited to incomplete native slots");

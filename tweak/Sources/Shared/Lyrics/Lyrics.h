@@ -277,7 +277,9 @@ NSDictionary<NSString *, NSString *> *SGSpclientCurrentHeaders(void);
 // Asks spclient for a track's lyrics once, with the headers of Spotify's own requests, for when no
 // page of Spotify's has asked for them, e.g. with the app in the background.
 void SGKaraokeRequestLyrics(NSString *trackID);
-// Whether lyrics are caught and kept in this launch: something read them when Spotify started.
+// Main queue. Retain the shared keeper while a live reader needs it.
+id SGKaraokeAcquireReader(void);
+// Whether a launch or lock-screen reader keeps lyrics independently of temporary readers.
 BOOL SGKaraokeRuns(void);
 // Asks Spotify's JSON lyrics for the track once, and keeps its lines only if they are more finely
 // timed than the ones kept: the lyrics view was left with plain text, and Spotify may have it timed.

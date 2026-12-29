@@ -5,12 +5,14 @@
 #import "NavbarRadio.h"
 #import "BarBackdrop.h"
 #import "BarTint.h"
-#import "BarGeometry.h"
+#import "CollapsedBar.h"
 #import "TabBarLegacy.h"
 #import "TabBarLens.h"
 #import "Settings/SGSettingsIndex.h"
 #import "Shared/Gestures/TapActions.h"
 #import "Shared/Navigation/AddTabSheet.h"
+#import "Shared/Navigation/TabIcons.h"
+#import "Shared/MusicRecognition/MusicRecognition.h"
 #import "Shared/Navigation/BarTabs.h"
 #import "Shared/Navigation/StartPage.h"
 #import "Redesigned/Kit/SGRTokens.h"
@@ -18,8 +20,7 @@
 #import "Redesigned/Theme/AppLook.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 
-// What "Add a tab" offers: URIs Spotify's own router resolves to a page of its own, each with the
-// name of the SPTEncoreIcon class method that draws its glyph. Playlists was spotify:collection:playlists
+// Playlists was spotify:collection:playlists
 // until 0.20, which 9.1.78 knows only from its old iPad sidebar table and has no handler for (#66);
 // spotify:playlists is the form its collection URI parser lists, next to spotify:playlists:by-you.
 // The picker still asks the dispatcher about each one and leaves out what it has nowhere to send.
@@ -42,6 +43,8 @@ static NSArray<NSDictionary *> *tabPresets(void) {
         @{SGTabTitle: SGL(@"settings.tabbar.tab.concerts", @"Concerts"), SGTabURI: @"spotify:concerts", SGTabIcon: @"events"},
         @{SGTabTitle: SGL(@"settings.tabbar.tab.queue", @"Queue"), SGTabURI: @"spotify:now-playing:queue", SGTabIcon: @"queue"},
         @{SGTabTitle: SGL(@"settings.tabbar.tab.create", @"Create"), SGTabURI: @"spotify:create-menu", SGTabIcon: @"plus"},
+        @{SGTabTitle: SGL(@"settings.tabbar.preset.music_recognition", @"Music Recognition"), SGTabURI: SGMusicURI,
+          SGTabIcon: @"waveform.circle.fill", SGTabIconSet: SGTabIconSetSymbols},
     ];
 }
 
@@ -52,7 +55,7 @@ NSArray<NSDictionary *> *SGRNavbarShownTabs(void) {
     NSMutableArray<NSDictionary *> *tabs = [NSMutableArray array];
     for (NSArray<NSDictionary *> *group in visible) for (NSDictionary *entry in group) {
         NSString *ident = entry[SGRNavbarID], *uri = entry[SGRNavbarURI];
-        NSMutableDictionary *tab = [@{SGBarTabKeyID: uri ? ident : SGBarStockTabID(ident, SGRNavbarStockPage(ident)),
+        NSMutableDictionary *tab = [@{SGBarTabKeyID: uri ? ident : SGBarStockTabID(ident, SGStockNavbarPage(ident)),
                                       SGBarTabKeyTitle: SGRNavbarEntryTitle(entry) ?: ident} mutableCopy];
         tab[SGBarTabKeyURI] = uri;
         [tabs addObject:tab];
@@ -70,28 +73,17 @@ static NSString *collapsedEntryID(NSDictionary *entry) {
     NSString *ident = entry[SGRNavbarID], *uri = entry[SGRNavbarURI];
     if (!ident) return nil;
     if (uri || [ident isEqualToString:SGRRadioTabID]) return ident;
-    return SGBarStockTabID(ident, SGRNavbarStockPage(ident));
+    return SGBarStockTabID(ident, SGStockNavbarPage(ident));
 }
 
 static NSDictionary *previewTrailingEntry(NSArray<NSDictionary *> *main, NSArray<NSDictionary *> *apart) {
-    NSArray<NSDictionary *> *all = [main arrayByAddingObjectsFromArray:apart];
-    if (!SGEnabled(SGRKeyNavbarCollapsedLink)) {
-        NSString *picked = [NSUserDefaults.standardUserDefaults stringForKey:SGRKeyNavbarCollapsedTrailing];
-        if (picked.length) {
-            for (NSDictionary *entry in all) {
-                if ([collapsedEntryID(entry) isEqualToString:picked] || [entry[SGRNavbarID] isEqualToString:picked]) return entry;
-            }
-        }
-    }
-    if (apart.count) return apart.lastObject;
-    NSDictionary *customSearch = nil;
-    for (NSDictionary *entry in all) {
-        NSString *uri = entry[SGRNavbarURI] ?: SGRNavbarStockPage(entry[SGRNavbarID]);
-        if (![uri isEqualToString:@"spotify:search"] && ![uri isEqualToString:@"spotify:find"]) continue;
-        if (!entry[SGRNavbarURI]) return entry;
-        if (!customSearch) customSearch = entry;
-    }
-    return customSearch;
+    return SGRCollapsedTrailing([main arrayByAddingObjectsFromArray:apart], apart, ^BOOL(NSDictionary *entry, NSString *picked) {
+        return [collapsedEntryID(entry) isEqualToString:picked] || [entry[SGRNavbarID] isEqualToString:picked];
+    }, ^SGRCollapsedSearch(NSDictionary *entry) {
+        NSString *uri = entry[SGRNavbarURI] ?: SGStockNavbarPage(entry[SGRNavbarID]);
+        if (![uri isEqualToString:@"spotify:search"] && ![uri isEqualToString:@"spotify:find"]) return SGRCollapsedNotSearch;
+        return entry[SGRNavbarURI] ? SGRCollapsedCustomSearch : SGRCollapsedStockSearch;
+    });
 }
 
 #pragma mark - the preview
@@ -105,7 +97,7 @@ static NSString *const kUnknownTabSymbol = @"music.note";
 static UIImage *glyphFor(NSDictionary *entry, BOOL active) {
     UIImage *image = SGRNavbarGlyph(entry, active);
     if (image) return image;
-    NSString *uri = entry[SGRNavbarURI] ?: SGRNavbarStockPage(entry[SGRNavbarID]);
+        NSString *uri = entry[SGRNavbarURI] ?: SGStockNavbarPage(entry[SGRNavbarID]);
     NSString *title = SGRNavbarEntryTitle(entry);
     NSDictionary *match = nil;
     for (NSDictionary *preset in tabPresets()) {
@@ -241,6 +233,8 @@ static const CGFloat kPreviewTitleShare = 0.45, kPreviewDetailShare = 0.3;   // 
     UILabel *_title, *_artist;
     UIStackView *_controls;
     UIView *_progress;
+    SGRBarControls _controlMode;
+    NSInteger _buttonSize, _artworkShape, _artistPosition;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -275,22 +269,34 @@ static const CGFloat kPreviewTitleShare = 0.45, kPreviewDetailShare = 0.3;   // 
 }
 
 - (void)refresh {
-    _cover.hidden = SGHidden(SGRHideBarCover);
-    _progress.hidden = SGHidden(SGRHideBarProgress);
+    BOOL hideCover = SGHidden(SGRHideBarCover), hideProgress = SGHidden(SGRHideBarProgress);
     SGRBarArtists artistMode = SGInt(SGRKeyBarArtists, SGRBarArtistsAll);
     BOOL showArtist = artistMode != SGRBarArtistsNone && SGHidden(SGRKeyBarInlineArtist);
-    _artist.hidden = !showArtist;
+    NSInteger shape = SGInt(SGRKeyBarArtworkShape, NSNotFound);
+    NSInteger position = SGInt(SGRKeyBarArtistPosition, SGRBarArtistUnder);
+    if (_cover.hidden != hideCover || _progress.hidden != hideProgress || _artist.hidden != !showArtist ||
+        _artworkShape != shape || _artistPosition != position) {
+        _cover.hidden = hideCover;
+        _progress.hidden = hideProgress;
+        _artist.hidden = !showArtist;
+        _artworkShape = shape;
+        _artistPosition = position;
+        [self setNeedsLayout];
+    }
+    SGRBarControls controls = SGInt(SGRKeyBarInlineControls, SGRBarPlayOnly);
+    NSInteger sizeChoice = SGInt(SGRKeyBarButtonSize, SGRBarButtonSizeStandard);
+    if (_controls.arrangedSubviews.count && _controlMode == controls && _buttonSize == sizeChoice) return;
+    _controlMode = controls;
+    _buttonSize = sizeChoice;
     for (UIView *sub in _controls.arrangedSubviews) {
         [_controls removeArrangedSubview:sub];
         [sub removeFromSuperview];
     }
-    SGRBarControls controls = SGInt(SGRKeyBarInlineControls, SGRBarPlayOnly);
     NSMutableArray<NSString *> *symbols = [NSMutableArray array];
     if (controls == SGRBarPreviousPlayNext) [symbols addObject:@"backward.fill"];
     if (controls == SGRBarPlayLike) [symbols addObject:@"heart.fill"];
     [symbols addObject:@"play.fill"];
     if (controls >= SGRBarPlayNext) [symbols addObject:@"forward.fill"];
-    NSInteger sizeChoice = SGInt(SGRKeyBarButtonSize, SGRBarButtonSizeStandard);
     CGFloat pointSize = sizeChoice == SGRBarButtonSizeCompact ? 11 : sizeChoice == SGRBarButtonSizeLarge ? 15 : 13;
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:pointSize weight:UIImageSymbolWeightSemibold];
     for (NSString *name in symbols) {
@@ -315,7 +321,7 @@ static const CGFloat kPreviewTitleShare = 0.45, kPreviewDetailShare = 0.3;   // 
         CGRect coverFrame = CGRectMake(leadX, (height - coverSide) / 2, coverSide, coverSide);
         if (rtl) coverFrame.origin.x = bounds.size.width - CGRectGetMaxX(coverFrame);
         _cover.frame = coverFrame;
-        SGRBarArtworkShape shape = SGInt(SGRKeyBarArtworkShape, SGRBarDefaultArtworkShape(self.window));
+        NSInteger shape = _artworkShape == NSNotFound ? SGRBarDefaultArtworkShape(self.window) : _artworkShape;
         _cover.layer.cornerRadius = shape == SGRBarArtworkShapeCircle ? coverSide / 2 : 6;
         leadX += coverSide + 8;
     }
@@ -325,7 +331,7 @@ static const CGFloat kPreviewTitleShare = 0.45, kPreviewDetailShare = 0.3;   // 
     _controls.frame = ctrlFrame;
     CGFloat textWidth = MAX(0, bounds.size.width - leadX - ctrlSize.width - pad - 8);
     CGFloat titleH = ceil(_title.font.lineHeight), artistH = ceil(_artist.font.lineHeight);
-    BOOL beside = SGInt(SGRKeyBarArtistPosition, SGRBarArtistUnder) == SGRBarArtistBeside;
+    BOOL beside = _artistPosition == SGRBarArtistBeside;
     if (!_artist.hidden && beside) {
         CGFloat titleW = MIN(ceil([_title.text sizeWithAttributes:@{NSFontAttributeName: _title.font}].width), textWidth * 0.6);
         CGFloat artistW = MAX(0, textWidth - titleW - 4);
@@ -458,13 +464,8 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
     BOOL names = !SGHidden(SGRKeyNavbarHideLabels);
     NSArray *main = groups[0], *apart = groups[1];
     if (_collapsed) {
-        NSArray<NSDictionary *> *all = [main arrayByAddingObjectsFromArray:apart];
         NSDictionary *trailing = previewTrailingEntry(main, apart);
-        NSDictionary *leading = nil;
-        for (NSDictionary *entry in all) {
-            if (entry != trailing) { leading = entry; break; }
-        }
-        if (!leading) leading = all.firstObject;
+        NSDictionary *leading = SGRCollapsedLeading(main, apart, nil, trailing);
         NSArray *leadItems = leading ? @[leading] : @[];
         NSArray *trailItems = (trailing && trailing != leading) ? @[trailing] : @[];
         [_main setItems:itemsFor(leadItems, NO) animated:NO];
@@ -538,19 +539,12 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
     CGFloat range = SGRBackdropValue(SGRKeyNavbarRange);
     _fade.frame = CGRectMake(0, CGRectGetMinY(bars) - range, bounds.size.width, barHeight + range);
     if (_collapsed) {
-        CGFloat circle = SGRBarApartItemWidthPt;
-        CGFloat inset = SGRBarPlatterInsetPt;
-        CGFloat gap = 8;
         BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-        CGRect lead = CGRectMake(inset, CGRectGetMinY(bars), circle, barHeight);
-        CGRect trail = CGRectMake(bounds.size.width - inset - circle, CGRectGetMinY(bars), circle, barHeight);
-        if (rtl) { CGRect tmp = lead; lead = trail; trail = tmp; }
-        _main.frame = lead;
-        _apart.frame = trail;
-        CGFloat capLeft = rtl ? (_apart.hidden ? inset : CGRectGetMaxX(trail) + gap) : CGRectGetMaxX(lead) + gap;
-        CGFloat capRight = rtl ? CGRectGetMinX(lead) - gap : (_apart.hidden ? bounds.size.width - inset : CGRectGetMinX(trail) - gap);
+        SGRCollapsedFrames frames = SGRCollapsedBarFrames(bars, rtl, !_apart.hidden, SGRBarApartItemWidthPt);
+        _main.frame = frames.leading;
+        _apart.frame = frames.trailing;
         CGFloat capH = MIN(barHeight - 4, 48);
-        _miniCapsule.frame = CGRectMake(capLeft, CGRectGetMidY(bars) - capH / 2, MAX(40, capRight - capLeft), capH);
+        _miniCapsule.frame = CGRectMake(frames.slot.origin.x, CGRectGetMidY(bars) - capH / 2, MAX(40, frames.slot.size.width), capH);
         for (UITabBar *bar in @[_main, _apart]) {
             [bar layoutIfNeeded];
             SGRShrinkTabTitles(bar);
@@ -776,6 +770,7 @@ static NSMutableArray<SGModRow *> *editorRows(NSInteger count) {
     SGRNavbarGroups *_groups;
     BOOL _fallback, _reordering, _reloadPending, _applyingUndo;
     SGRTabBarPreview *_preview;
+    BOOL _miniRefreshPending;
     UISegmentedControl *_modeControl;
     UIView *_header;
     SGRLabelCard *_withNames, *_iconsOnly;
@@ -860,7 +855,16 @@ static const NSUInteger kMaxUndoDepth = 50;
 }
 
 - (void)defaultsDidChange:(NSNotification *)note {
-    if (_preview.collapsed) [_preview refreshMiniCapsule];
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self defaultsDidChange:nil]; });
+        return;
+    }
+    if (_miniRefreshPending || !_preview.collapsed) return;
+    _miniRefreshPending = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self->_miniRefreshPending = NO;
+        if (self->_preview.collapsed) [self->_preview refreshMiniCapsule];
+    });
 }
 
 - (void)previewModeChanged:(UISegmentedControl *)control {
@@ -1039,7 +1043,7 @@ static const NSUInteger kMaxUndoDepth = 50;
         return SGL(@"settings.tabbar.custom_off.footer", @"Off, the bar shows Spotify's own tabs in Spotify's order. Your list is kept for when it is on again.");
     if (section == SGRNavbarSectionApart && _fallback)
         return SGL(@"settings.tabbar.fallback", @"No tabs are visible. The bar shows the available stock tabs until you show a tab.");
-    if (section == SGRNavbarSectionLabels && SGRSystemTabBarOn())
+    if (section == SGRNavbarSectionLabels && SGRSystemTabBarOn() && !SGRUIKitTabBarOn())
         return SGL(@"settings.tabbar.system.labels", @"Names show when the tab bar stands at the bottom of the screen.");
     if (section == SGRNavbarSectionApart && (SGBelowiOS26() || SGRSystemTabBarOn()))
         return SGL(@"settings.tabbar.legacy.apart", @"Only the last visible tab is shown apart. The others stay on the main bar; your saved order is kept.");
@@ -1568,7 +1572,7 @@ static const NSUInteger kMaxUndoDepth = 50;
 }
 
 - (void)reset {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.tabbar.reset_alert.title", @"Use Spotify's tabs")
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.tabbar.reset_alert.title", @"Use Spotify's Tabs")
                                                                   message:SGL(@"settings.tabbar.reset.alert.message", @"Every tab of Spotify's comes back where Spotify put it, the tabs you added go, and no tab is split apart.")
                                                            preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];

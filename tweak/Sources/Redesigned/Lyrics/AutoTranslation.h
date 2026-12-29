@@ -24,9 +24,9 @@ SGModRow *SGRAutoTranslationOrderRow(void);
 // Explicit toggle/order change: cancel old automatic jobs, allow attempts again, notify views.
 void SGRAutoTranslationSettingsChanged(void);
 extern NSNotificationName const SGRAutoTranslationDidChangeNotification;
-// Main-thread session ledger shared by all lyric views. Zero means already tried or manually suppressed.
+// Attempt each source text once per song/language. Manual suppression covers every source.
 NSUInteger SGRAutoTranslationRevision(void);
-NSUInteger SGRAutoTranslationClaim(NSString *track, NSString *language);
+NSUInteger SGRAutoTranslationClaim(NSString *track, NSString *language, NSArray<SGKaraokeLine *> *lines);
 void SGRAutoTranslationSuppress(NSString *track, NSString *language);
 void SGRAutoTranslationRegister(NSString *track, NSString *language, NSUInteger token);
 void SGRAutoTranslationFinish(NSString *track, NSString *language, NSUInteger token);

@@ -28,6 +28,7 @@ static const CGFloat kCreditSize = 12, kCreditGap = 12, kCreditSlop = 8;
 // mic's across from it, so it is drawn smaller to weigh the same: 14 pt is about the mic's 17 pt in area.
 static const CGFloat kExtrasSide = 44, kExtrasBottom = 12, kExtrasGlyph = 14;
 static NSString *const kReturnMotion = @"lyricsReturn";
+static const NSTimeInterval kRestyleFade = 0.25;
 
 // Two voices can sing at once, rarely more; past this many, the latest ones wait their turn.
 enum { kMostSung = 6 };
@@ -93,9 +94,13 @@ static inline BOOL timedVerse(SGKaraokeLine *line) {
     BOOL _pendingLayout, _pendingRestyle, _pendingLook, _pendingTranslations, _pendingExtras, _pendingCreditStyle;
     CFTimeInterval _stirredAt;   // when something last set the page moving
     NSString *_track;
+    CFTimeInterval _trackAt;   // when it became the one shown
     NSArray<SGKaraokeLine *> *_lines;
     // The keeper's last snapshot found equivalent to _lines, so tick compares a snapshot once, not every frame.
     NSArray<SGKaraokeLine *> *_reconciled;
+    NSArray<SGKaraokeLine *> *_waiting;      // better ones that go up once the page is no longer held (isHeld)
+    NSArray<SGKaraokeLine *> *_coming;       // the ones being measured to go up, as long as _build is still _comingBuild
+    NSUInteger _comingBuild;
     // The song is placed from its lines' heights alone; views exist for the lines in and near sight.
     NSArray<NSNumber *> *_tops;   // where each line starts in the stack
     NSArray<NSNumber *> *_backingRooms;
@@ -235,6 +240,7 @@ static inline BOOL timedVerse(SGKaraokeLine *line) {
 - (NSArray<NSString *> *)correctionKeys;
 - (SGKaraokeLine *)shownLine:(NSUInteger)index;
 - (NSArray<SGKaraokeLine *> *)shownLines;
+- (NSArray<SGKaraokeLine *> *)shownLinesFor:(NSArray<SGKaraokeLine *> *)lines;
 - (void)askMeanings;
 @end
 
@@ -261,6 +267,9 @@ static inline BOOL timedVerse(SGKaraokeLine *line) {
 - (void)cancelAwakeDeadline;
 - (void)stir;
 - (void)tick;
+- (NSArray<SGKaraokeLine *> *)linesFor:(NSString *)track;
+- (BOOL)isHeld;
+- (BOOL)isTranslating;
 - (double)clockMs;
 - (void)timeLines;
 - (NSUInteger)sungAt:(double)now into:(NSInteger *)sung focus:(NSInteger *)focus openBreak:(NSInteger *)openBreak;
@@ -270,6 +279,9 @@ static inline BOOL timedVerse(SGKaraokeLine *line) {
 @interface SGRKaraokeView (Layout)
 - (void)rebuild;
 - (void)restyle;
+- (void)replaceWith:(NSArray<SGKaraokeLine *> *)lines;
+- (void)crossfade;
+- (void)forgetSung;
 - (void)letGoOfLineView:(SGRKaraokeLineView *)view;
 - (void)dropLineViews;
 - (void)dropMeasuredLines;

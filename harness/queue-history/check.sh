@@ -12,6 +12,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" \
     -Wno-deprecated-declarations \
     "$HERE/../catalyst-start.c" "$SRC/Redesigned/Player/PlayerQueue.m" "$HERE/check.m" "$HERE/../scene.m" \
+    "$SRC/Shared/Player/SGQueueEdit.m" "$SRC/Shared/AdBlock/Protobuf.m" "$SRC/Shared/SpotifyMetadata/SGShowCover.m" \
     "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" \
     "$SRC/Core/SGVisualMode.m" "$SRC/Redesigned/Kit/SGRModeCover.m" \
     "$SRC/Redesigned/Kit/SGRMotionPolicy.m" \

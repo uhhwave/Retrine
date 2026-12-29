@@ -43,6 +43,7 @@ UIColor *SGRAccentColor(void) { return nil; }
 @implementation SGShownTrack
 @end
 SPTPlayerState *SGPlayerState(void) { return nil; }
+id SGPlayer(void) { return nil; }
 id SGKaraokePlayer(void) { return nil; }
 SGShownTrack *SGShownTrackNow(void) { return nil; }
 BOOL SGSingReadLevels(float *vocals, float *rest, int count) { return NO; }

@@ -31,7 +31,7 @@ struct SGAppShortcuts: AppShortcutsProvider {
         AppShortcut(intent: SGDJRequestIntent(), phrases: [
             "Ask the DJ in \(.applicationName)",
             "Ask Retrine DJ in \(.applicationName)",
-        ], shortTitle: LocalizedStringResource("Ask Retrine DJ", table: "RetrineDJ"), systemImageName: "waveform.badge.magnifyingglass")
+        ], shortTitle: LocalizedStringResource("Ask Retrine DJ", table: "RetrineDJ"), systemImageName: "waveform.and.magnifyingglass")
         AppShortcut(intent: SGSingIntent(), phrases: [
             "\(\.$mode) Karaoke in \(.applicationName)",
             "Sing along in \(.applicationName)",

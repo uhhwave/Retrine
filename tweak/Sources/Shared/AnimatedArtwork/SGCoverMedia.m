@@ -1,19 +1,12 @@
 #import "SGCoverMedia.h"
-#import <AVFoundation/AVFoundation.h>
+#import "SGPlayableVideo.h"
 #import <ImageIO/ImageIO.h>
 
 static const int stillSeconds = 3, movieSeconds = 30;
 static NSError *invalid(void) { return [NSError errorWithDomain:AVFoundationErrorDomain code:AVErrorFileFormatNotRecognized userInfo:nil]; }
 
 BOOL SGCoverPlayable(NSURL *file) {
-    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:file options:nil];
-    if (!asset.playable || !(CMTimeGetSeconds(asset.duration) > 0)) return NO;
-    AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
-    generator.maximumSize = CGSizeMake(160, 320);
-    CGImageRef first = [generator copyCGImageAtTime:kCMTimeZero actualTime:NULL error:nil];
-    if (!first) return NO;
-    CGImageRelease(first);
-    return YES;
+    return SGPlayableVideo(file);
 }
 
 static CGSize fit(CGSize size, CGFloat pixels) {

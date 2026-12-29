@@ -208,38 +208,58 @@ void SGRShaderLandscape(UIView *field, NSDictionary<NSNumber *, UIView *> *views
     SGRShaderFieldLayout(field);
 }
 
-static void updatePalette(SGShaderPortFeed *feed, UIImage *image) {
-    feed.color0 = feed.color1 = feed.color2 = nil;
-    feed.barPrimary = feed.barSecondary = nil;
-    if (!image.CGImage) return;
-    uint8_t pixels[16] = {0};
+typedef struct {
+    uint8_t pixels[16];
+    SGBarPalette bar;
+    BOOL hasPixels, hasBar;
+} SGRPaletteSamples;
+
+static SGRPaletteSamples samplePalette(CGImageRef image) {
+    SGRPaletteSamples result = {0};
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(pixels, 2, 2, 8, 8, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextRef ctx = CGBitmapContextCreate(result.pixels, 2, 2, 8, 8, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(space);
-    if (!ctx) return;
+    if (!ctx) return result;
     CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-    CGContextDrawImage(ctx, CGRectMake(0, 0, 2, 2), image.CGImage);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 2, 2), image);
     CGContextRelease(ctx);
-    feed.color0 = [UIColor colorWithRed:pixels[0] / 255.0 green:pixels[1] / 255.0 blue:pixels[2] / 255.0 alpha:1];
-    feed.color1 = [UIColor colorWithRed:pixels[4] / 255.0 green:pixels[5] / 255.0 blue:pixels[6] / 255.0 alpha:1];
-    feed.color2 = [UIColor colorWithRed:pixels[8] / 255.0 green:pixels[9] / 255.0 blue:pixels[10] / 255.0 alpha:1];
+    result.hasPixels = YES;
     enum { side = 24 };
     uint8_t thumbnail[side*side*4];
     space = CGColorSpaceCreateDeviceRGB();
     ctx = CGBitmapContextCreate(thumbnail,side,side,8,4*side,space,kCGImageAlphaPremultipliedLast | (CGBitmapInfo)kCGBitmapByteOrder32Big);
     CGColorSpaceRelease(space);
-    if (!ctx) return;
+    if (!ctx) return result;
     CGContextSetBlendMode(ctx,kCGBlendModeCopy);
-    CGContextDrawImage(ctx,CGRectMake(0,0,side,side),image.CGImage);
+    CGContextDrawImage(ctx,CGRectMake(0,0,side,side),image);
     CGContextRelease(ctx);
-    SGBarPalette bar = SGBarCoverPalette(thumbnail,side*side);
-    feed.barPrimary = [UIColor colorWithRed:bar.primary.r green:bar.primary.g blue:bar.primary.b alpha:1];
-    feed.barSecondary = [UIColor colorWithRed:bar.secondary.r green:bar.secondary.g blue:bar.secondary.b alpha:1];
+    result.bar = SGBarCoverPalette(thumbnail,side*side);
+    result.hasBar = YES;
+    return result;
 }
 
+static UIColor *sampleColor(const uint8_t *pixel) {
+    return [UIColor colorWithRed:pixel[0] / 255.0 green:pixel[1] / 255.0 blue:pixel[2] / 255.0 alpha:1];
+}
+
+static BOOL feedEnabled(void) {
+    return SGShaderPortOn() || (SGRedesignedUI() && SGShaderPortPick(SGShaderPortSpotTabBar).bundledTabEffect);
+}
+
+static BOOL paletteActive(void) {
+    UIApplication *app = UIApplication.sharedApplication;
+    return !app || app.applicationState == UIApplicationStateActive;
+}
+
+static dispatch_queue_t paletteQueue;
+
 static void refreshFeed(void) {
+    static NSUInteger generation;
+    static BOOL sampling, pending;
     SGShaderPortFeed *feed = SGShaderPortCurrentFeed();
-    if (!SGShaderPortOn() && !(SGRedesignedUI() && SGShaderPortPick(SGShaderPortSpotTabBar).bundledTabEffect)) {
+    if (!feedEnabled()) {
+        generation++;
+        pending = NO;
         feed.artwork = nil;
         feed.artworkID = nil;
         feed.color0 = feed.color1 = feed.color2 = nil;
@@ -259,10 +279,60 @@ static void refreshFeed(void) {
     BOOL sameCover = feed.artworkID == identity || [feed.artworkID isEqual:identity];
     feed.trackURI = track;
     feed.artworkID = image ? identity : nil;
-    if (sameTrack && sameCover && feed.artwork == image) return;
-    feed.artwork = image;
-    updatePalette(feed, image);
-    [NSNotificationCenter.defaultCenter postNotificationName:SGShaderPortPaletteReadyNotification object:track];
+    if (!sameTrack || !sameCover || feed.artwork != image) {
+        generation++;
+        feed.artwork = image;
+        feed.color0 = feed.color1 = feed.color2 = nil;
+        feed.barPrimary = feed.barSecondary = nil;
+        pending = YES;
+    }
+    if (!pending || !paletteActive()) return;
+    CGImageRef bitmap = image.CGImage;
+    if (!bitmap) {
+        pending = NO;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGShaderPortPaletteReadyNotification object:track];
+        return;
+    }
+    if (sampling) return;
+    sampling = YES;
+    pending = NO;
+    NSUInteger request = generation;
+    track = feed.trackURI;
+    identity = feed.artworkID;
+    CGImageRetain(bitmap);
+    if (!paletteQueue) paletteQueue = dispatch_queue_create("app.retrine.shader.palette", DISPATCH_QUEUE_SERIAL);
+    dispatch_async(paletteQueue, ^{
+        SGRPaletteSamples result = samplePalette(bitmap);
+        CGImageRelease(bitmap);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            sampling = NO;
+            if (request != generation) {
+                if (pending) refreshFeed();
+                return;
+            }
+            if (!feedEnabled()) { refreshFeed(); return; }
+            if (!paletteActive()) { pending = YES; return; }
+            NSString *currentID = nil;
+            if (![SGURIString(SGPlayerState().track.URI) isEqual:track] || artwork(track, &currentID) != image ||
+                !(identity == currentID || [identity isEqual:currentID])) {
+                refreshFeed();
+                return;
+            }
+            if (feed.artwork != image || ![feed.trackURI isEqual:track] ||
+                !(feed.artworkID == identity || [feed.artworkID isEqual:identity])) return;
+            if (result.hasPixels) {
+                feed.color0 = sampleColor(result.pixels);
+                feed.color1 = sampleColor(result.pixels + 4);
+                feed.color2 = sampleColor(result.pixels + 8);
+            }
+            if (result.hasBar) {
+                SGBarPalette bar = result.bar;
+                feed.barPrimary = [UIColor colorWithRed:bar.primary.r green:bar.primary.g blue:bar.primary.b alpha:1];
+                feed.barSecondary = [UIColor colorWithRed:bar.secondary.r green:bar.secondary.g blue:bar.secondary.b alpha:1];
+            }
+            [NSNotificationCenter.defaultCenter postNotificationName:SGShaderPortPaletteReadyNotification object:track];
+        });
+    });
 }
 
 

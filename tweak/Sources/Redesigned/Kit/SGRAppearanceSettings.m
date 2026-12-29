@@ -82,7 +82,8 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
     NSArray *marks = @[SGL(@"settings.appearance.saved_mark.spotify", @"Spotify's"),
                        SGL(@"settings.appearance.saved_mark.plain_checkmark", @"Plain checkmark"),
                        SGL(@"settings.appearance.saved_mark.dot", @"Dot"),
-                       SGL(@"settings.appearance.saved_mark.heart", @"Heart")];
+                       SGL(@"settings.appearance.saved_mark.heart", @"Heart"),
+                       SGL(@"settings.appearance.saved_mark.star", @"Star")];
     SGModRow *mark = SGMenuRow(SGL(@"settings.appearance.saved_mark.title", @"Saved mark"), marks,
         ^NSString *{ return marks[(NSUInteger)SGRSavedMarkFrom(SGInt(SGRKeySavedMark, -1), SGHidden(SGRKeyPlainCheck))]; },
         ^(NSInteger index) {

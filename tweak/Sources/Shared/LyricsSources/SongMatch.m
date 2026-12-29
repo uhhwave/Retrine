@@ -106,25 +106,27 @@ NSString *SGLyricsLeadArtist(NSString *artist) {
 }
 
 NSString *SGLyricsFoldedText(NSString *text) {
-    static NSCharacterSet *kept;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ kept = NSCharacterSet.alphanumericCharacterSet; });
+    if (!text.length) return @"";
+    CFCharacterSetRef kept = CFCharacterSetGetPredefined(kCFCharacterSetAlphaNumeric);
     NSString *plain = [text stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch
                                                 locale:nil];
-    NSMutableString *out = [NSMutableString stringWithCapacity:plain.length];
+    NSUInteger length = plain.length, end = 0;
+    NSMutableData *written = [NSMutableData dataWithLength:2 * length * sizeof(unichar)];
+    unichar *of = written.mutableBytes, *out = of + length;
+    [plain getCharacters:of range:NSMakeRange(0, length)];
     BOOL space = NO;
-    for (NSUInteger i = 0; i < plain.length; i++) {
-        unichar c = [plain characterAtIndex:i];
+    for (NSUInteger i = 0; i < length; i++) {
+        unichar c = of[i];
         if (c == '\'' || c == 0x2019 || c == 0x2018 || c == '`') continue;
-        if ([kept characterIsMember:c]) {
-            if (space && out.length) [out appendString:@" "];
+        if (CFCharacterSetIsCharacterMember(kept, c)) {
+            if (space && end) out[end++] = ' ';
             space = NO;
-            [out appendFormat:@"%C", c];
+            out[end++] = c;
         } else {
             space = YES;
         }
     }
-    return out;
+    return [NSString stringWithCharacters:out length:end];
 }
 
 NSString *SGLyricsBareTitle(NSString *title) {
@@ -168,8 +170,29 @@ BOOL SGLyricsRecordingTag(NSString *folded) {
     return [recording firstMatchInString:folded options:0 range:NSMakeRange(0, folded.length)] != nil;
 }
 
+// What `make` gives for the text, kept: a search's records are each compared with the one track.
+static id keptFor(NSCache *kept, NSString *text, id (NS_NOESCAPE ^make)(void)) {
+    if (!text) return make();
+    id had = [kept objectForKey:text];
+    if (!had) [kept setObject:had = make() forKey:text];
+    return had;
+}
+
+static NSCache *cacheOf(NSUInteger most) {
+    NSCache *cache = [NSCache new];
+    cache.countLimit = most;
+    return cache;
+}
+
+@interface SGParsedTitle : NSObject
+@property (nonatomic, copy) NSSet<NSString *> *names;
+@property (nonatomic, copy) NSSet<NSString *> *version;
+@end
+@implementation SGParsedTitle
+@end
+
 // Read the annotations themselves: "Live Forever (Live)" still has a version.
-static NSSet *titleParts(NSString *title, NSMutableSet *names) {
+static SGParsedTitle *readTitleParts(NSString *title) {
     static NSRegularExpression *annotations, *packaging;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -177,6 +200,7 @@ static NSSet *titleParts(NSString *title, NSMutableSet *names) {
         packaging = [NSRegularExpression regularExpressionWithPattern:@"\\b(?:remaster(?:ed)?|ost|soundtrack|drama)\\b|리마스터|드라마|^from " options:0 error:nil];
     });
     title = SGLyricsWithoutGuests(title);
+    NSMutableSet *names = [NSMutableSet set];
     NSString *base = SGLyricsMatchKey(SGLyricsFoldedText(SGLyricsBareTitle(title)));
     if (base.length) [names addObject:base];
     NSMutableSet *version = [NSMutableSet set];
@@ -196,18 +220,27 @@ static NSSet *titleParts(NSString *title, NSMutableSet *names) {
         }
         if (part.length) [version addObjectsFromArray:[part componentsSeparatedByString:@" "]];
     }
-    return version;
+    SGParsedTitle *parsed = [SGParsedTitle new];
+    parsed.names = names;
+    parsed.version = version;
+    return parsed;
+}
+
+static SGParsedTitle *parsedTitleOf(NSString *title) {
+    static NSCache<NSString *, SGParsedTitle *> *kept;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ kept = cacheOf(16); });
+    return keptFor(kept, title, ^{ return readTitleParts(title); });
 }
 
 NSSet<NSString *> *SGLyricsTitleVersion(NSString *title) {
-    return titleParts(title, nil);
+    return parsedTitleOf(title).version;
 }
 
 BOOL SGLyricsSameTitle(NSString *first, NSString *second) {
     if (![first isKindOfClass:NSString.class] || ![second isKindOfClass:NSString.class]) return NO;
-    NSMutableSet *left = [NSMutableSet set], *right = [NSMutableSet set];
-    NSSet *version = titleParts(first, left);
-    return [version isEqualToSet:titleParts(second, right)] && [left intersectsSet:right];
+    SGParsedTitle *left = parsedTitleOf(first), *right = parsedTitleOf(second);
+    return [left.version isEqualToSet:right.version] && [left.names intersectsSet:right.names];
 }
 
 // Spotify joins a track's artists with ", ", which a name can hold too ("Tyler, The Creator"), so the
@@ -223,13 +256,18 @@ static void addNames(NSMutableSet *names, NSString *artist) {
 }
 
 static NSSet<NSString *> *leadNames(NSString *artist) {
-    NSMutableSet *names = [NSMutableSet set];
-    NSString *run = @"";
-    for (NSString *part in [SGLyricsLeadArtist(artist) componentsSeparatedByString:@", "]) {
-        run = run.length ? [run stringByAppendingFormat:@" %@", part] : part;
-        addNames(names, run);
-    }
-    return names;
+    static NSCache<NSString *, NSSet<NSString *> *> *kept;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ kept = cacheOf(16); });
+    return keptFor(kept, artist, ^{
+        NSMutableSet *names = [NSMutableSet set];
+        NSString *run = @"";
+        for (NSString *part in [SGLyricsLeadArtist(artist) componentsSeparatedByString:@", "]) {
+            run = run.length ? [run stringByAppendingFormat:@" %@", part] : part;
+            addNames(names, run);
+        }
+        return [names copy];
+    });
 }
 
 // A catalog writes several artists as one name, joined by punctuation ("A & B", "A/B", "A; B", "A, B") or a

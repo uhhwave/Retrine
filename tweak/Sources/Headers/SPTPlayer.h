@@ -22,6 +22,15 @@
 @property (nonatomic, readonly, copy) NSDictionary<NSString *, NSString *> *modes;
 @end
 
+// What Spotify refuses for what plays (a radio, a Free account, another device): the reasons, none where it allows the
+// change.
+@interface SPTPlayerRestrictions : NSObject
+@property (nonatomic, readonly, copy) NSSet<NSString *> *disallowTogglingShuffleReasons;
+@property (nonatomic, readonly, copy) NSSet<NSString *> *disallowTogglingRepeatContextReasons;
+@property (nonatomic, readonly, copy) NSSet<NSString *> *disallowTogglingRepeatTrackReasons;
+@property (nonatomic, readonly) BOOL disallowSkippingToNextTrack, disallowSetQueue, disallowSeeking;
+@end
+
 @interface SPTPlayerOptionOverrides : NSObject
 @property (nonatomic, strong) NSNumber *shufflingContext;
 @property (nonatomic, strong) NSNumber *repeatingContext;
@@ -49,6 +58,7 @@
 @property (nonatomic, readonly) id contextURI;
 @property (nonatomic, readonly, copy) NSDictionary *contextMetadata;
 @property (nonatomic, readonly) SPTPlayerOptions *options;
+@property (nonatomic, readonly) SPTPlayerRestrictions *restrictions;
 @property (nonatomic, readonly) BOOL isPaused;
 @property (nonatomic, readonly) BOOL isPlaying;
 @property (nonatomic, readonly) BOOL isLoading;

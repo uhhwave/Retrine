@@ -46,6 +46,9 @@ static void endFill(SGWordFill *fill) {
     if (sg_fills[fill.track] != fill) return;
     [sg_fills removeObjectForKey:fill.track];
     [fill.request cancelRequests];
+    SGLyricsWalk *walk = fill.walk;
+    if (walk.finished && walk.settled && walk.inFlight.count && !walk.recoveryInFlight)
+        SGLyricsCancelInvocations(walk);
     // A pin change retires the walk before advancing its delivery generation.
     for (dispatch_block_t done in fill.waiting) dispatch_async(dispatch_get_main_queue(), done);
     [fill.waiting removeAllObjects];

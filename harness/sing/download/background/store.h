@@ -3,10 +3,16 @@
 #import <unistd.h>
 #import "Shared/ModelDownload/SGModelStore.h"
 
-static const char *hashOf(NSString *path, long long size) {
+static NSData *fixtureBody(NSString *path, long long size) {
     NSData *name = [[path stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
     NSMutableData *body = [NSMutableData dataWithCapacity:(NSUInteger)size + name.length];
     while ((long long)body.length < size) [body appendData:name];
+    body.length = (NSUInteger)size;
+    return body;
+}
+
+static const char *hashOf(NSString *path, long long size) {
+    NSData *body = fixtureBody(path, size);
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(body.bytes, (CC_LONG)size, digest);
     char *hex = malloc(2 * CC_SHA256_DIGEST_LENGTH + 1);

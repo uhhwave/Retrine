@@ -12,39 +12,41 @@
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Player/PlayerState.h"
 #import "LocalCoverFill.h"
+#import "Native/Player/FrontCover.h"
 
-static const CGFloat kCoverMinWidth = 200;
 static __weak UIScrollView *sg_list;
 static NSHashTable<UIView *> *sg_tilts;
+// The player can replace the shared lookup before we get a chance to clear the previous fallback.
+static NSMapTable<UIView *, UIImageView *> *filled;
 
-static BOOL isCoverCell(UIView *view) {
-    static Class cell, legacy;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        cell = NSClassFromString(@"_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl");
-        legacy = NSClassFromString(@"_TtC28NowPlaying_ContentLayersImpl22LegacyCoverArtCellImpl");
-    });
-    return (cell && [view isKindOfClass:cell]) || (legacy && [view isKindOfClass:legacy]);
+static void clearCover(UIView *root) {
+    SGLocalCoverClear([filled objectForKey:root]);
+    [filled removeObjectForKey:root];
 }
 
-static UIImageView *largestImageIn(UIView *root) {
-    __block UIImageView *largest = nil;
-    __block CGFloat widest = kCoverMinWidth;
-    SGForEachView(root, ^(UIView *view) {
-        if (![view isKindOfClass:UIImageView.class] || view.bounds.size.width < widest) return;
-        widest = view.bounds.size.width;
-        largest = (UIImageView *)view;
-    });
-    return largest;
+static void fillCover(UIView *root) {
+    BOOL local = SGLocalFileIs(SGURIString(SGPlayerState().track.URI));
+    UIImageView *view = local ? SGNativeCoverImage(root) : nil;
+    UIImageView *previous = [filled objectForKey:root];
+    if (previous && previous != view) clearCover(root);
+    if (!view) return;
+    SGLocalCoverFill(view);
+    if (objc_getAssociatedObject(view, &imageKey)) {
+        if (!filled) filled = [NSMapTable weakToWeakObjectsMapTable];
+        if (previous != view) [filled setObject:view forKey:root];
+    } else if (previous == view) [filled removeObjectForKey:root];
 }
 
 static void fillFront(UIScrollView *list) {
-    CGFloat middle = list.contentOffset.x + list.bounds.size.width / 2;
-    for (UIView *cell in list.subviews) {
-        if (!isCoverCell(cell) || middle < CGRectGetMinX(cell.frame) || middle > CGRectGetMaxX(cell.frame)) continue;
-        sg_list = list;
-        SGLocalCoverFill(largestImageIn(cell));
-    }
+    UIView *cell = SGNativeFrontCell(list);
+    if (!SGNativeIsCoverCell(cell)) return;
+    sg_list = list;
+    fillCover(cell);
+}
+
+static void reuseCover(UIView *cell) {
+    clearCover(cell);
+    SGNativeForgetCover(cell);
 }
 
 // The track changing, or the now playing info catching up with it a moment later, lays nothing out. The
@@ -78,22 +80,36 @@ static void fillFront(UIScrollView *list) {
 }
 %end
 
+%hook _TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl
+- (void)prepareForReuse {
+    reuseCover((UIView *)self);
+    %orig;
+}
+%end
+
+%hook _TtC28NowPlaying_ContentLayersImpl22LegacyCoverArtCellImpl
+- (void)prepareForReuse {
+    reuseCover((UIView *)self);
+    %orig;
+}
+%end
+
 %hook _TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView
 - (void)layoutSubviews {
     %orig;
     UIView *tilt = (UIView *)self;
-    if (tilt.bounds.size.width < kCoverMinWidth) return;
+    if (tilt.bounds.size.width < SGNativeCoverMinWidth) return;
     // In the list the front cell is the list's to fill; elsewhere, only inside the player, since album
     // pages show their covers in the same view.
     BOOL player = NO;
     for (UIView *view = tilt.superview; view; view = view.superview) {
-        if (isCoverCell(view)) return;
+        if (SGNativeIsCoverCell(view)) return;
         player = player || SGClassNamed(view.class, @"NowPlaying");
     }
     if (player) {
         if (!sg_tilts) sg_tilts = [NSHashTable weakObjectsHashTable];
         [sg_tilts addObject:tilt];
-        SGLocalCoverFill(largestImageIn(tilt));
+        fillCover(tilt);
     }
 }
 %end

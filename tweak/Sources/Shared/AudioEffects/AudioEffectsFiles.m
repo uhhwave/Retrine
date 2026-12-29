@@ -166,7 +166,8 @@ NSString *SGDSPImportFile(SGDSPFileKind kind, NSURL *url, NSError **error) {
         : SGL(@"settings.audioeffects.library.error.liveprog", @"%@ is not a Liveprog script"),
         name ?: SGL(@"settings.audioeffects.library.error.file", @"The file")];
     if (!SGIsFileName(name) || [name hasPrefix:@"."] || ![extensions containsObject:name.pathExtension.lowercaseString]) {
-        if (error) *error = fileError([NSString stringWithFormat:@"%@ (.%@)", invalid, [extensions componentsJoinedByString:@", ."]]);
+        if (error) *error = fileError([NSString stringWithFormat:@"%@. %@", invalid,
+                                       [NSString stringWithFormat:SGL(@"settings.audioeffects.library.invalidfile.message", @"Pick a %@ file."), [@"." stringByAppendingString:[extensions componentsJoinedByString:@", ."]]]]);
         return nil;
     }
     BOOL scoped = [url startAccessingSecurityScopedResource];
@@ -176,11 +177,11 @@ NSString *SGDSPImportFile(SGDSPFileKind kind, NSURL *url, NSError **error) {
         : SGDSPReadTextFile(url, &readError);
     if (scoped) [url stopAccessingSecurityScopedResource];
     if (!data) {
-        if (error) *error = readError ?: fileError([NSString stringWithFormat:SGL(@"settings.audioeffects.library.error.read", @"%@ could not be read"), name]);
+        if (error) *error = fileError([NSString stringWithFormat:SGL(@"settings.audioeffects.library.error.read", @"%@ could not be read. Download it to this iPhone, then pick it again."), name]);
         return nil;
     }
     if (!looksLike(kind, data)) {
-        if (error) *error = fileError(invalid);
+        if (error) *error = fileError([NSString stringWithFormat:@"%@. %@", invalid, SGL(@"settings.audioeffects.library.error.pick_another", @"Pick another file.")]);
         return nil;
     }
     NSString *path = [SGDSPLibraryDirectory(kind) stringByAppendingPathComponent:name];
@@ -190,7 +191,8 @@ NSString *SGDSPImportFile(SGDSPFileKind kind, NSURL *url, NSError **error) {
         return nil;
     }
     if (![data writeToFile:path options:NSDataWritingAtomic error:&writeError]) {
-        if (error) *error = writeError;
+        SGLog(@"dsp: a file not written to the %@ library: %@", libraryName(kind), SGErrorCode(writeError));
+        if (error) *error = fileError([NSString stringWithFormat:SGL(@"settings.audioeffects.library.error.save", @"%@ could not be saved. Free some space on this device and try again."), name]);
         return nil;
     }
     SGLog(@"dsp: a file added to the %@ library (%lu bytes)", libraryName(kind), (unsigned long)data.length);

@@ -326,9 +326,16 @@ static void checkCrowded(UIView *page) {
         HARNESS_CHECK(!CGRectIntersectsRect(plays, saved) && !CGRectIntersectsRect(plays, more));
         if (!download.hidden) {
             CGRect arrow = [download convertRect:download.bounds toView:cell];
-            HARNESS_CHECK(CGRectGetMaxX(arrow) + 4 == CGRectGetMinX(saved));
+            HARNESS_CHECK(CGRectGetWidth(arrow) == 16 && CGRectGetMidX(saved) - CGRectGetMidX(arrow) == 24);
             HARNESS_CHECK(CGRectGetMaxX(heading) <= CGRectGetMinX(arrow) && CGRectGetMaxX(credit) <= CGRectGetMinX(arrow));
-            HARNESS_CHECK(CGRectGetMaxX(plays) <= CGRectGetMinX(arrow) - 4 && fabs(CGRectGetMidY(arrow) - CGRectGetMidY(cell.bounds)) < 1);
+            HARNESS_CHECK(CGRectGetMaxX(plays) <= CGRectGetMinX(arrow) - 8 && fabs(CGRectGetMidY(arrow) - CGRectGetMidY(cell.bounds)) < 1);
+            UIImageView *picture = find(heart.superview, UIImageView.class);
+            CGRect mark = [picture convertRect:picture.bounds toView:cell];
+            HARNESS_CHECK(picture.image && badge.alpha == 0 && CGSizeEqualToSize(mark.size, CGSizeMake(12, 12)) &&
+                          CGRectGetMinX(heading) == CGRectGetMinX(credit));
+            HARNESS_CHECK(CGRectGetMinX(mark) > CGRectGetMinX(heading) && CGRectGetMinX(mark) <= CGRectGetMaxX(heading) + 4 &&
+                          CGRectGetMaxX(mark) <= CGRectGetMinX(arrow));
+            HARNESS_CHECK(fabs(CGRectGetMidY(mark) - CGRectGetMinY(heading) - title.font.lineHeight / 2) < 1);
         }
         HARNESS_CHECK(!cell.layer.needsLayout && !collection.layer.needsLayout && title.numberOfLines == 0 && artist.numberOfLines == (pointSize ? 0 : 1));
         if (!CGRectContainsRect(cell.bounds, heading) || CGRectGetMaxY(heading) > CGRectGetMinY(credit) ||
@@ -460,6 +467,30 @@ static void checkOpening(UIView *page, dispatch_block_t finished) {
     [center removeObserver:observer];
 }
 
+static void checkWrappedGap(UILabel *title, UIImageView *badge, BOOL rtl) {
+    HARNESS_CHECK(title.numberOfLines == 0 && title.bounds.size.width == 290 && title.bounds.size.height > title.font.lineHeight);
+    CGFloat scale = title.traitCollection.displayScale;
+    size_t w = title.bounds.size.width * scale, h = floor(title.font.lineHeight * scale);
+    NSMutableData *image = [NSMutableData dataWithLength:w * h * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(image.mutableBytes, w, h, 8, w * 4, space,
+        kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    HARNESS_CHECK(ctx);
+    CGContextTranslateCTM(ctx, 0, h);
+    CGContextScaleCTM(ctx, scale, -scale);
+    [title.layer renderInContext:ctx];
+    CGContextRelease(ctx);
+    const uint8_t *bytes = image.bytes;
+    CGRect ink = CGRectNull;
+    for (size_t i = 0; i < w * h; i++)
+        if (bytes[4 * i + 3]) ink = CGRectUnion(ink, CGRectMake(i % w, 0, 1, 1));
+    HARNESS_CHECK(!CGRectIsNull(ink) && badge.image);
+    CGRect mark = [badge convertRect:badge.bounds toView:title];
+    CGFloat gap = rtl ? CGRectGetMinX(ink) / scale - CGRectGetMaxX(mark) : CGRectGetMinX(mark) - CGRectGetMaxX(ink) / scale;
+    if (fabs(gap - 4) > 1 / scale) HARNESS_FAIL(@"wrapped title RTL=%d has %.2fpt after the first line", rtl, gap);
+}
+
 static void check(UIView *page) {
     BOOL numbers = SGFlag(SGRKeyAlbumTrackNumbers, NO), bars = SGRPlayingBarsEnabled();
     NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1]
@@ -507,11 +538,12 @@ static void check(UIView *page) {
     HARNESS_CHECK(CGRectGetMaxX([artist convertRect:artist.bounds toView:row]) < count.frame.origin.x);
 
     CGRect beforeDownload = count.frame;
-    UIView *download = child(line, UIView.class, CGRectMake(0, 4, 14, 14), @"Components.UI.DownloadIcon");
+    UIView *download = child(line, UIView.class, CGRectMake(0, 4, 13, 16), @"Components.UI.DownloadIcon");
     [line setNeedsLayout];
     [line layoutIfNeeded];
     [cell layoutIfNeeded];
     CGRect arrow = [download convertRect:download.bounds toView:row];
+    HARNESS_CHECK(CGSizeEqualToSize(arrow.size, CGSizeMake(16, 16)) && CGSizeEqualToSize(picture.bounds.size, CGSizeMake(12, 12)));
     HARNESS_CHECK(CGRectGetMaxX(arrow) + 4 == CGRectGetMinX(menu.frame) && CGRectGetMidY(arrow) == 32);
     HARNESS_CHECK(count.superview && count.numberOfLines == 1 && CGRectGetMaxX(count.frame) <= CGRectGetMinX(arrow) - 4);
     [download removeFromSuperview];
@@ -541,15 +573,20 @@ static void check(UIView *page) {
     CGRect heading = [title convertRect:title.bounds toView:cell], credit = [artist convertRect:artist.bounds toView:cell];
     HARNESS_CHECK(!box.clipsToBounds && !line.clipsToBounds && CGRectContainsRect(cell.bounds, heading) && CGRectContainsRect(cell.bounds, credit));
     HARNESS_CHECK(CGRectGetMaxY(heading) < CGRectGetMinY(credit) && CGRectGetMaxX(credit) < count.frame.origin.x);
-    CGRect icon = [badge convertRect:badge.bounds toView:cell];
-    HARNESS_CHECK(!find(row, UIImageView.class) && badge.alpha == 1 && CGRectContainsRect(cell.bounds, icon));
-    HARNESS_CHECK(CGRectGetMaxX(heading) == CGRectGetMinX(count.frame) - 8);
-    HARNESS_CHECK(CGRectGetMaxY(heading) < CGRectGetMinY(icon) && CGRectGetMaxX(icon) < CGRectGetMinX(credit));
-    HARNESS_CHECK(CGRectGetMidY(icon) > CGRectGetMinY(credit) && CGRectGetMidY(icon) < CGRectGetMinY(credit) + artist.font.lineHeight);
+    picture = find(row, UIImageView.class);
+    CGRect icon = [picture convertRect:picture.bounds toView:cell];
+    HARNESS_CHECK(picture.image && badge.alpha == 0 && CGRectContainsRect(cell.bounds, icon));
+    HARNESS_CHECK(CGRectGetMaxX(heading) + 16 == CGRectGetMinX(count.frame) - 8);
+    HARNESS_CHECK(CGRectGetMaxX(icon) <= CGRectGetMinX(count.frame) - 8 && CGRectGetMinX(heading) == CGRectGetMinX(credit));
+    HARNESS_CHECK(fabs(CGRectGetMidY(icon) - CGRectGetMinY(heading) - 11) <= .5);
     if (numbers) HARNESS_CHECK(CGRectGetMaxX(number.frame) < CGRectGetMinX(heading));
     for (UIView *v in @[menu, count])
         HARNESS_CHECK(fabs(CGRectGetMidY([v convertRect:v.bounds toView:cell]) - expanded / 2) <= .5);
     HARNESS_CHECK([cell preferredLayoutAttributesFittingAttributes:natural].size.height == expanded);
+    title.center = CGPointMake(title.center.x, title.center.y + 1);
+    layout(cell);
+    HARNESS_CHECK(CGRectEqualToRect([title convertRect:title.bounds toView:cell], heading) &&
+                  [cell preferredLayoutAttributesFittingAttributes:natural].size.height == expanded);
     menu.frame = originalMenu;
     artist.text = @"Artist";
     title.text = @"First";
@@ -603,8 +640,28 @@ static void check(UIView *page) {
     HARNESS_CHECK(CGAffineTransformIsIdentity(line.transform));
 
     SGRFixturePlayingTrack(nil);
-    signal.hidden = badge.hidden = YES;
+    signal.hidden = YES;
     cell.bounds = CGRectMake(0, 0, 390, 64);
+    if (!numbers) {
+        CGRect original = box.frame;
+        UIFont *font = title.font;
+        NSLineBreakStrategy strategy = title.lineBreakStrategy;
+        box.frame = CGRectMake(16, 8, 306, 22);
+        title.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+        title.lineBreakStrategy = NSLineBreakStrategyPushOut;
+        title.text = @"Sherane a.k.a Master Splinter’s Daughter";
+        for (int rtl = 0; rtl <= 1; rtl++) {
+            title.textAlignment = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
+            layout(cell);
+            checkWrappedGap(title, find(row, UIImageView.class), rtl);
+        }
+        [cell prepareForReuse];
+        box.frame = original;
+        title.font = font;
+        title.lineBreakStrategy = strategy;
+        title.textAlignment = NSTextAlignmentNatural;
+    }
+    badge.hidden = YES;
     NSString *longSong = @"I might say something stupid featuring the 1975 and Jon Hopkins";
     if (!numbers) {
         title.text = longSong;

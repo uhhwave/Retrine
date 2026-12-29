@@ -22,7 +22,7 @@ source = "\n".join([
     section(widget, "private let green", "@main"),
     section(widget, "private func coverImage", "private struct Badge"),
     section(widget, "private struct SmallView", "private func runningTimer"),
-    section(widget, "private struct ProgressBar", "private struct QueueView"),
+    section(widget, "private struct PlayingSymbol", "private struct QueueView"),
     (here / "check.swift").read_text(),
 ])
 with tempfile.TemporaryDirectory() as work:

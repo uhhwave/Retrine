@@ -38,6 +38,15 @@ KEY_EXCEPTIONS = {
         "SGRKeyVisualiserShuffleHome": "spotifyglass.visualizer.shuffle.home",
         "SGRKeyVisualiserIgnoreHeat": "spotifyglass.visualizer.ignoreHeat",
         "SGRKeyVisualiserParams": "spotifyglass.visualizer.params",
+        "SGRKeyPlayerFooterShowStage": "retrine.player.footer.showStage",
+    },
+    "Shared/Sing/Sing.h": {
+        "SGKeySingGuitar": "retrine.sing.guitar",
+        "SGKeySingPiano": "retrine.sing.piano",
+        "SGKeySingMasksSave": "retrine.sing.masks.save",
+        "SGKeySingMasksUse": "retrine.sing.masks.use",
+        "SGKeySingMasksLimitMB": "retrine.sing.masks.limitMB",
+        "SGKeyStageSeat": "retrine.sing.stage.seat",
     },
     # Notification payload fields and a Keychain service, not preferences.
     "Redesigned/Home/Home.h": {"SGRHomeFollowingListKey": "followingList"},

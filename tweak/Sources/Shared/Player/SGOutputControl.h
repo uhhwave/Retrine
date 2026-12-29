@@ -8,7 +8,7 @@
 // Settings are published off render; the envelope belongs to one output's
 // render thread, independently of admission to shared effects.
 typedef struct { float gain, threshold, release; } SGOutputSettings;
-typedef struct { float gain, limiter; } SGOutputEnvelope;
+typedef struct { float gain, limiter, threshold; } SGOutputEnvelope;
 typedef struct {
     atomic_uint sequence, gain, threshold, release;
 } SGOutputPublication;
@@ -53,7 +53,11 @@ static inline bool SGOutputRead(SGOutputPublication *publication, SGOutputSettin
     return false;
 }
 static inline float SGOutputFrameScale(SGOutputEnvelope *envelope, SGOutputSettings settings,
-                                      float gain, float left, float right) {
+                                      float gain, float left, float right, uint32_t remaining) {
+    float from = envelope->threshold;
+    if (remaining > 1 && from > settings.threshold && isfinite(from))
+        settings.threshold = from + (settings.threshold - from) / remaining;
+    envelope->threshold = settings.threshold;
     float peak = fmaxf(fabsf(left), fabsf(right)) * gain;
     float target = peak > settings.threshold ? settings.threshold / peak : 1;
     envelope->limiter = target < envelope->limiter ? target
@@ -65,7 +69,7 @@ static inline void SGOutputProcess(SGOutputEnvelope *envelope, SGOutputSettings 
     float from = envelope->gain, step = (settings.gain - from) / frames;
     for (uint32_t i = 0; i < frames; ++i) {
         float gain = from == settings.gain ? from : from + step * (i + 1);
-        float scale = SGOutputFrameScale(envelope, settings, gain, left[i], right[i]);
+        float scale = SGOutputFrameScale(envelope, settings, gain, left[i], right[i], frames - i);
         left[i] *= scale;
         right[i] *= scale;
     }

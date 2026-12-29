@@ -28,8 +28,10 @@ static BOOL sg_listInWindow;
 
 __attribute__((objc_runtime_name("_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl")))
 @interface HarnessCoverCell : UIView
+- (void)prepareForReuse;
 @end
 @implementation HarnessCoverCell
+- (void)prepareForReuse {}
 @end
 
 __attribute__((objc_runtime_name("_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView")))
@@ -61,7 +63,9 @@ NSString *SGURIString(id uri) { return [uri isKindOfClass:NSURL.class] ? [uri ab
 BOOL SGNativeUI(void) { return YES; }
 void SGRequireClasses(NSArray<NSString *> *names) { for (NSString *name in names) HARNESS_CHECK(NSClassFromString(name)); }
 BOOL SGClassNamed(Class cls, NSString *marker) { return [NSStringFromClass(cls) containsString:marker]; }
+static BOOL forbidWalk;
 void SGForEachView(UIView *view, void (^fn)(UIView *)) {
+    HARNESS_CHECK(!forbidWalk);
     fn(view);
     for (UIView *child in view.subviews) SGForEachView(child, fn);
 }
@@ -79,7 +83,9 @@ static void play(HarnessTrack *track) {
 #undef dispatch_after
 #import "../harness-wait.h"
 static UIImage *solid(UIColor *color) {
-    return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(4, 4)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = 1;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(4, 4) format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [color setFill]; UIRectFill(CGRectMake(0, 0, 4, 4));
     }];
 }
@@ -95,6 +101,35 @@ static HarnessTrack *track(NSUInteger number) {
     return track;
 }
 
+static void checkCoverHierarchy(UIImage *first, UIImage *second) {
+    HarnessCoverCell *cell = [[HarnessCoverCell alloc] initWithFrame:CGRectMake(0, 0, 354, 354)];
+    UIView *holder = [[UIView alloc] initWithFrame:cell.bounds];
+    [cell addSubview:holder];
+    HarnessTiltView *original = [[HarnessTiltView alloc] initWithFrame:holder.bounds];
+    UIImageView *base = [[UIImageView alloc] initWithFrame:original.bounds];
+    base.image = first;
+    [original addSubview:base];
+    [holder addSubview:original];
+    HARNESS_CHECK(SGNativeCoverImage(cell) == base);
+
+    HarnessTiltView *overlay = [[HarnessTiltView alloc] initWithFrame:holder.bounds];
+    UIImageView *picture = [[UIImageView alloc] initWithFrame:overlay.bounds];
+    picture.image = second;
+    [overlay addSubview:picture];
+    [holder addSubview:overlay];
+    HARNESS_CHECK(SGNativeCoverImage(cell) == picture);
+    forbidWalk = YES;
+    BOOL missing;
+    HARNESS_CHECK(SGNativeArtwork(cell, &missing) == second && !missing);
+    HARNESS_CHECK(SGNativeCoverTilt(cell) == overlay);
+    HARNESS_CHECK(SGNativeCoverImage(cell) == picture);
+    forbidWalk = NO;
+    [holder bringSubviewToFront:original];
+    HARNESS_CHECK(SGNativeArtwork(cell, &missing) == first);
+    [holder exchangeSubviewAtIndex:0 withSubviewAtIndex:1];
+    HARNESS_CHECK(SGNativeCoverTilt(cell) == overlay);
+}
+
 int main(void) { @autoreleasepool {
     observers = [NSMutableArray array];
     HarnessCenter *center = [HarnessCenter new];
@@ -103,6 +138,7 @@ int main(void) { @autoreleasepool {
     IMP original = method_setImplementation(getter, replacement);
 
     UIImage *first = solid(UIColor.redColor), *second = solid(UIColor.blueColor);
+    checkCoverHierarchy(first, second);
     HarnessTrack *one = track(1), *two = track(2);
     center.nowPlayingInfo = @{MPMediaItemPropertyTitle: one.trackTitle, MPMediaItemPropertyArtist: one.artistName,
                               MPMediaItemPropertyArtwork: artwork(first)};
@@ -117,6 +153,8 @@ int main(void) { @autoreleasepool {
     play(one);
     [list layoutSubviews];   // the hooked layout the player does on its own
     HARNESS_CHECK(cover.image == first);
+    forbidWalk = YES;
+    [list layoutSubviews];
 
     // The second track agrees by title and artist, so it shows the first's artwork until its own arrives.
     play(two);
@@ -133,6 +171,34 @@ int main(void) { @autoreleasepool {
     });
     HARNESS_AWAIT(cover.image == second);
     sg_listInWindow = NO;
+    forbidWalk = NO;
+
+    [cover removeFromSuperview];
+    UIImageView *replacementView = [[UIImageView alloc] initWithFrame:cover.frame];
+    [cell addSubview:replacementView];
+    [list layoutSubviews];
+    HARNESS_CHECK(replacementView.image == second && !cover.image);
+    replacementView.frame = CGRectMake(0, 0, 64, 64);
+    UIImageView *large = [[UIImageView alloc] initWithFrame:cover.frame];
+    [cell addSubview:large];
+    [list layoutSubviews];
+    HARNESS_CHECK(large.image == second && !replacementView.image);
+    [cell prepareForReuse];
+    HARNESS_CHECK(!large.image);
+    UIImageView *newFront = [[UIImageView alloc] initWithFrame:cell.bounds];
+    [cell addSubview:newFront];
+    [list layoutSubviews];
+    HARNESS_CHECK(newFront.image == second && !large.image);
+    HarnessTrack *stream = track(3);
+    stream.URI = [NSURL URLWithString:@"spotify:track:stream"];
+    state.track = stream;
+    forbidWalk = YES;
+    [list layoutSubviews];
+    HARNESS_CHECK(!newFront.image);
+    [cell prepareForReuse];
+    newFront.image = first;
+    [list layoutSubviews];
+    HARNESS_CHECK(newFront.image == first);
 
     method_setImplementation(getter, original);
     imp_removeBlock(replacement);

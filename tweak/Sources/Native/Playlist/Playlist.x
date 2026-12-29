@@ -16,6 +16,7 @@
 #import "Core/SGCore.h"
 #import "Playlist.h"
 #import "Native/Appearance/HeaderBackdrop.h"
+#import "Native/Declutter/Declutter.h"
 
 @interface NSObject (SGPlaylistHeader)
 - (NSLayoutConstraint *)headerViewHeightConstraint;
@@ -220,13 +221,15 @@ static void applyBackdrop(UIView *layout) {
 %hook _TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell
 - (UICollectionViewLayoutAttributes *)preferredLayoutAttributesFittingAttributes:(UICollectionViewLayoutAttributes *)attributes {
     UICollectionViewLayoutAttributes *result = %orig;
-    if (!SGHidden(SGHidePlaylistPills)
-        || !SGFindIdentifier((UIView *)self, @"PlaylistCuration.Row.CurationActionsToolbar", &kPillsKey)) return result;
-    result.size = CGSizeMake(result.size.width, 0);
-    ((UIView *)self).clipsToBounds = YES;
+    UIView *cell = (UIView *)self;
+    BOOL collapse = SGHidden(SGHidePlaylistPills) && SGFindIdentifier(cell, @"PlaylistCuration.Row.CurationActionsToolbar", &kPillsKey);
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ SGLog(@"playlist pills: asked for a height, answered 0"); });
-    return result;
+    if (collapse) dispatch_once(&once, ^{ SGLog(@"playlist pills: asked for a height, answered 0"); });
+    return SGNativeFitCell(cell, result, collapse);
+}
+- (void)prepareForReuse {
+    SGNativeRestoreClipping((UIView *)self);
+    %orig;
 }
 %end
 

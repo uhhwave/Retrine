@@ -30,22 +30,25 @@
 #import "Playlist.h"
 #import "Redesigned/Album/Album.h"
 #import "Redesigned/Kit/SGRPlayingBarsView.h"
+#import "Redesigned/Theme/SGRTheme.h"
 
 // Under the text rather than the whole row, as the Music app draws it; the trailing end clears the page margin.
 static const CGFloat kHairline = 0.5, kHairlineGap = 12;
-static const CGFloat kArtSide = 48;
+static const CGFloat kArtSide = 48, kMixPadding = 8;
 const CGFloat SGRPlaylistTrackHeight = kArtSide + 2 * SGRTrackArtPadding;
 
 @interface SGRMeasuredRow : NSObject
 @property (nonatomic, weak) UIView *row;
 @property (nonatomic) CGFloat width;
+@property (nonatomic) CGFloat height;
+@property (nonatomic) BOOL footer;
 @property (nonatomic, copy) UIContentSizeCategory textSize;
 @end
 @implementation SGRMeasuredRow
 @end
 static char kMeasuredKey;
 
-static char kRowKey, kTrackRowKey, kArtKey, kArtHolderKey, kSubtitleKey, kLineKey, kToolbarKey, kTitleKey;
+static char kRowKey, kPartsKey, kLineKey, kToolbarKey;
 static char kHiddenRowViewsKey, kShiftedViewsKey, kLikedOrigSubKey, kLikedAppliedSubKey, kHiddenPillsCellKey;
 static NSHashTable<UICollectionView *> *sg_playlistLists;
 
@@ -129,42 +132,11 @@ static BOOL isLikedGenrePillsCell(UIView *cell) {
     }) != nil;
 }
 
-static void hideAddedByAvatars(UIView *cell, UIView *row, UIView *art) {
-    SGForEachView(row, ^(UIView *v) {
-        if (v == art || (art && ([v isDescendantOfView:art] || [art isDescendantOfView:v]))) return;
-        NSString *ident = v.accessibilityIdentifier ?: @"";
-        if ([ident hasPrefix:@"Components.UI.ContextMenuButton"] ||
-            [ident isEqualToString:@"Components.UI.ExplicitIcon"] ||
-            [ident isEqualToString:@"Components.UI.19andOverIcon"] ||
-            [ident isEqualToString:@"Components.UI.PlayIndicator"] ||
-            [ident isEqualToString:@"Components.UI.AddToButton"]) return;
-        BOOL byClass = SGClassNamed(v.class, @"FacepileView") || SGClassNamed(v.class, @"AvatarView") ||
-                       [ident.lowercaseString containsString:@"addedby"] || [ident.lowercaseString containsString:@"avatar"];
-        CGSize sz = v.bounds.size;
-        BOOL smallCircleImage = [v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image &&
-                                !((UIImageView *)v).image.isSymbolImage &&
-                                sz.width >= 12 && sz.width <= 28 && fabs(sz.width - sz.height) <= 2 &&
-                                (v.layer.cornerRadius >= sz.width / 2 - 2 || v.superview.layer.cornerRadius >= sz.width / 2 - 2);
-        if (byClass || smallCircleImage) {
-            rememberHiddenView(cell, v);
-        }
-    });
-}
-
-static void hideSavedCheckmarks(UIView *cell, UIView *row, UIView *art) {
-    SGForEachView(row, ^(UIView *v) {
-        if (v == art || (art && [v isDescendantOfView:art])) return;
-        NSString *ident = v.accessibilityIdentifier ?: @"";
-        if ([ident hasPrefix:@"Components.UI.ContextMenuButton"] ||
-            [ident isEqualToString:@"Components.UI.PlayIndicator"]) return;
-        if ([ident isEqualToString:@"Components.UI.AddToButton"] ||
-            [ident isEqualToString:@"Components.UI.AddedToButton"] ||
-            [ident isEqualToString:@"Track.Row.Trailing.AddedToLibrary"] ||
-            [ident.lowercaseString containsString:@"addedtolibrary"] ||
-            [ident.lowercaseString containsString:@"savedcheck"]) {
-            rememberHiddenView(cell, v);
-        }
-    });
+static BOOL smallAvatar(UIImageView *view) {
+    CGSize size = view.bounds.size;
+    return view.image && !view.image.isSymbolImage && size.width >= 12 && size.width <= 28 &&
+        fabs(size.width - size.height) <= 2 &&
+        (view.layer.cornerRadius >= size.width / 2 - 2 || view.superview.layer.cornerRadius >= size.width / 2 - 2);
 }
 
 static NSString *probeRowMetaString(UIView *cell, UIView *row, NSArray<NSString *> *selectors) {
@@ -212,9 +184,23 @@ static void applyLikedRowSubtitle(UIView *cell, UIView *row, UILabel *detail, BO
     objc_setAssociatedObject(detail, &kLikedAppliedSubKey, formatted, OBJC_ASSOCIATION_COPY_NONATOMIC);
     if (![detail.text isEqualToString:formatted]) detail.text = formatted;
 }
+static char kFooterKey, kBodyKey, kMetadataKey, kChipKey, kExtenderKey;
 
 // Whether the curation pills close up (SGRKeyPlaylistHideCuration), read at launch.
 static BOOL sg_hideCuration;
+
+BOOL SGRPlaylistClosesCuration(void) {
+    return sg_hideCuration;
+}
+
+static BOOL inMixedPlaylist(UIView *cell, UIView *row) {
+    NSNumber *cached = objc_getAssociatedObject(cell, &kMetadataKey);
+    if (cached) return cached.boolValue;
+    UIView *slot = SGFirstView(row, ^BOOL(UIView *v) { return [v.accessibilityIdentifier isEqualToString:@"TrackRowElement.Trailing.SecondaryAction"]; });
+    BOOL mixed = SGClassEndsWith(slot.subviews.firstObject.class, @"MixingMetadataStackView");
+    objc_setAssociatedObject(cell, &kMetadataKey, @(mixed), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return mixed;
+}
 
 static void clearSurface(UIView *view) {
     UIColor *color = view.backgroundColor;
@@ -233,7 +219,7 @@ static void applyHairline(UIView *cell, UIView *row, CGFloat leading, BOOL rtl) 
     line.backgroundColor = SGRHairline().CGColor;
     if (line.superlayer != row.layer) [row.layer addSublayer:line];
     CGRect bounds = row.bounds;
-    CGFloat width = MAX(0, cell.bounds.size.width - leading - SGRSideMargin);
+    CGFloat width = inMixedPlaylist(cell, row) ? 0 : MAX(0, cell.bounds.size.width - leading - SGRSideMargin);
     CGRect frame = CGRectMake(rtl ? SGRSideMargin : leading, bounds.size.height - kHairline, width, kHairline);
     if (CGRectEqualToRect(line.frame, frame)) return;
     [CATransaction begin];
@@ -242,17 +228,36 @@ static void applyHairline(UIView *cell, UIView *row, CGFloat leading, BOOL rtl) 
     [CATransaction commit];
 }
 
-// Where the artwork has no Encore.ImageView of its own (Track.Row): the holder the picture is drawn in, a private
-// class of the row kit that is told by its name. Kept on the row, as the lookups by identifier are.
-static UIView *artHolderIn(UIView *row) {
-    return SGFindRemembered(row, &kArtHolderKey, ^BOOL(UIView *view) {
-        return SGClassEndsWith(view.class, @"ImageViewHolder");
+// A playlist's row is an Encore.ListRow; the songs liked by one artist have a Track.Row of the same kit.
+static UIView *rowIn(UIView *cell) {
+    return SGFindRemembered(cell, &kRowKey, ^BOOL(UIView *view) {
+        NSString *identifier = view.accessibilityIdentifier;
+        return [identifier isEqual:@"Encore.ListRow"] || [identifier isEqual:@"Track.Row"];
     });
 }
 
-// A playlist's row is an Encore.ListRow; the songs liked by one artist have a Track.Row of the same kit.
-static UIView *rowIn(UIView *cell) {
-    return SGRFindByIdentifier(cell, @"Encore.ListRow", &kRowKey) ?: SGRFindByIdentifier(cell, @"Track.Row", &kTrackRowKey);
+static BOOL showsFooter(UIView *row) {
+    UIView *footer = SGRFindByIdentifier(row, @"TrackRowElement.FooterWrapper", &kFooterKey);
+    return footer && !footer.hidden;
+}
+
+static BOOL showsNote(UIView *row) {
+    UIView *body = SGRFindByIdentifier(row, @"TrackRowElement.BodyWrapper", &kBodyKey);
+    return body && !body.hidden;
+}
+
+static UIView *extenderContent(UIView *cell) {
+    UIView *holder = [cell isKindOfClass:UICollectionViewCell.class] ? ((UICollectionViewCell *)cell).contentView : cell;
+    for (UIView *content in holder.subviews) {
+        if (strstr(class_getName(content.class), "ListExtenderTrackElement")) return content;
+    }
+    return nil;
+}
+
+static void fitExtender(UIView *content) {
+    UIView *row = SGRFindByIdentifier(content, @"PlaylistExtender.Row", &kExtenderKey);
+    UIView *holder = row.subviews.firstObject.subviews.firstObject;
+    if (holder) SGRSetRowPadding(holder, SGRTrackArtPadding);
 }
 
 @interface SGRPlaylistTextFit : NSObject
@@ -279,7 +284,92 @@ static UILabel *fitLabel(UIView *row, UIView *line) {
                 [p.accessibilityIdentifier isEqual:@"Components.UI.19andOverIcon"]) return NO;
         return YES;
     });
-    return label && CGAffineTransformIsIdentity(label.transform) ? label : nil;
+    return label;
+}
+
+@interface SGRPlaylistRowParts : NSObject
+@property(nonatomic, weak) UIView *row;
+@property(nonatomic, strong) UIView *cover, *art, *title, *subtitle, *menu, *explicitIcon, *age, *indicator;
+@property(nonatomic, strong) UILabel *main, *detail;
+@property(nonatomic, strong) NSMutableArray<UIView *> *avatars, *checks;
+@property(nonatomic, strong) NSMutableArray<UIImageView *> *images;
+- (instancetype)initWithRow:(UIView *)row;
+- (BOOL)matchesRow:(UIView *)row;
+@end
+
+@implementation SGRPlaylistRowParts {
+    NSMutableArray<UIView *> *_nodes;
+    NSMutableArray<NSArray<UIView *> *> *_children;
+}
+
+- (instancetype)initWithRow:(UIView *)row {
+    if (!(self = [super init])) return nil;
+    _row = row;
+    _nodes = [NSMutableArray array];
+    _children = [NSMutableArray array];
+    _avatars = [NSMutableArray array];
+    _checks = [NSMutableArray array];
+    _images = [NSMutableArray array];
+    SGForEachView(row, ^(UIView *view) {
+        [self->_nodes addObject:view];
+        [self->_children addObject:[view.subviews copy]];
+        NSString *key = view.accessibilityIdentifier;
+        if (!self->_art && SGClassEndsWith(view.class, @"ImageViewHolder")) self->_art = view;
+        if (!self->_cover && [key isEqual:@"Encore.ImageView"]) self->_cover = view;
+        if (!self->_title && [key isEqual:@"Track.Row.Content.Title"]) self->_title = view;
+        if (!self->_subtitle && [key isEqual:@"Track.Row.Content.Subtitle"]) self->_subtitle = view;
+        if ([key hasPrefix:@"Components.UI.ContextMenuButton"]) {
+            if (!self->_menu) self->_menu = view;
+            return;
+        }
+        if ([key isEqual:@"Components.UI.PlayIndicator"]) {
+            if (!self->_indicator) self->_indicator = view;
+            return;
+        }
+        if ([key isEqual:@"Components.UI.ExplicitIcon"]) {
+            if (!self->_explicitIcon) self->_explicitIcon = view;
+            return;
+        }
+        if ([key isEqual:@"Components.UI.19andOverIcon"]) {
+            if (!self->_age) self->_age = view;
+            return;
+        }
+        NSString *lower = key.lowercaseString;
+        if ([key isEqual:@"Components.UI.AddToButton"] || [key isEqual:@"Components.UI.AddedToButton"] ||
+            [lower containsString:@"addedtolibrary"] || [lower containsString:@"savedcheck"]) [self->_checks addObject:view];
+        if ([key isEqual:@"Components.UI.AddToButton"]) return;
+        if (SGClassNamed(view.class, @"FacepileView") || SGClassNamed(view.class, @"AvatarView") ||
+            [lower containsString:@"addedby"] || [lower containsString:@"avatar"]) [self->_avatars addObject:view];
+        else if ([view isKindOfClass:UIImageView.class]) [self->_images addObject:(UIImageView *)view];
+    });
+    if (_cover) _art = _cover;
+    _main = fitLabel(row, _title);
+    _detail = fitLabel(row, _subtitle);
+    return self;
+}
+
+- (BOOL)matchesRow:(UIView *)row {
+    if (row != _row) return NO;
+    // A previously empty nested wrapper may gain a badge without changing the row's direct children.
+    NSUInteger i = 0;
+    for (UIView *node in _nodes) if (![node.subviews isEqualToArray:_children[i++]]) return NO;
+    return YES;
+}
+@end
+
+static SGRPlaylistRowParts *rowParts(UIView *cell) {
+    UIView *row = rowIn(cell);
+    if (row && UIContentSizeCategoryIsAccessibilityCategory(cell.traitCollection.preferredContentSizeCategory))
+        [row layoutIfNeeded];
+    SGRPlaylistRowParts *parts = objc_getAssociatedObject(cell, &kPartsKey);
+    if ([parts matchesRow:row]) return parts;
+    if (parts) restoreLikedSubtitle(parts.detail);
+    if (row || parts) {
+        parts = row ? [[SGRPlaylistRowParts alloc] initWithRow:row] : nil;
+        objc_setAssociatedObject(cell, &kPartsKey, parts, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(cell, &kMetadataKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return parts;
 }
 
 static void fitLine(UIView *cell, const void *key, UIView *row, UILabel *label, CGFloat leading, CGFloat end,
@@ -312,13 +402,20 @@ static void fitLine(UIView *cell, const void *key, UIView *row, UILabel *label, 
     objc_setAssociatedObject(cell, key, fit, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+static void roundThumb(UIView *view, CGFloat radius) {
+    if (view.layer.cornerRadius == radius) return;
+    view.layer.cornerRadius = radius;
+    view.layer.cornerCurve = kCACornerCurveContinuous;
+    view.clipsToBounds = YES;
+}
+
 // YES when the cell holds a track row.
-static BOOL applyRow(UIView *cell) {
+static BOOL applyRow(UIView *cell, SGRPlaylistRowParts *parts) {
     restoreRowCustomizations(cell);
     restoreFit(cell, &kTitleFit);
     restoreFit(cell, &kSubtitleFit);
     clearSurface(cell);
-    UIView *row = rowIn(cell);
+    UIView *row = parts.row;
     // The Music app's highlight under the finger (SGRPress.h), on the rows only: not the pills or a heading.
     SGRPressRow(cell, row != nil);
     if (!row) return NO;
@@ -330,9 +427,7 @@ static BOOL applyRow(UIView *cell) {
     // From the leading edge: right to left the artwork is on the right and the text ends at its left edge.
     BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     CGFloat leading = SGRSideMargin + kArtSide + kHairlineGap;
-    if (UIContentSizeCategoryIsAccessibilityCategory(cell.traitCollection.preferredContentSizeCategory))
-        [row layoutIfNeeded];
-    UIView *art = SGRFindByIdentifier(row, @"Encore.ImageView", &kArtKey) ?: artHolderIn(row);
+    UIView *cover = parts.cover, *art = parts.art;
     CGFloat coverShift = 0;
     if (art) {
         CGRect frame = [row convertRect:art.bounds fromView:art];
@@ -349,19 +444,26 @@ static BOOL applyRow(UIView *cell) {
         } else {
             CGFloat radius = SGRFocus() ? 5 : SGRRadiusThumb;
             if (SGCurrentVisualMode()) SGRModeFinishCover(art);
-            else if (art.layer.cornerRadius != radius) {
-                art.layer.cornerRadius = radius;
-                art.layer.cornerCurve = kCACornerCurveContinuous;
-                art.clipsToBounds = YES;
+            else if (cover.subviews.count) {
+                // Rounding the image and placeholder separately avoids offscreen compositing of the holder while scrolling.
+                for (UIView *part in cover.subviews) roundThumb(part, radius);
+            } else {
+                roundThumb(art, radius);
             }
         }
     }
 
-    if (!liked && SGHidden(SGRKeyPlaylistHideAddedByPicture)) hideAddedByAvatars(cell, row, art);
-    if (liked && SGHidden(SGRKeyLikedHideChecks)) hideSavedCheckmarks(cell, row, art);
+    if (!liked && SGHidden(SGRKeyPlaylistHideAddedByPicture)) {
+        for (UIView *v in parts.avatars)
+            if (!art || (![v isDescendantOfView:art] && ![art isDescendantOfView:v])) rememberHiddenView(cell, v);
+        for (UIImageView *v in parts.images)
+            if ((!art || (![v isDescendantOfView:art] && ![art isDescendantOfView:v])) && smallAvatar(v)) rememberHiddenView(cell, v);
+    }
+    if (liked && SGHidden(SGRKeyLikedHideChecks)) {
+        for (UIView *v in parts.checks) if (!art || ![v isDescendantOfView:art]) rememberHiddenView(cell, v);
+    }
 
-    UIView *subtitle = SGRFindByIdentifier(row, @"Track.Row.Content.Subtitle", &kSubtitleKey);
-    UIView *title = SGRFindByIdentifier(row, @"Track.Row.Content.Title", &kTitleKey);
+    UIView *subtitle = parts.subtitle, *title = parts.title;
     if (hideCovers && coverShift > 0.5) {
         CGFloat dx = rtl ? coverShift : -coverShift;
         UIView *contentParent = title.superview;
@@ -373,22 +475,19 @@ static BOOL applyRow(UIView *cell) {
             shiftViewHorizontally(cell, subtitle, dx);
         }
     }
-    SGRRowPlaceMore(row, title);
-    UIView *menu = SGRFindByIdentifier(row, @"Components.UI.ContextMenuButton*", NULL);
+    UIView *menu = parts.menu;
+    if (menu) SGRRowPlaceMore(row, title);
     CGFloat end = row.bounds.size.width - SGRSideMargin;
     if (menu && SGRVisibleThroughRow(menu, row)) {
         CGRect frame = [menu convertRect:menu.bounds toView:row];
         end = (rtl ? row.bounds.size.width - CGRectGetMaxX(frame) : CGRectGetMinX(frame)) - SGRGrid;
     }
     if (!art) leading = SGRSideMargin;
-    UILabel *main = fitLabel(row, title), *detail = fitLabel(row, subtitle);
+    UILabel *main = CGAffineTransformIsIdentity(parts.main.transform) ? parts.main : nil;
+    UILabel *detail = CGAffineTransformIsIdentity(parts.detail.transform) ? parts.detail : nil;
     applyLikedRowSubtitle(cell, row, detail, liked);
     if (main || detail) {
-        UIView *marks[] = {
-            SGRFindByIdentifier(row, @"Components.UI.ExplicitIcon", NULL),
-            SGRFindByIdentifier(row, @"Components.UI.19andOverIcon", NULL),
-            SGRFindByIdentifier(row, @"Components.UI.PlayIndicator", NULL),
-        };
+        UIView *marks[] = {parts.explicitIcon, parts.age, parts.indicator};
         NSUInteger count = sizeof(marks) / sizeof(*marks);
         if (main) fitLine(cell, &kTitleFit, row, main, leading, end, rtl, marks, count);
         if (detail) fitLine(cell, &kSubtitleFit, row, detail, leading, end, rtl, marks, count);
@@ -398,50 +497,121 @@ static BOOL applyRow(UIView *cell) {
     return YES;
 }
 
-static void clearModeCover(UIView *cell) {
-    if (!SGCurrentVisualMode()) return;
-    UIView *row = rowIn(cell);
-    if (row) SGRModeRemoveReflection(SGRFindByIdentifier(row, @"Encore.ImageView", &kArtKey) ?: artHolderIn(row));
+static void forgetRowParts(UIView *cell) {
+    SGRPlaylistRowParts *parts = objc_getAssociatedObject(cell, &kPartsKey);
+    if (SGCurrentVisualMode() && parts.art) SGRModeRemoveReflection(parts.art);
+    restoreLikedSubtitle(parts.detail);
+    objc_setAssociatedObject(cell, &kPartsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(cell, &kRowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void updateBars(UIView *cell, UIView *row) {
-    static char labelKey, barsKey;
-    UIView *title = SGRFindByIdentifier(row, @"Track.Row.Content.Title", &kTitleKey);
-    if (!title) row = nil;
+static void updateBars(UIView *cell, SGRPlaylistRowParts *parts) {
+    static char barsKey;
+    UIView *row = parts.title ? parts.row : nil;
     BOOL liked = SGRPlaylistPageIsLiked(cell);
     BOOL hideCovers = liked ? SGHidden(SGRKeyLikedHideRowCovers) : SGHidden(SGRKeyPlaylistHideRowCovers);
     if ([SGRExtraCovers() watch:cell]) {
-        UIView *art = hideCovers ? nil : (SGRFindByIdentifier(row, @"Encore.ImageView", &kArtKey) ?: artHolderIn(row));
+        UIView *art = hideCovers || !row ? nil : parts.art;
         [SGRExtraCovers() trackRow:cell artwork:art track:nil valid:nil];
     }
     if (!row) { SGRFieldForgetTrack(cell); SGRForgetBarsRow(cell, SGRBarsPlaylist); return; }
     SGRWatchBarsRow(cell, SGRBarsPlaylist);
-    UIView *wrapper = SGRFindByIdentifier(row, @"Components.UI.PlayIndicator", NULL);
+    UIView *wrapper = parts.indicator;
     UIView *bars = nil;
     if (SGRPlayingBarsEnabled() && !hideCovers) {
-        UIView *art = SGRFindByIdentifier(row, @"Encore.ImageView", &kArtKey) ?: artHolderIn(row);
+        UIView *art = parts.art;
         SGRObserveIndicator(cell, wrapper, row, nil, nil, nil);
         SGRArtworkBars(cell, row, art, wrapper);
         if (SGRHasMountedBars(cell)) bars = SGFindRemembered(row, &barsKey, ^BOOL(UIView *v) {
             return [v isKindOfClass:SGRPlayingBarsView.class];
         });
     } else SGRWithdrawBars(cell);
-    UILabel *label = (id)SGFindRemembered(title, &labelKey, ^BOOL(UIView *v) { return [v isKindOfClass:UILabel.class]; });
-    SGRFieldStyleTrack(cell, label, wrapper, bars, row, SGRPlaylistResolvedColor(cell));
+    SGRFieldStyleTrack(cell, parts.main, wrapper, bars, row, SGRPlaylistResolvedColor(cell));
+}
+
+@interface SGRPlaceholderPaint : NSObject
+@property(nonatomic, strong) UIColor *original, *applied;
+@end
+@implementation SGRPlaceholderPaint @end
+
+static char kPlaceholderPaintKey;
+
+// UILabel can draw its background into its contents without setting the layer's background.
+static UIColor *placeholderBackground(UIView *view, BOOL *bound) {
+    CGColorRef color = view.layer.backgroundColor;
+    if (!color && [view isKindOfClass:UILabel.class]) color = view.backgroundColor.CGColor;
+    if (!color) return nil;
+    UIColor *source = SGRThemeEnabled() ? SGRThemeBackgroundSource(view, color) : nil;
+    if (bound) *bound = source != nil;
+    return source ?: [UIColor colorWithCGColor:color];
+}
+
+static void restorePlaceholder(UIView *cell) {
+    NSMapTable<UIView *, SGRPlaceholderPaint *> *paints = objc_getAssociatedObject(cell, &kPlaceholderPaintKey);
+    if (!paints) return;
+    for (UIView *view in paints) {
+        SGRPlaceholderPaint *paint = [paints objectForKey:view];
+        if ([placeholderBackground(view, NULL) isEqual:paint.applied]) view.backgroundColor = paint.original;
+    }
+    objc_setAssociatedObject(cell, &kPlaceholderPaintKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void paintPlaceholder(UICollectionViewCell *cell) {
+    UIColor *stock = SGRStockHairline(), *themed = stock;
+    if (SGRThemeEnabled()) {
+        SGRThemePalette *palette = SGRThemeForView ? SGRThemeForView(cell) : SGRThemeForPage(@"detail");
+        themed = [palette ?: SGRThemeForPage(nil) pressInkWithAlpha:CGColorGetAlpha(stock.CGColor)];
+    }
+    NSMapTable<UIView *, SGRPlaceholderPaint *> *paints = objc_getAssociatedObject(cell, &kPlaceholderPaintKey);
+    if (!paints) {
+        paints = [NSMapTable weakToStrongObjectsMapTable];
+        objc_setAssociatedObject(cell, &kPlaceholderPaintKey, paints, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    SGForEachView(cell.contentView, ^(UIView *view) {
+        if (view.bounds.size.width >= cell.bounds.size.width) return;
+        BOOL bound = NO;
+        UIColor *current = placeholderBackground(view, &bound);
+        if (!current) return;
+        // A bound view maps translucent white to primary ink and restores that white when the theme leaves.
+        UIColor *fill = bound ? stock : themed;
+        SGRPlaceholderPaint *paint = [paints objectForKey:view];
+        if ([current isEqual:paint.applied]) {
+            if ([current isEqual:fill]) return;
+        } else {
+            // Encore uses the same opaque #1F1F1F view background for the artwork and both labels.
+            CGFloat r, g, b, a;
+            if (![current getRed:&r green:&g blue:&b alpha:&a] || a != 1 ||
+                lround(r * 255) != 31 || lround(g * 255) != 31 || lround(b * 255) != 31) return;
+            paint = [SGRPlaceholderPaint new];
+            paint.original = current;
+            [paints setObject:paint forKey:view];
+        }
+        paint.applied = fill;
+        view.backgroundColor = fill;
+    });
 }
 
 %hook _TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell
 - (void)layoutSubviews {
     %orig;
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
-    if (!SGRPlaylistHeaderOf(cell)) { SGRFieldForgetTrack(cell); SGRForgetBarsRow(cell, SGRBarsPlaylist); return; }
+    BOOL playlist = SGRPlaylistHeaderOf(cell) != nil;
+    if (playlist && [cell.reuseIdentifier isEqual:@"SPTFreeTierPlaylistPlaceholderCellIdentifier"]) {
+        updateBars(cell, nil);
+        SGRClearCellPaint(cell);
+        SGRPressRow(cell, NO);
+        paintPlaceholder(cell);
+        return;
+    }
+    restorePlaceholder(cell);
+    if (!playlist) { SGRFieldForgetTrack(cell); SGRForgetBarsRow(cell, SGRBarsPlaylist); return; }
     if ([cell.superview isKindOfClass:UICollectionView.class]) [sg_playlistLists addObject:(UICollectionView *)cell.superview];
-    UIView *track = [cell.accessibilityIdentifier isEqual:@"Playlist.ItemCell"] ?
-        SGRFindByIdentifier(cell, @"Encore.ListRow", &kRowKey) : nil;
-    updateBars(cell, track);
+    SGRPlaylistRowParts *parts = rowParts(cell);
+    BOOL track = [cell.accessibilityIdentifier isEqual:@"Playlist.ItemCell"] && [parts.row.accessibilityIdentifier isEqual:@"Encore.ListRow"];
+    updateBars(cell, track ? parts : nil);
     SGRClearCellPaint(cell);
     // A track row is not the curation row, so only the other cells are searched for its toolbar.
-    if (!applyRow(cell)) {
+    if (!applyRow(cell, parts)) {
         if (SGRPlaylistPageIsLiked(cell) && SGHidden(SGRKeyLikedHidePills) && isLikedGenrePillsCell(cell)) {
             cell.contentView.hidden = YES;
             cell.clipsToBounds = YES;
@@ -455,20 +625,34 @@ static void updateBars(UIView *cell, UIView *row) {
 
 - (UICollectionViewLayoutAttributes *)preferredLayoutAttributesFittingAttributes:(UICollectionViewLayoutAttributes *)attributes {
     UIView *cell = (UIView *)self;
-    UIView *row = SGRListRowIn(cell);
-    BOOL padded = row && SGRSetRowPadding(row, SGRTrackArtPadding);
     UIContentSizeCategory size = cell.traitCollection.preferredContentSizeCategory;
+    UIView *extender = extenderContent(cell);
+    if (extender && !UIContentSizeCategoryIsAccessibilityCategory(size)) {
+        fitExtender(extender);
+        if (fabs(attributes.size.height - SGRPlaylistTrackHeight) < 0.5) return attributes;
+        UICollectionViewLayoutAttributes *fitted = [attributes copy];
+        fitted.size = CGSizeMake(fitted.size.width, SGRPlaylistTrackHeight);
+        return fitted;
+    }
+    UIView *row = SGRListRowIn(cell);
+    BOOL footer = row && showsFooter(row);
+    BOOL padded = row && SGRSetRowPadding(row, footer ? kMixPadding : SGRTrackArtPadding);
+    BOOL offered = !padded && row && !showsNote(row) && !UIContentSizeCategoryIsAccessibilityCategory(size);
     SGRMeasuredRow *measured = objc_getAssociatedObject(cell, &kMeasuredKey);
-    if (!padded && row && measured.row == row && fabs(measured.width - attributes.size.width) < 0.5 &&
-        fabs(attributes.size.height - SGRPlaylistTrackHeight) < 0.5 && [measured.textSize isEqualToString:size] &&
-        !UIContentSizeCategoryIsAccessibilityCategory(size)) return attributes;
+    if (offered && measured.row == row && fabs(measured.width - attributes.size.width) < 0.5 &&
+        fabs(measured.height - attributes.size.height) < 0.5 && [measured.textSize isEqualToString:size] &&
+        measured.footer == footer) return attributes;
     UICollectionViewLayoutAttributes *result = %orig;
     BOOL track = row && rowIn(cell);
+    footer = row && showsFooter(row);
+    BOOL settled = footer ? result.size.height > kArtSide + 2 * kMixPadding + 0.5 : fabs(result.size.height - SGRPlaylistTrackHeight) < 0.5;
     SGRMeasuredRow *now = nil;
-    if (track && fabs(result.size.height - SGRPlaylistTrackHeight) < 0.5) {
+    if (track && settled) {
         now = [SGRMeasuredRow new];
         now.row = row;
         now.width = result.size.width;
+        now.height = result.size.height;
+        now.footer = footer;
         now.textSize = size;
     }
     objc_setAssociatedObject(cell, &kMeasuredKey, now, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -493,11 +677,11 @@ static void updateBars(UIView *cell, UIView *row) {
     SGRBarsRowMoved((UIView *)self);
 }
 - (void)prepareForReuse {
-    clearModeCover((UIView *)self);
+    restorePlaceholder((UIView *)self);
+    forgetRowParts((UIView *)self);
     objc_setAssociatedObject(self, &kMeasuredKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     restoreRowCustomizations((UIView *)self);
-    UIView *row = rowIn((UIView *)self);
-    if (row) restoreLikedSubtitle(fitLabel(row, SGRFindByIdentifier(row, @"Track.Row.Content.Subtitle", &kSubtitleKey)));
+    objc_setAssociatedObject(self, &kMetadataKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     restoreFit((UIView *)self, &kTitleFit);
     restoreFit((UIView *)self, &kSubtitleFit);
     SGRFieldForgetTrack((UIView *)self);
@@ -702,17 +886,19 @@ static void installChipRow(void) {
     %orig;
     UIView *cell = (UIView *)self;
     if (!sgr_playlistRoot || !SGIsInside(cell, sgr_playlistRoot)) { SGRFieldForgetTrack(cell); SGRForgetBarsRow(cell, SGRBarsPlaylist); return; }
-    updateBars(cell, SGRFindByIdentifier(cell, @"Track.Row", &kTrackRowKey));
+    SGRPlaylistRowParts *parts = rowParts(cell);
+    updateBars(cell, [parts.row.accessibilityIdentifier isEqual:@"Track.Row"] ? parts : nil);
     SGRClearCellPaint(cell);
-    applyRow(cell);
+    applyRow(cell, parts);
 }
 - (void)didMoveToWindow {
     %orig;
     SGRBarsRowMoved((UIView *)self);
 }
 - (void)prepareForReuse {
-    clearModeCover((UIView *)self);
+    forgetRowParts((UIView *)self);
     restoreRowCustomizations((UIView *)self);
+    objc_setAssociatedObject(self, &kMetadataKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     restoreFit((UIView *)self, &kTitleFit);
     restoreFit((UIView *)self, &kSubtitleFit);
     SGRFieldForgetTrack((UIView *)self);
@@ -720,6 +906,22 @@ static void installChipRow(void) {
     SGRForgetBarsRow((UIView *)self, SGRBarsPlaylist);
     %orig;
 }
+%end
+
+%group SGRMixChip
+%hook MixingTransitionCustomButton
+- (void)layoutSubviews {
+    %orig;
+    UIView *chip = (UIView *)self;
+    CGSize size = chip.bounds.size;
+    if (size.width < 1 || size.height < 1) return;
+    SGRHoldClear(chip);
+    if (chip.backgroundColor) chip.backgroundColor = nil;
+    if (chip.layer.cornerRadius != size.height / 2) chip.layer.cornerRadius = size.height / 2;
+    chip.layer.cornerCurve = kCACornerCurveContinuous;
+    SGRGlassCapsuleInside(chip, &kChipKey, size, NO);
+}
+%end
 %end
 
 %ctor {
@@ -743,6 +945,10 @@ static void installChipRow(void) {
             }
         });
     }];
+    if (SGBelowiOS26() || SGHidden(SGRKeyPlaylistGlassChips)) {
+        Class chip = NSClassFromString(@"_TtC25PlaylistMixing_ElementKit28MixingTransitionCustomButton") ?: NSClassFromString(@"PlaylistMixing_ElementKit.MixingTransitionCustomButton");
+        if (chip) %init(SGRMixChip, MixingTransitionCustomButton = chip);
+    }
     installChipRow();
     %init;
     SGRequireClasses(@[@"_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell", @"SPTEncoreSwipeableTableViewCell"]);

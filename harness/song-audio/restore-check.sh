@@ -17,6 +17,7 @@ xcrun clang -target "$target" -isysroot "$sdk" -iframework "$sdk/System/iOSSuppo
     -fobjc-arc -Wno-deprecated-declarations -I"$out" -I"${SONGS_DIR:-$src/Shared/Player}" -I"$src/Shared/Player" -I"$src" \
     "$here/restore-check.m" "$src/Shared/Lossless/SGPCMReplacement.m" "$out/Menu.gen.m" "$src/Core/SGViewTree.m" "$here/../shared/lyrics-pip-disabled.m" "$out/dsp.o" \
     "$here/../shared/player-panel-disabled.m" \
+    "$src/Shared/Player/PanelParts.m" \
     "$src/Shared/Player/SGTrimSilence.m" -framework Accelerate \
     "$here/packed-sing.m" "$src/Shared/Sing/SGSingEngine.m" "$src/Shared/Sing/SGSingStage.m" \
     "$src/Shared/Sing/SGSingSeparator.m" "$src/Shared/Sing/SGSingMasks.m" "$src/Shared/Sing/SGSingCache.m" \

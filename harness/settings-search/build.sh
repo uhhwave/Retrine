@@ -16,7 +16,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O1 -g -Wall -We
     -I "$SRC" "$HERE/../catalyst-start.c" \
     "$HERE/check.m" "$SRC/Core/SGCounterStore.m" "$SRC/Settings/SGSettingsIndex.m" "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGPictureCell.m" "$SRC/Settings/SGPage.m" "$SRC/Settings/SGRestartBar.m" \
     "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGGlowSwitch.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGPrefs.m" \
-    "$SRC/Core/SGLog.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGViewTree.m" "$SRC"/Core/SG*Glass*.m \
+    "$SRC/Core/SGLog.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGViewTree.m" "$SRC"/Core/SG*Glass*.m "$SRC/Core/SGBackdropLuma.m" \
     "$SRC/Settings/SGSettingsSearch.m" "$SRC/Shared/Player/PlayerSettings.m" "$SRC/Redesigned/NowPlayingBar/NowPlayingBarSettings.m" -Wl,-dead_strip \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation \
     -o "$APP/Contents/MacOS/settings-search"

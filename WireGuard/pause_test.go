@@ -397,6 +397,15 @@ func TestPauseCancelsRealInFlightTunnelDNSWithoutRetries(t *testing.T) {
 }
 
 func TestListenerRepairDuringResumeWhileDownDoesNotPublishAvailable(t *testing.T) {
+	t.Run("shutdown confirmed", func(t *testing.T) {
+		checkListenerRepairDuringResume(t, nil)
+	})
+	t.Run("shutdown failed", func(t *testing.T) {
+		checkListenerRepairDuringResume(t, errors.New("close failed"))
+	})
+}
+
+func checkListenerRepairDuringResume(t *testing.T, downErr error) {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -407,7 +416,7 @@ func TestListenerRepairDuringResumeWhileDownDoesNotPublishAvailable(t *testing.T
 	rearm2Done := make(chan struct{})
 	var rearmCalls atomic.Int32
 	dev := &pauseDevice{
-		onDown: func() error { close(downEntered); <-downRelease; return nil },
+		onDown: func() error { close(downEntered); <-downRelease; return downErr },
 		onUp:   func() error { close(upEntered); <-upRelease; return nil },
 	}
 	events := make(chan int, 16)
@@ -441,35 +450,26 @@ func TestListenerRepairDuringResumeWhileDownDoesNotPublishAvailable(t *testing.T
 		t.Fatalf("listener fail event = %d, want engineUnavailable", got)
 	}
 	<-rearm1Entered
-	// Request pause while rearm #1 is running so the next iteration runs doDown AND
-	// retries listener rearm in the exact same iteration (with e.paused still false).
+	// Request pause while rearm #1 is running so Down and rearm run in the same pass.
 	if err := e.SetPaused(true); err != nil {
 		t.Fatal(err)
 	}
 	close(rearm1Release)
 	<-downEntered
-	// Request resume while Down() is blocked so doDown suppresses setPausedState(true).
+	// Resume before Down returns so the pause acknowledgement is superseded.
 	if err := e.SetPaused(false); err != nil {
 		t.Fatal(err)
 	}
-	// Release Down(): listener rearm #2 runs in the SAME iteration while devDown is true
-	// and e.paused is false, then the next iteration blocks inside Up().
+	// Rearm #2 completes before the next iteration blocks inside Up().
 	close(downRelease)
 	<-rearm2Done
 	<-upEntered
 
-	// Drain any non-available events; engineAvailable MUST NOT be published before Up() succeeds.
-	for {
-		select {
-		case got := <-events:
-			if got == engineAvailable {
-				t.Fatal("published engineAvailable while device was still down waiting for Up()")
-			}
-		case <-time.After(100 * time.Millisecond):
-			goto releaseUp
+	for len(events) > 0 {
+		if got := <-events; got == engineAvailable {
+			t.Error("published engineAvailable before Up() succeeded")
 		}
 	}
-releaseUp:
 	close(upRelease)
 	deadline := time.After(2 * time.Second)
 	for {
@@ -689,6 +689,64 @@ func TestPauseResumeCoalescingForcesAvailabilityAck(t *testing.T) {
 		}
 	default:
 		t.Fatal("missing forced engineAvailable acknowledgment after coalesced pause/resume")
+	}
+}
+
+func TestPauseDownFailureBlocksWorkWithoutAcknowledgingPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dev := &pauseDevice{onDown: func() error { return errors.New("close failed") }}
+		events := make(chan int, 4)
+		e := &Engine{dev: dev, listener: make(fixtureListener), stateChanged: func(s int) { events <- s }}
+		defer e.Close()
+		if err := e.SetPaused(true); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-events; got != engineUnavailable || e.Status()["paused"] != false {
+			t.Fatalf("unconfirmed pause reported as healthy: event %d", got)
+		}
+		if _, err := e.Resolve("1.1.1.1", time.Second); !errors.Is(err, errPaused) {
+			t.Fatalf("resolve admitted after failed shutdown: %v", err)
+		}
+		synctest.Wait()
+		dev.onDown = nil
+		if err := e.SetPaused(true); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-events; got != enginePaused || dev.downs.Load() != 2 {
+			t.Fatalf("pause acknowledged without confirmed shutdown: event %d", got)
+		}
+	})
+}
+
+func TestBindAndUpPublishRecoveryAfterTransientFailure(t *testing.T) {
+	for _, resume := range []bool{false, true} {
+		t.Run(fmt.Sprintf("resume=%t", resume), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dev := &pauseDevice{}
+				events := make(chan int, 4)
+				e := &Engine{dev: dev, listener: make(fixtureListener), stateChanged: func(s int) { events <- s }}
+				defer e.Close()
+				fail := &dev.failBnd
+				if resume {
+					if err := e.SetPaused(true); err != nil || <-events != enginePaused {
+						t.Fatal("pause failed")
+					}
+					fail = &dev.failUp
+				}
+				fail.Store(true)
+				if err := e.SetPaused(false); err != nil || <-events != engineUnavailable {
+					t.Fatal("missing transient outage")
+				}
+				fail.Store(false)
+				if got := <-events; got != engineAvailable {
+					t.Fatalf("recovery event = %d", got)
+				}
+				bind := e.Status()["bind"].(map[string]int64)
+				if bind["updates"] != 1 || bind["failures"] != 1 {
+					t.Fatalf("unexpected recovery counters: %v", bind)
+				}
+			})
+		})
 	}
 }
 

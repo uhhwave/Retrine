@@ -19,7 +19,9 @@
 #import "Shared/Player/SleepTimer.h"
 #import "Shared/Player/PodcastChapters.h"
 #import "Headers/SPTPlayer.h"
-#import "Shared/Lyrics/KaraokeTiming.h"
+#import "Shared/LockScreenLyrics/SGLyricsRest.h"
+#import "Shared/AnimatedArtwork/SGNowPlayingIdentity.h"
+#import "Shared/Player/SGLastTrack.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/LyricsPiP/LyricsPiP.h"
 #import "Shared/LockScreenLyrics/LockScreenLyrics.h"
@@ -32,6 +34,7 @@ API_AVAILABLE(ios(17.0))
 @property (class, nonatomic, readonly) BOOL isShowing;
 @property (class, nonatomic, readonly) NSString *showingID;
 + (NSDate *)startedAtFor:(NSString *)identifier;
+@property (class, nonatomic, readonly) BOOL mayBeLeft;
 @property (class, nonatomic, readonly) BOOL canStart;
 + (BOOL)showWithView:(NSInteger)view paused:(BOOL)paused line:(NSString *)line nextLine:(NSString *)nextLine
               titles:(NSArray<NSString *> *)titles artists:(NSArray<NSString *> *)artists uris:(NSArray<NSString *> *)uris
@@ -135,6 +138,18 @@ static NSArray *activityPreferences(void) {
         SGLyricsShownLineTag() ?: @"",
         @(SGKaraokeDelayMs()),
     ];
+}
+
+// The lyrics' player, or the mod's own while nothing reads the lyrics.
+static id<SPTPlayer> songPlayer(void) {
+    return SGKaraokePlayer() ?: SGPlayer();
+}
+
+static NSInteger songMs(SPTPlayerState *state) {
+    NSInteger ms = SGKaraokePositionMs();
+    if (ms >= 0) return ms;
+    SPTPlayerState *current = state ?: SGPlayerState() ?: songPlayer().state;
+    return current ? (NSInteger)((current.isPaused ? current.positionAsOfTimestamp : current.position) * 1000) : -1;
 }
 
 static void tick(void) API_AVAILABLE(ios(17.0));
@@ -275,8 +290,7 @@ static NSString *lyricsLine(NSString *trackID, NSInteger position, BOOL paused, 
     NSInteger index = SGKaraokePublishedLead(lines, position, &ms);
     if (!paused && hasPosition) *until = ms;
     SGKaraokeLine *current = index < 0 ? nil : lines[index];
-    BOOL nextFarOff = current && (index + 1 == (NSInteger)lines.count || lines[index + 1].start - position > SGKaraokeBreakMs);
-    BOOL rest = !current || (position > current.end + SGKaraokeBreakMs && nextFarOff);
+    BOOL rest = SGLyricsRestAt(lines, index, position).resting;
     static NSArray *source;
     static NSString *track, *tag, *line, *following, *subtitle, *rawTranslation;
     static NSUInteger revision;
@@ -303,12 +317,7 @@ static NSString *lyricsLine(NSString *trackID, NSInteger position, BOOL paused, 
     return line = SGKaraokeLineText(shown);
 }
 
-// The cover for the card, read once a track from Spotify's now playing artwork: its color, darkened so
-// white text keeps its contrast, and a small JPEG of it. At a track change the player moves a moment
-// before Spotify hands over the new artwork, so it is read only once the now playing title is the
-// track's (as Shared/LockScreenLyrics/LyricsArtwork.x does); until then the last track's stays. Spotify
-// hands over a placeholder first and the cover after it, a new artwork object each time, so a new
-// object for the same track is read again.
+// Spotify can publish a placeholder before the cover. Re-read a replacement object for the same URI.
 static NSString *sg_artTrack, *sg_tint, *sg_accent;
 static NSData *sg_cover;
 static __weak id sg_artPublishedObject, sg_artPendingObject;
@@ -373,14 +382,16 @@ static NSString *accentOf(double red, double green, double blue) {
 }
 
 static NSString *artKey(SPTPlayerState *state) {
-    return SGKaraokePlayingTrack() ?: SGURIString(state.track.URI);
+    return SGURIString(state.track.URI);
 }
 
 static void readArtwork(SPTPlayerState *state, NSString *trackID) API_AVAILABLE(ios(17.0)) {
     if (!trackID) return;
     NSDictionary *info = MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo;
-    if (![info[MPMediaItemPropertyTitle] isEqual:state.track.trackTitle]) return;
     MPMediaItemArtwork *artwork = info[MPMediaItemPropertyArtwork];
+    if (![artwork isKindOfClass:MPMediaItemArtwork.class] ||
+        ![info[MPMediaItemPropertyTitle] isEqual:state.track.trackTitle]) return;
+    if (![trackID isEqual:SGNowPlayingSpotifyURI(info)]) artwork = nil;
     BOOL wantCover = SGEnabled(SGKeyLiveActivityArtwork);
     BOOL haveCurrent = [trackID isEqualToString:sg_artTrack] && artwork == sg_artPublishedObject;
     BOOL pendingCurrent = [trackID isEqualToString:sg_artPendingTrack] && artwork == sg_artPendingObject;
@@ -393,23 +404,24 @@ static void readArtwork(SPTPlayerState *state, NSString *trackID) API_AVAILABLE(
     }
     if ((haveCurrent && (!wantCover || sg_artIncludesCover))
         || (pendingCurrent && (!wantCover || sg_artPendingCover))) return;
-    UIImage *image = [artwork isKindOfClass:MPMediaItemArtwork.class] ? [artwork imageWithSize:CGSizeMake(64, 64)] : nil;
-    CGImageRef cgImage = image.CGImage;
-    if (!cgImage) {
-        sg_artPendingTrack = nil;
-        sg_artPendingObject = nil;
-        sg_artPendingCover = NO;
-        sg_artRequestRevision++;
-        return;
-    }
-    CGImageRetain(cgImage);
+    SGShownTrack *shown = artwork ? nil : SGShownTrackNow();
+    if (!artwork && (!shown.current || ![shown.uri isEqual:trackID])) return;
     NSString *requestedTrack = [trackID copy];
     __weak MPMediaItemArtwork *requestedObject = artwork;
     sg_artPendingTrack = requestedTrack;
     sg_artPendingObject = artwork;
     sg_artPendingCover = wantCover;
     NSUInteger revision = ++sg_artRequestRevision;
-    dispatch_async(artworkQueue(), ^{
+    void (^consume)(UIImage *) = ^(UIImage *image) {
+        if (revision != sg_artRequestRevision) return;
+        if (!image.CGImage) {
+            sg_artPendingTrack = nil;
+            sg_artPendingObject = nil;
+            sg_artPendingCover = NO;
+            return;
+        }
+        dispatch_async(artworkQueue(), ^{
+        CGImageRef cgImage = image.CGImage;
         unsigned char pixel[4] = {0};
         NSString *tint = nil, *accent = nil;
         NSData *cover = nil;
@@ -424,8 +436,6 @@ static void readArtwork(SPTPlayerState *state, NSString *trackID) API_AVAILABLE(
             accent = accentOf(pixel[0], pixel[1], pixel[2]);
             if (wantCover) cover = coverJPEG(cgImage);
         }
-        (void)image;
-        CGImageRelease(cgImage);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (revision != sg_artRequestRevision) return;
             sg_artPendingTrack = nil;
@@ -449,7 +459,10 @@ static void readArtwork(SPTPlayerState *state, NSString *trackID) API_AVAILABLE(
             if (logged++ < 6) SGLog(@"live activity: cover of %@, %lu bytes", SGLogName(requestedTrack, requestedTrack), (unsigned long)sg_cover.length);
             tick();
         });
-    });
+        });
+    };
+    if (artwork) consume([artwork imageWithSize:CGSizeMake(64, 64)]);
+    else SGShownTrackArtwork(shown, consume);
 }
 
 // The repeat mode and visible upcoming-track fields (title, artist, URI) shown by the queue and panel
@@ -584,7 +597,7 @@ static void tick(void) API_AVAILABLE(ios(17.0)) {
     BOOL noLyrics = NO;
     NSDate *positionDate = NSDate.date;
     dispatch_time_t sampledAt = dispatch_time(DISPATCH_TIME_NOW, 0);
-    NSInteger position = voice ? -1 : SGKaraokePositionMs(), until = -1;
+    NSInteger position = voice ? -1 : songMs(state), until = -1;
     if (!voice && view == SGLiveActivityLyrics) line = lyricsLine(trackID, position, paused, &next, &translation, &noLyrics, &until);
     NSInteger textSize = view == SGLiveActivityLyrics ? SGInt(SGKeyLiveActivityTextSize, SGLiveActivityTextMedium) : SGLiveActivityTextMedium;
     NSInteger alignment = SGInt(SGKeyLiveActivityAlignment, SGLiveActivityAlignCenter);
@@ -700,15 +713,19 @@ static void tick(void) API_AVAILABLE(ios(17.0)) {
     wakeIn(sg_absentInBackground ? INFINITY : wait, lyricDeadline);
 }
 
-// A tap on a track up next: skips ahead to it, found again by its URI in case the queue moved since
-// the card was drawn.
-static BOOL playQueued(NSString *uri) {
-    id<SPTPlayer> player = SGKaraokePlayer();
+// Prefer the tapped occurrence. Older cards and shifted queues use the first matching URI.
+static BOOL playQueued(NSString *uri, NSNumber *offset) {
+    id<SPTPlayer> player = songPlayer();
     SPTPlayerTrack *target = nil;
-    NSArray *tracks = SGPlayerUpcomingTracks(player.state, NSUIntegerMax);
+    NSArray<SPTPlayerTrack *> *tracks = SGPlayerUpcomingTracks(player.state ?: SGPlayerState(), NSUIntegerMax);
     if (!tracks.count) return NO;
-    for (SPTPlayerTrack *track in tracks) {
-        if ([SGURIString(track.URI) isEqualToString:uri]) { target = track; break; }
+    NSUInteger index = [offset isKindOfClass:NSNumber.class] ? offset.unsignedIntegerValue : NSNotFound;
+    if (index < tracks.count && [SGURIString(tracks[index].URI) isEqualToString:uri]) {
+        target = tracks[index];
+    } else {
+        for (SPTPlayerTrack *track in tracks) {
+            if ([SGURIString(track.URI) isEqualToString:uri]) { target = track; break; }
+        }
     }
     if (!target || ![player respondsToSelector:@selector(skipToNextTrackWithOptions:track:)]) {
         SGLog(@"live activity: cannot play %@ (in the queue: %@, player %@)", uri, target ? @"yes" : @"no", player ? NSStringFromClass([player class]) : @"nil");
@@ -721,8 +738,8 @@ static BOOL playQueued(NSString *uri) {
 
 // A tap in the control menu, one of SGLiveActivityActionIntent's actions.
 static void runAction(NSString *action) {
-    id<SPTPlayer> player = SGKaraokePlayer();
-    SPTPlayerState *state = player.state;
+    id<SPTPlayer> player = songPlayer();
+    SPTPlayerState *state = player.state ?: SGPlayerState();
     NSArray<NSString *> *parts = [action componentsSeparatedByString:@":"];
     NSString *name = parts.firstObject, *value = parts.count > 1 ? parts[1] : @"";
     id result = nil;
@@ -775,8 +792,8 @@ static void runShortcut(NSString *action, NSMutableDictionary *reply) API_AVAILA
         if (reply.count) SGLog(@"shortcut: dj -> %@", reply[@"failed"] ? @"failed" : @"done");
         return;
     }
-    id<SPTPlayer> player = SGKaraokePlayer();
-    NSString *title = player.state.track.trackTitle;
+    id<SPTPlayer> player = songPlayer();
+    NSString *title = (player.state ?: SGPlayerState()).track.trackTitle;
     if ([action hasPrefix:@"sing:"]) {
         NSString *mode = [action substringFromIndex:5];
         BOOL on = [mode isEqualToString:@"toggle"] ? !SGSingOn() : [mode isEqualToString:@"on"];
@@ -959,7 +976,7 @@ void SGSetLiveActivityEnabled(BOOL on) {
             // Leave the post unanswered until the player or queue is available after a cold launch.
             [center addObserverForName:@"SGLiveActivityPlay" object:nil queue:nil usingBlock:^(NSNotification *note) {
                 NSMutableDictionary *reply = replyIn(note);
-                if (!sg_timer || !reply || !playQueued(note.object)) return;
+                if (!sg_timer || !reply || !playQueued(note.object, note.userInfo[@"offset"])) return;
                 sg_absentInBackground = NO;
                 tick();
                 reply[@"said"] = @"";
@@ -971,7 +988,7 @@ void SGSetLiveActivityEnabled(BOOL on) {
                 NSMutableDictionary *reply = replyIn(note);
                 // The in-process diagnostics driver posts actions without a reply.
                 if (note.userInfo && !reply) return;
-                if (![action hasPrefix:@"tab:"] && ![(id<SPTPlayer>)SGKaraokePlayer() state].track) return;
+                if (![action hasPrefix:@"tab:"] && !(songPlayer().state ?: SGPlayerState()).track) return;
                 sg_absentInBackground = NO;
                 runAction(action);
                 tick();
@@ -1030,7 +1047,7 @@ void SGSetLiveActivityEnabled(BOOL on) {
         // CarPlay or the lock screen) keeps it, since no new one can start there, and the first tick updates it.
         // Off, it is ended only if one shows, so nothing is queued for the many who never turned it on.
         dispatch_async(dispatch_get_main_queue(), ^{
-            if ((!on && SGLiveActivityBridge.isShowing) || (on && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground))
+            if ((!on && SGLiveActivityBridge.mayBeLeft && SGLiveActivityBridge.isShowing) || (on && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground))
                 [SGLiveActivityBridge end];
             if (on) SGSetLiveActivityEnabled(YES);
         });

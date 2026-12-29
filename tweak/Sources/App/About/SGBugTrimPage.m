@@ -4,8 +4,11 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <math.h>
+#import <sys/stat.h>
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
+
+NS_ASSUME_NONNULL_BEGIN
 
 const NSTimeInterval SGBugTrimMinDuration = 0.5;
 const NSTimeInterval SGBugTrimFullEpsilon = 0.05;
@@ -167,8 +170,14 @@ NSString *SGBugTrimFormatElapsed(NSTimeInterval seconds) {
     return [NSString stringWithFormat:@"%lld:%02lld", mins, secs];
 }
 
-NSTimeInterval SGBugTrimVideoDuration(NSURL *url) {
-    if (!url || ![NSFileManager.defaultManager fileExistsAtPath:url.path]) return 0.0;
+static dispatch_queue_t mediaQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("app.retrine.report.media", DISPATCH_QUEUE_SERIAL); });
+    return queue;
+}
+
+static NSTimeInterval inspectVideo(NSURL *url) {
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
     if (!asset.isPlayable) return 0.0;
     if ([asset tracksWithMediaType:AVMediaTypeVideo].count == 0) return 0.0;
@@ -176,6 +185,34 @@ NSTimeInterval SGBugTrimVideoDuration(NSURL *url) {
     if (!CMTIME_IS_NUMERIC(cmDuration)) return 0.0;
     NSTimeInterval seconds = CMTimeGetSeconds(cmDuration);
     return (isfinite(seconds) && seconds > 0.0) ? seconds : 0.0;
+}
+
+static NSArray * _Nullable recordingIdentity(NSURL *url) {
+    struct stat info;
+    if (stat(url.fileSystemRepresentation, &info) != 0 || !S_ISREG(info.st_mode)) return nil;
+    return @[url.path, @(info.st_dev), @(info.st_ino), @(info.st_mtimespec.tv_sec), @(info.st_mtimespec.tv_nsec), @(info.st_size)];
+}
+
+static NSNumber * _Nullable recordingDuration(NSURL *url) {
+    static NSCache<NSArray *, NSNumber *> *cache;
+    if (!cache) cache = [NSCache new];
+    NSArray *identity = recordingIdentity(url);
+    if (!identity) return nil;
+    NSNumber *cached = [cache objectForKey:identity];
+    if (cached) return cached;
+    NSNumber *duration = @(inspectVideo(url));
+    if (![identity isEqual:recordingIdentity(url)]) return nil;
+    if (duration.doubleValue > 0) [cache setObject:duration forKey:identity];
+    return duration;
+}
+
+void SGBugTrimLoadDurations(NSArray<NSURL *> *urls, void (^completion)(NSDictionary<NSURL *, NSNumber *> *durations)) {
+    dispatch_async(mediaQueue(), ^{
+        NSMutableDictionary *durations = [NSMutableDictionary dictionary];
+        for (NSURL *url in urls) durations[url] = recordingDuration(url);
+        NSDictionary *snapshot = [durations copy];
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(snapshot); });
+    });
 }
 
 // ---- atomic export -------------------------------------------------------------------------------------
@@ -249,16 +286,10 @@ static void exportWithPreset(AVURLAsset *asset,
     }];
 }
 
-void SGBugTrimExportInPlace(NSURL *sourceURL,
+static void exportRecording(NSURL *sourceURL,
                             SGBugTrimRange range,
                             void (^completion)(BOOL didReplace, NSError * _Nullable error)) {
-    if (!completion) return;
-    if (!sourceURL || ![NSFileManager.defaultManager fileExistsAtPath:sourceURL.path]) {
-        NSError *err = trimError(1, SGL(@"settings.report.trim.error.invalid", @"Could not read this recording."));
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, err); });
-        return;
-    }
-    NSTimeInterval duration = SGBugTrimVideoDuration(sourceURL);
+    NSTimeInterval duration = sourceURL ? recordingDuration(sourceURL).doubleValue : 0;
     if (duration <= 0.0) {
         NSError *err = trimError(1, SGL(@"settings.report.trim.error.invalid", @"Could not read this recording."));
         dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, err); });
@@ -281,10 +312,16 @@ void SGBugTrimExportInPlace(NSURL *sourceURL,
                      completion);
 }
 
+void SGBugTrimExportInPlace(NSURL *sourceURL, SGBugTrimRange range,
+                           void (^completion)(BOOL didReplace, NSError * _Nullable error)) {
+    if (!completion) return;
+    dispatch_async(mediaQueue(), ^{ exportRecording(sourceURL, range, completion); });
+}
+
 // ---- VoiceOver adjustable element for trim handles -----------------------------------------------------
 
 @interface SGBugTrimAccessibilityElement : UIAccessibilityElement
-@property (nonatomic, weak) SGBugTrimBar *bar;
+@property (nonatomic, weak, nullable) SGBugTrimBar *bar;
 @property (nonatomic) SGBugTrimHandle handle;
 @end
 
@@ -294,7 +331,7 @@ void SGBugTrimExportInPlace(NSURL *sourceURL,
     return UIAccessibilityTraitAdjustable;
 }
 
-- (NSString *)accessibilityValue {
+- (nullable NSString *)accessibilityValue {
     SGBugTrimBar *bar = self.bar;
     if (!bar) return nil;
     switch (self.handle) {
@@ -521,8 +558,6 @@ void SGBugTrimExportInPlace(NSURL *sourceURL,
 
 - (void)loadThumbnailsForAssetURL:(NSURL *)url duration:(NSTimeInterval)duration token:(NSUInteger)token {
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
-    if ([asset tracksWithMediaType:AVMediaTypeVideo].count == 0) return;
-
     AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
     generator.appliesPreferredTrackTransform = YES;
     generator.maximumSize = CGSizeMake(140.0, 140.0);
@@ -605,7 +640,7 @@ void SGBugTrimExportInPlace(NSURL *sourceURL,
     }
 }
 
-- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(nullable UIEvent *)event {
     CGPoint pt = [touch locationInView:self];
     CGRect track = [self trackRect];
     SGBugTrimHandle handle = SGBugTrimHitTest(pt, self.trimRange, _playheadTime, _duration, track);
@@ -618,13 +653,13 @@ void SGBugTrimExportInPlace(NSURL *sourceURL,
     return YES;
 }
 
-- (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+- (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(nullable UIEvent *)event {
     if (_activeHandle == SGBugTrimHandleNone) return NO;
     [self applyTouchAtPoint:[touch locationInView:self]];
     return YES;
 }
 
-- (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+- (void)endTrackingWithTouch:(nullable UITouch *)touch withEvent:(nullable UIEvent *)event {
     SGBugTrimHandle finished = _activeHandle;
     _activeHandle = SGBugTrimHandleNone;
     _wasAtLimit = NO;
@@ -633,7 +668,7 @@ void SGBugTrimExportInPlace(NSURL *sourceURL,
     }
 }
 
-- (void)cancelTrackingWithEvent:(UIEvent *)event {
+- (void)cancelTrackingWithEvent:(nullable UIEvent *)event {
     SGBugTrimHandle finished = _activeHandle;
     _activeHandle = SGBugTrimHandleNone;
     _wasAtLimit = NO;
@@ -679,6 +714,7 @@ void SGBugTrimExportInPlace(NSURL *sourceURL,
     id _endObserver;
     BOOL _isPlaying;
     BOOL _resumeAfterScrub;
+    NSUInteger _loadToken;
 
     UIButton *_playButton;
     UILabel *_durationBadge;
@@ -715,6 +751,7 @@ void SGBugTrimExportInPlace(NSURL *sourceURL,
 }
 
 - (void)teardownPlayer {
+    _loadToken++;
     [_player pause];
     if (_timeObserver && _player) {
         [_player removeTimeObserver:_timeObserver];
@@ -862,13 +899,28 @@ void SGBugTrimExportInPlace(NSURL *sourceURL,
 }
 
 - (void)loadRecording {
-    NSTimeInterval duration = SGBugTrimVideoDuration(_recordingURL);
+    [self teardownPlayer];
+    _playButton.enabled = NO;
+    _saveItem.enabled = NO;
+    NSUInteger token = _loadToken;
+    NSURL *url = _recordingURL;
+    __weak typeof(self) weakSelf = self;
+    SGBugTrimLoadDurations(@[url], ^(NSDictionary<NSURL *, NSNumber *> *durations) {
+        SGBugTrimPage *page = weakSelf;
+        if (!page || page->_loadToken != token) return;
+        [page configurePlayer:durations[url].doubleValue];
+    });
+}
+
+- (void)configurePlayer:(NSTimeInterval)duration {
     [_trimBar configureWithDuration:duration assetURL:_recordingURL];
     if (duration <= 0.0) {
-        _playButton.enabled = NO;
-        _saveItem.enabled = NO;
+        _durationBadge.text = SGL(@"settings.report.trim.error.invalid", @"Could not read this recording.");
         return;
     }
+    _playButton.enabled = YES;
+    _saveItem.enabled = YES;
+    [self updateRangeLabels];
 
     AVPlayerItem *item = [AVPlayerItem playerItemWithURL:_recordingURL];
     _player = [AVPlayer playerWithPlayerItem:item];
@@ -1046,3 +1098,5 @@ void SGBugTrimExportInPlace(NSURL *sourceURL,
 }
 
 @end
+
+NS_ASSUME_NONNULL_END

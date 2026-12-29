@@ -25,16 +25,16 @@
 @end
 @implementation SPTPlayerOptions
 @end
-@interface Restrictions : NSObject
+@interface SPTPlayerRestrictions ()
 @property (nonatomic) BOOL disallowSkippingNext;
 @end
-@implementation Restrictions @end
+@implementation SPTPlayerRestrictions @end
 @interface SPTPlayerState ()
 @property (nonatomic) double duration;
 @property (nonatomic) double position;
 @property (nonatomic) double positionAsOfTimestamp, playbackSpeed;
 @property (nonatomic, strong) NSDate *timestamp;
-@property (nonatomic, strong) Restrictions *restrictions;
+@property (nonatomic, strong) SPTPlayerRestrictions *restrictions;
 @property (nonatomic) BOOL isPlaying, isPaused, isLoading;
 @property (nonatomic, strong) SPTPlayerTrack *track;
 @property (nonatomic, strong) id contextURI;
@@ -103,7 +103,6 @@ NSNotificationName const SGPlayerPlaybackLocationDidChangeNotification = @"local
 NSNotificationName const SGTransitionSettingsDidChangeNotification = @"settings";
 BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:SGKeyAutoMix]; }
 SGAutoMixStyle SGAutoMixCurrentStyle(void) { return SGAutoMixLocal; }
-SPTPlayerTrack *SGPlayerUpNextIn(SPTPlayerState *s) { return s.future.firstObject; }
 BOOL SGPlayerPlaybackIsLocal(void) { return local; }
 BOOL SGTransitionSettingsRead(SGTransitionSettings *out) { *out = settings; return settingsKnown; }
 SPTPlayerState *SGPlayerState(void) { return state; }
@@ -137,7 +136,7 @@ static void fixture(void) {
     state = [SPTPlayerState new];
     state.duration = 200;
     state.playbackSpeed = 1;
-    state.restrictions = [Restrictions new];
+    state.restrictions = [SPTPlayerRestrictions new];
     state.track = track(@"spotify:track:a", @"a1", @{@"duration": @"200000"});
     state.future = @[track(@"spotify:track:b", @"b1", @{@"duration": @"180000"})];
     state.contextURI = @"spotify:playlist:test";
@@ -160,8 +159,10 @@ static float renderSlices(int count) {
     return r[479];
 }
 
-static void checkPreview(BOOL paused) {
+static void checkPreview(BOOL paused, BOOL duplicate) {
     fixture();
+    NSString *key = duplicate ? @"a>a" : @"a>b";
+    if (duplicate) state.future = @[track(@"spotify:track:a", @"a2", @{@"duration": @"200000"})];
     settings = (SGTransitionSettings){NO, NO, 1000};
     state.isPlaying = YES;
     state.isPaused = paused;
@@ -170,12 +171,12 @@ static void checkPreview(BOOL paused) {
         player = [SPTEsperantoPlayer new];
         SGAutoMixStartDriver();
     }
-    SGAutoMixPairSave(@"a>b", &(SGAutoMixPair){175, 20});
+    SGAutoMixPairSave(key, &(SGAutoMixPair){175, 20});
     state.restrictions.disallowSkippingNext = YES;
-    require(!SGAutoMixPlayTransition(@"a>b", (SGAutoMixPair){150, 12}), @"cannot skip a restricted outgoing song");
+    require(!SGAutoMixPlayTransition(key, (SGAutoMixPair){150, 12}), @"cannot skip a restricted outgoing song");
     state.restrictions.disallowSkippingNext = NO;
     SGTransitionObserveActivityClock(state);
-    require(SGAutoMixPlayTransition(@"a>b", (SGAutoMixPair){150, 12}) && seek == 148, @"preview seeks into outgoing song");
+    require(SGAutoMixPlayTransition(key, (SGAutoMixPair){150, 12}) && seek == 148, @"preview seeks into outgoing song");
     if (paused) {
         require(running && !state.isPaused, @"resume starts the connected output");
         __block BOOL started = NO;
@@ -212,6 +213,11 @@ static void checkPreview(BOOL paused) {
     wall += 1;
     report();
     require(skipped, @"skip only after buffering the exit");
+    if (duplicate) {
+        report();
+        require(seek == 148 && !active && SGAutoMixEnginePhase() == SGAutoMixReady,
+                @"outgoing occurrence after skip cannot start incoming seek or blend");
+    }
     state.track = state.future.firstObject;
     state.future = @[];
     state.position = 0;
@@ -222,13 +228,14 @@ static void checkPreview(BOOL paused) {
     state.position = 12.05;
     report();
     require(SGAutoMixEnginePhase() == SGAutoMixMixing, @"advancing seek starts blend into a final track without visual observers");
-    require(active && [active.toURI isEqual:@"spotify:track:b"], @"publish the arriving transition");
+    require(active && [active.toURI isEqual:duplicate ? @"spotify:track:a" : @"spotify:track:b"] &&
+            [active.toUID isEqual:duplicate ? @"a2" : @"b1"], @"publish the arriving occurrence");
     require(fabsf(renderSlices(100) - .5f) < .0001f, @"incoming audio takes over");
     report();
     require(!active && !mixer, @"the local blend releases the player");
     SGAutoMixPair saved;
-    require(SGAutoMixPairStored(@"a>b", &saved) && saved.exit == 175 && saved.entry == 20, @"resumed preview never replaces saved cues");
-    SGAutoMixPairSave(@"a>b", NULL);
+    require(SGAutoMixPairStored(key, &saved) && saved.exit == 175 && saved.entry == 20, @"resumed preview never replaces saved cues");
+    SGAutoMixPairSave(key, NULL);
     puts(paused ? "PASS paused preview resumes 148 -> 149 and blends without saving" :
                   "PASS stale 20 s report rejected; preview lands at 148 s and blends at 150 s");
 }
@@ -360,6 +367,17 @@ int main(void) {
         require([SGAutoMixCurrentTransition().fromUID isEqual:@"a1"] &&
                 [SGAutoMixCurrentTransition().toUID isEqual:@"b1"],
                 @"repeated URI with a different queue UID remains a pair");
+        SPTPlayerTrack *duplicate = state.future.firstObject;
+        duplicate.UID = @"a1";
+        report();
+        require(!SGAutoMixCurrentTransition(), @"identical queue occurrence is not a transition");
+        settings = (SGTransitionSettings){NO, NO, 5000};
+        require(!SGAutoMixPlanCurrent(state, NULL, &plan), @"equal UIDs cannot form a local repeat pair");
+        duplicate.UID = nil;
+        require(!SGAutoMixPlanCurrent(state, NULL, &plan), @"repeat needs an incoming UID");
+        duplicate.UID = @"a2";
+        state.track.UID = nil;
+        require(!SGAutoMixPlanCurrent(state, NULL, &plan), @"repeat needs an outgoing UID");
         fixture();
         state.track.metadata = @{@"duration": @"3000"};
         ((SPTPlayerTrack *)state.future[0]).metadata = @{@"duration": @"2000"};
@@ -378,8 +396,9 @@ int main(void) {
         state.options.repeatingTrack = YES;
         report();
         require(!SGAutoMixCurrentTransition(), @"repeating current does not blend to future");
-        checkPreview(YES);
-        checkPreview(NO);
+        checkPreview(YES, NO);
+        checkPreview(NO, NO);
+        checkPreview(NO, YES);
         checkScheduledJump(20, 173, 100);
         checkScheduledJump(173, 172, 200);
         NSLog(@"PASS: AutoMix transition facts");

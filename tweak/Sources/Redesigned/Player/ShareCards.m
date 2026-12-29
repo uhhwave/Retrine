@@ -805,7 +805,7 @@ void SGRShareLyricCardVideo(NSArray<SGRLyricCardLine *> *lines, BOOL pronunciati
         if (!ok || !on.view.window || (isCancelled && isCancelled())) {
             [NSFileManager.defaultManager removeItemAtURL:videoURL error:nil];
             if (!ok && error && !([error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSUserCancelledError)) {
-                SGLog(@"share card video: failed (%@)", error.localizedDescription);
+                SGLog(@"share card video: failed (%@)", SGErrorCode(error));
             }
             if (done) done(NO);
             return;

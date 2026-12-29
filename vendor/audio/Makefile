@@ -30,6 +30,11 @@ $(BUILD)/libsgaudio.a: $(OBJECTS)
 	@rm -f $@
 	@xcrun libtool -static -o $@ $^ 2>/dev/null
 
+ifeq ($(PLATFORM)-$(SANITIZE),mac-address)
+# Inline ASan checks exhaust the dispatch worker's stack before the parser's nesting limit.
+$(BUILD)/eel2-parser/nseel-parse.o: CFLAGS += -fsanitize-address-outline-instrumentation
+endif
+
 $(BUILD)/%.o: %.c $(HEADERS) Makefile
 	@mkdir -p $(dir $@)
 	@$(CC) $(CFLAGS) -c $< -o $@

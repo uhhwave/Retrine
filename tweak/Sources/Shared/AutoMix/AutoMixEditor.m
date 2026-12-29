@@ -3,6 +3,7 @@
 #import "Settings/SGPageStyle.h"
 #import "AutoMix.h"
 #import "SGAutoMixPairs.h"
+#import "SGTransitionFactsInternal.h"
 #import "SGAutoMixStructure.h"
 
 UIImage *SGAutoMixMark(void) {
@@ -22,7 +23,7 @@ static NSString *timeText(double seconds) {
 NSString *SGAutoMixEditorSubtitle(void) {
     SPTPlayerState *state = SGPlayerState();
     SGAutoMixPair pair;
-    if (!SGAutoMixPairStored(SGAutoMixPairKey(state), &pair)) return SGPlayerUpNextIn(state).trackTitle;
+    if (!SGAutoMixPairStored(SGAutoMixPairKey(state), &pair)) return SGTransitionNext(state).trackTitle;
     return [NSString stringWithFormat:SGL(@"settings.automix.pair", @"%@ → %@"), timeText(pair.exit), timeText(pair.entry)];
 }
 
@@ -38,7 +39,7 @@ void SGAutoMixShowEditor(void) {
     if (!SGAutoMixPlanCurrent(state, NULL, &plan)) { unavailable(); return; }
     __block SGAutoMixPair draft = plan.pair;
     SGAutoMixSongMap *old = SGAutoMixMap(SGURIString(state.track.URI));
-    SGAutoMixSongMap *fresh = SGAutoMixMap(SGURIString(SGPlayerUpNextIn(state).URI));
+    SGAutoMixSongMap *fresh = SGAutoMixMap(SGURIString(SGTransitionNext(state).URI));
     double latestExit = state.duration - plan.seconds, latestEntry = SGAutoMixNextDuration(state) - plan.seconds;
     SGModRow *exit = SGSliderRow(SGL(@"settings.automix.exit", @"Start fading out"), nil,
         plan.seconds, latestExit, .1, ^double { return draft.exit; },
@@ -61,7 +62,7 @@ void SGAutoMixShowEditor(void) {
         [sheet dismissViewControllerAnimated:YES completion:nil];
     });
     SGModPage *page = [[SGModPage alloc] initWithTitle:SGL(@"menu.automix_transition", @"AutoMix transition") intro:nil sections:@[
-        SGSection(state.track.trackTitle, @[exit]), SGSection(SGPlayerUpNextIn(state).trackTitle, @[entry]),
+        SGSection(state.track.trackTitle, @[exit]), SGSection(SGTransitionNext(state).trackTitle, @[entry]),
         SGNotedSection(nil, @[play, save, reset], SGL(@"settings.automix.saved_pair", @"Saved transitions apply whenever these songs play in this order."))
     ] footer:nil];
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:page];

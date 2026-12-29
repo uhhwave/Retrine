@@ -59,9 +59,8 @@ static BOOL writeMovie(NSURL *url, NSProgress *job, SGPortRenderer *renderer, SG
              MTLPixelFormatBGRA8Unorm, kWidth, kHeight, 0, &surface) == kCVReturnSuccess;
         if (ok) {
             id<MTLCommandBuffer> command = job.cancelled ? nil : [renderer draw:frame into:CVMetalTextureGetTexture(surface) opaque:YES];
-            ok = command != nil;
+            ok = command && SGPortCommitPreparedCommand(command, job);
             if (ok) {
-                [command commit];
                 [command waitUntilCompleted];
                 ok = command.status == MTLCommandBufferStatusCompleted;
                 if (!ok) SGLog(@"shader port: movie GPU error: %@", SGErrorCode(command.error));

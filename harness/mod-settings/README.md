@@ -39,6 +39,9 @@ when a result was opened in between:
 
     xcrun simctl launch --console-pty <udid> com.retrine.modsettingsharness redesign search type=player close ticks
 
+`rainbow` checks the colors round Redesigned UI's switch: one turn as the page opens with `redesign` and one as it is switched on,
+each ending where it began, none for a reload or for off. It ends 14 s later.
+
 `gated` pushes a page of `SGModPage` itself: a switch over ten rows, then a section with a heading and a note
 whose twelve rows show only while the switch is on, then a row that `later` lets come by itself. `layout` logs
 the scroll offset and each section's rows, heading and note heights; `top` scrolls back up.
@@ -96,8 +99,8 @@ flips and a push and pop. It logs `search pull PASS` or fails at the first check
 the page and `styles PASS` when all five preview cards have their images.
 
 `needs` pushes the Lock screen page's artwork section as iOS 18 to 25 get it (the real
-`AnimatedArtworkSettings.m`'s `SGLockScreenArtworkNeedsRow`), and `tap=<section>.<row>` selects a row and logs the
-alert it brings up: "Full-screen artwork", "Needs iOS 26", and an alert naming the iOS version.
+`AnimatedArtworkSettings.m`'s `SGLockScreenArtworkNeedsRow`), and `tap=<section>.<row>` selects a row and logs an
+alert it brings up. This row's note, "Needs iOS 26" with the iOS version, is a popover: look at it on the screen.
 
 2026-10-06, iPhone 17 Pro on iOS 27.0: the warning row leads; then Redesigned UI (glowing, with its ⓘ), Appearance
 and Tab bar; Player, Lyrics, Albums and Artists (Home & Library in the native look); Karaoke, Stage, Audio

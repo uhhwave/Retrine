@@ -484,39 +484,25 @@ static NSString *headingIn(UIView *cell) {
     return title ?: @"";
 }
 
-static BOOL collapsed(UICollectionViewCell *cell, NSIndexPath *path) {
+static BOOL collapsed(UICollectionViewCell *cell, UICollectionView *list, NSIndexPath *path) {
+    if (!list && !artistPageOf(cell)) return NO;
     BOOL hideSections = hiddenTitles.count || hideFeaturing;
-    if (!hideLiked && !hideSections) return NO;
-    SGNativeListPage page;
-    BOOL nested;
-    UICollectionView *list = SGNativeOuterList(cell, &nested, &page);
-    if (nested || (list ? page != SGNativeArtist : !artistPageOf(cell))) return NO;
     static char likedKey;
     if (hideLiked && SGFindIdentifier(cell, @"Components.UI.LikedSongs.Row", &likedKey)) return YES;
     if (!hideSections || !path || !list) return NO;
-    NSString *section = SGNativeRecordHeading(list, page, path, headingIn(cell));
+    NSString *section = SGNativeRecordHeading(list, SGNativeArtist, path, headingIn(cell));
     return section && sectionHidden(section);
 }
 
-%hook _TtC12Element_List18CollectionViewCell
-- (UICollectionViewLayoutAttributes *)preferredLayoutAttributesFittingAttributes:(UICollectionViewLayoutAttributes *)attributes {
-    UICollectionViewLayoutAttributes *result = %orig;
-    if (!collapsed((UICollectionViewCell *)self, attributes.indexPath)) return result;
-    result.size = CGSizeMake(result.size.width, 0);
-    ((UIView *)self).clipsToBounds = YES;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ SGLog(@"artist page: collapsed the first row"); });
-    return result;
-}
-%end
-
 %ctor {
     if (!SGNativeUI()) return;
-    SGObserveNativePreferences(^{ refreshSections(); });
+    SGObserveNativePreferences(^{
+        refreshSections();
+        SGNativeArtistFilter = (hideLiked || hiddenTitles.count || hideFeaturing) ? collapsed : NULL;
+    });
     %init;
     SGRequireClasses(@[
         @"_TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView",
-        @"_TtC12Element_List18CollectionViewCell",
         @"_TtCOOOE16PodcastUI_ECMKitO19LegacyUI_ECMCoreKit10Components18TabsSectionHeading2UI7Private9TabButton",
     ]);
 }

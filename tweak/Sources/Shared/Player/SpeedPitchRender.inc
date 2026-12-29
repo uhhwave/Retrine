@@ -340,7 +340,10 @@ static void applyOutputControl(Output *output, AudioUnitRenderActionFlags *flags
     BOOL beginsMusic = musicBuffer && !output->controlledMusic;
     if (beginsMusic)
         output->outputEnvelope = (SGOutputEnvelope){settings.gain, 1};
-    if (settings.threshold == INFINITY) output->outputEnvelope.limiter = 1;
+    if (settings.threshold == INFINITY) {
+        output->outputEnvelope.limiter = 1;
+        output->outputEnvelope.threshold = 0;
+    }
     output->controlledMusic = musicBuffer;
     float from = output->outputEnvelope.gain, step = (settings.gain - from) / frames;
     BOOL starting = atomic_load_explicit(&output->sleepStarting, memory_order_relaxed) &&
@@ -410,7 +413,7 @@ static void applyOutputControl(Output *output, AudioUnitRenderActionFlags *flags
                     r *= balR;
                 }
                 float gain = from == settings.gain ? from : from + step * (i + 1);
-                float scale = neutral ? 1 : SGOutputFrameScale(&output->outputEnvelope, settings, gain, l, r);
+                float scale = neutral ? 1 : SGOutputFrameScale(&output->outputEnvelope, settings, gain, l, r, frames - i);
                 float sleep = sleepFrom + (sleepTo - sleepFrom) * (i + 1) / frames;
                 if (processed) {
                     l *= scale * sleep;
@@ -464,9 +467,12 @@ typedef struct {
     NSUInteger count;
     float samples[];
 } Voice;
-// The render thread takes the voice out of its place for each buffer. One that is over, or that another took the place of
-// meanwhile, goes to sg_voiceDone, where SGPlayerSpeak frees it: at most one between two of its calls.
-static _Atomic(Voice *) sg_voice, sg_voiceDone;
+static _Atomic(Voice *) sg_voice;
+// Shared render admission serializes producers. Between main-queue drains only the voice
+// in flight, the published voice and one new publication can retire.
+enum { kRetiredVoices = 3 };
+static _Atomic(Voice *) sg_retiredVoices[kRetiredVoices];
+static unsigned sg_retireAt;
 static atomic_bool sg_voiceEnding;
 static float sg_duckNow = 1;
 static atomic_bool sg_ducking;   // Advertise the tail outside the render gate.
@@ -529,11 +535,19 @@ static void mixVoice(Format *hardware, AudioUnitRenderActionFlags *flags, UInt32
     if (!voice) return;
     if (voice->at) atomic_store(&sg_voiceSaid, (uint64_t)voice->number << 32 | (uint32_t)(voice->at / voice->rate * 1000));
     Voice *none = NULL;
-    if (voice->level <= 0 || !atomic_compare_exchange_strong(&sg_voice, &none, voice)) atomic_store(&sg_voiceDone, voice);
+    if (voice->level <= 0 || !atomic_compare_exchange_strong(&sg_voice, &none, voice)) {
+        atomic_store(&sg_retiredVoices[sg_retireAt], voice);
+        sg_retireAt = (sg_retireAt + 1) % kRetiredVoices;
+    }
 }
 
 void SGPlayerSpeak(NSData *samples, double rate, BOOL alone) {
-    free(atomic_exchange(&sg_voiceDone, NULL));
+    static unsigned reclaimAt;
+    Voice *done;
+    while ((done = atomic_exchange(&sg_retiredVoices[reclaimAt], NULL))) {
+        free(done);
+        reclaimAt = (reclaimAt + 1) % kRetiredVoices;
+    }
     atomic_store(&sg_voiceEnding, !samples.length);
     sg_spoken = samples.length ? samples : nil;
     sg_spokenRate = rate;

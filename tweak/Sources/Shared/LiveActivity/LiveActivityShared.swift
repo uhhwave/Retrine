@@ -96,14 +96,18 @@ struct SGPlayQueuedTrackIntent: LiveActivityIntent {
     @Parameter(title: "Track")
     var uri: String
 
+    @Parameter(title: "Queue offset")
+    var offset: Int?
+
     init() {}
 
-    init(_ uri: String) {
+    init(_ uri: String, offset: Int? = nil) {
         self.uri = uri
+        self.offset = offset
     }
 
     func perform() async throws -> some IntentResult {
-        try await askFromCard(uri, by: SGLiveActivityPlayNotification)
+        try await askFromCard(uri, by: SGLiveActivityPlayNotification, offset: offset)
         return .result()
     }
 }
@@ -146,11 +150,13 @@ struct SGShortcutError: Error, CustomLocalizedStringResourceConvertible {
 // The DJ needs time to find songs and start playback before Spotify can sleep. Each retry carries the same ID.
 @MainActor
 private func askSpotify(_ action: String, times: Int = 32, by name: Notification.Name = SGShortcutNotification,
-                        while wanted: () -> Bool = { true }) async throws -> String {
+                        offset: Int? = nil, while wanted: () -> Bool = { true }) async throws -> String {
     for _ in 0..<times {
         guard wanted() else { return "" }
         let reply = NSMutableDictionary()
-        NotificationCenter.default.post(name: name, object: action, userInfo: ["reply": reply])
+        var info: [String: Any] = ["reply": reply]
+        if let offset { info["offset"] = offset }
+        NotificationCenter.default.post(name: name, object: action, userInfo: info)
         if let failed = reply["failed"] as? String { throw SGShortcutError(message: failed) }
         if let said = reply["said"] as? String { return said }
         try await Task.sleep(nanoseconds: 250_000_000)
@@ -163,10 +169,10 @@ private func askSpotify(_ action: String, times: Int = 32, by name: Notification
 
 // Only the most recent tap should play when the player wakes up.
 @MainActor
-private func askFromCard(_ action: String, by name: Notification.Name) async throws {
+private func askFromCard(_ action: String, by name: Notification.Name, offset: Int? = nil) async throws {
     cardTaps += 1
     let tap = cardTaps
-    _ = try await askSpotify(action, by: name, while: { tap == cardTaps })
+    _ = try await askSpotify(action, by: name, offset: offset, while: { tap == cardTaps })
 }
 
 @available(iOS 16.0, *)

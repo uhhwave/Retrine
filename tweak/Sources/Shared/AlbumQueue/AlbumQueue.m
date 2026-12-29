@@ -52,13 +52,13 @@ static void submitTracks(SGAlbumQueueRequest *request, NSArray<NSString *> *uris
     NSMutableArray *tracks = [NSMutableArray arrayWithCapacity:uris.count];
     for (NSString *uri in uris) {
         SPTPlayerTrack *item = [[track alloc] initWithURI:[NSURL URLWithString:uri] albumURI:album artistURI:nil andUID:nil];
-        if (!item) { [request finish:0 error:SGL(@"album.queue.prepare_failed", @"Spotify could not prepare the album.")]; return; }
+        if (!item) { [request finish:0 error:SGL(@"album.queue.prepare_failed", @"Spotify could not prepare the album. Try again.")]; return; }
         [tracks addObject:item];
     }
     request.wrapper = [[wrapper alloc] initWithPlayer:request.player];
     SPTask *task = [request.wrapper queueMultipleTracks:tracks loggingParams:nil];
     if (![task respondsToSelector:@selector(addCallback:on:)] || ![task respondsToSelector:@selector(addErrorCallback:on:)]) {
-        [request finish:0 error:SGL(@"album.queue.no_result", @"Spotify did not return a queue result.")]; return;
+        [request finish:0 error:SGL(@"album.queue.no_result", @"Spotify did not return a queue result. Check the queue before trying again.")]; return;
     }
     request.submitted = YES;
     request.task = task;
@@ -71,7 +71,7 @@ static void submitTracks(SGAlbumQueueRequest *request, NSArray<NSString *> *uris
         [request finish:uris.count error:nil];
     } on:dispatch_get_main_queue()];
     [task addErrorCallback:^(NSError *failure) {
-        [request finish:0 error:SGL(@"album.queue.add_failed", @"Spotify could not add the album to the queue.")];
+        [request finish:0 error:SGL(@"album.queue.add_failed", @"Spotify could not add the album to the queue. Try again.")];
     } on:dispatch_get_main_queue()];
 }
 

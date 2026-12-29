@@ -108,7 +108,36 @@ static void preservePlatters(UINavigationController *nav, UIView *button, CGFloa
 
 %end
 
+// Spotify adds a whole-stack fade just before pushing or popping Find without
+// UIKit animation. It composites the playlist's controls over the search bar;
+// Core Animation uses kCATransition even when Spotify supplies a nil key.
+static void removePlaylistSearchFade(UINavigationController *nav, UIViewController *search) {
+    Class searchClass = SGClassOnce(NSClassFromString(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController"));
+    if (![search isKindOfClass:searchClass]) return;
+    CALayer *layer = nav.viewIfLoaded.layer;
+    CATransition *transition = (id)[layer animationForKey:kCATransition];
+    if ([transition isKindOfClass:CATransition.class] && [transition.type isEqual:kCATransitionFade])
+        [layer removeAnimationForKey:kCATransition];
+}
+
+%group PlaylistSearchTransition
+%hook SPNavigationController
+- (void)pushViewController:(UIViewController *)page animated:(BOOL)animated {
+    if (!animated) removePlaylistSearchFade((UINavigationController *)self, page);
+    %orig;
+}
+- (UIViewController *)popViewControllerAnimated:(BOOL)animated {
+    UINavigationController *nav = (UINavigationController *)self;
+    if (!animated) removePlaylistSearchFade(nav, nav.topViewController);
+    return %orig;
+}
+%end
+%end
+
 %ctor {
     %init;
+    if (SGRedesignedUI()) {
+        %init(PlaylistSearchTransition);
+    }
     SGRequireClasses(@[@"SPNavigationController"]);
 }

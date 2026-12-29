@@ -1,6 +1,8 @@
 #import <objc/runtime.h>
 #import "Player.h"
+#import "PlayerChip.h"
 #import "PlayerChorus.h"
+#import "Redesigned/Kit/SGRRestyle.h"
 #import "Core/SGCore.h"
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Lyrics/Lyrics.h"
@@ -301,8 +303,10 @@ void SGRChorusStart(void) {
 const CGFloat SGRChorusSoftEdge = 4;
 static const CGFloat kLeastStretch = 10, kLeastApart = 4;
 
+BOOL SGRChorusHasMarks(void) { return sg_marksOn && sg_ranges.count; }
+
 NSArray<NSValue *> *SGRChorusStretches(CGFloat length) {
-    if (!SGRChorusMarksEnabled() || length <= 0 || !sg_ranges.count) return nil;
+    if (!SGRChorusHasMarks() || length <= 0) return nil;
     NSMutableArray<NSValue *> *spans = [NSMutableArray array];
     for (NSValue *value in sg_ranges) {
         NSRange range = value.rangeValue;
@@ -361,11 +365,7 @@ NSArray<NSValue *> *SGRChorusStretches(CGFloat length) {
 
 static const CGFloat kChipInsetX = 7, kChipInsetY = 3, kGlyphGap = 4, kChipGap = 8;
 static const CGFloat kMinTouchWidth = 64;
-static char kButtonKey;
-
-@interface SGRChorusButton () <UIGestureRecognizerDelegate>
-@property (nonatomic, weak) UITapGestureRecognizer *overlapTap;
-@end
+static char kButtonKey, kChipsKey, kHandsKey;
 
 @implementation SGRChorusButton {
     UILabel *_word;
@@ -424,9 +424,11 @@ static char kButtonKey;
         UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithFont:font scale:UIImageSymbolScaleSmall];
         _chevrons.image = [UIImage systemImageNamed:@"chevron.forward.2" withConfiguration:config];
     }
-    _word.textColor = _chevrons.tintColor = time.textColor;
-    self.backgroundColor = _plain ? nil : [time.textColor colorWithAlphaComponent:0.14];
-    self.layer.borderColor = _plain ? NULL : [time.textColor colorWithAlphaComponent:0.18].CGColor;
+    BOOL contrast = UIAccessibilityDarkerSystemColorsEnabled();
+    UIColor *ink = (!_plain && contrast) ? UIColor.whiteColor : time.textColor;
+    _word.textColor = _chevrons.tintColor = ink;
+    self.backgroundColor = _plain ? nil : (contrast ? [UIColor colorWithWhite:1 alpha:0.28] : [time.textColor colorWithAlphaComponent:0.14]);
+    self.layer.borderColor = _plain ? NULL : [ink colorWithAlphaComponent:contrast ? 0.32 : 0.18].CGColor;
     CGFloat scale = self.traitCollection.displayScale > 0 ? self.traitCollection.displayScale : 2.0;
     self.layer.borderWidth = _plain ? 0 : (1.0 / scale);
     CGSize text = _word.intrinsicContentSize;
@@ -457,25 +459,74 @@ static char kButtonKey;
     [super setHighlighted:highlighted];
     _word.alpha = _chevrons.alpha = highlighted ? 0.5 : 1;
 }
-
-// The controls row overlaps the times. Only its empty background passes a tap through.
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
-    UIView *hit = touch.view, *unit = self.superview;
-    if (!unit || unit.superview != recognizer.view || [hit isKindOfClass:UIControl.class]) return NO;
-    if (hit != recognizer.view && hit.superview != recognizer.view) return NO;
-    return SGRChorusTakes(unit, [touch locationInView:unit]);
-}
-
-- (void)willMoveToSuperview:(UIView *)view {
-    if (view != self.superview) [_overlapTap.view removeGestureRecognizer:_overlapTap];
-    [super willMoveToSuperview:view];
-}
 @end
+
+UIControl *SGRChipAt(UIView *unit, CGPoint point) {
+    for (UIControl *chip in (NSHashTable<UIControl *> *)objc_getAssociatedObject(unit, &kChipsKey)) {
+        if (!chip.hidden && chip.alpha > 0.01 && chip.userInteractionEnabled &&
+            [chip pointInside:[unit convertPoint:point toView:chip] withEvent:nil]) return chip;
+    }
+    return nil;
+}
+
+static BOOL inControl(UIView *view, UIView *stack) {
+    for (; view && view != stack; view = view.superview) if ([view isKindOfClass:UIControl.class]) return YES;
+    return NO;
+}
+
+// The empty top of the unit that lies over this one leaves the chips their touches; a control there keeps its own,
+// but for SGRChipOverControls under the quality chip. Asked of the units in the stack at each touch: Spotify keeps
+// a set of units for each kind of playback (music, a video, a podcast) and swaps them in one stack, bottomStackView.
+void SGRChipTakesTouches(UIView *unit, UIControl *chip) {
+    if (!unit || !chip) return;
+    NSHashTable<UIControl *> *chips = objc_getAssociatedObject(unit, &kChipsKey);
+    if (!chips) {
+        chips = [NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(unit, &kChipsKey, chips, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [chips addObject:chip];
+    UIView *stack = unit.superview;
+    if (!stack || objc_getAssociatedObject(stack, &kHandsKey)) return;
+    objc_setAssociatedObject(stack, &kHandsKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weakStack = stack;
+    BOOL hands = SGRFilterHitTest(stack, ^UIView *(UIView *hit, CGPoint point) {
+        UIView *over = weakStack;
+        if (!hit) return hit;
+        for (UIView *under in over.subviews) {
+            UIControl *found = under.hidden || under.alpha < 0.01 ? nil : SGRChipAt(under, [over convertPoint:point toView:under]);
+            if (!found) continue;
+            CGPoint at = [over convertPoint:point toView:found];
+            if (inControl(hit, over)) {
+                CGRect face = found.bounds;
+                if ([found isKindOfClass:SGRChorusButton.class] || at.y < CGRectGetMinY(face) || at.y > CGRectGetMaxY(face) + SGRChipOverControls) return hit;
+            }
+            return [found hitTest:at withEvent:nil] ?: hit;
+        }
+        return hit;
+    });
+    if (!hands) SGLog(@"redesign player: %@ cannot hand the chips their touches", NSStringFromClass(object_getClass(stack)));
+}
 
 BOOL SGRChorusTakes(UIView *unit, CGPoint point) {
     SGRChorusButton *button = objc_getAssociatedObject(unit, &kButtonKey);
     return button && !button.hidden && !unit.hidden && unit.alpha > 0.01 &&
         [button pointInside:[unit convertPoint:point toView:button] withEvent:nil];
+}
+
+static CGFloat chorusRoom(UIView *unit, UILabel *taken, UILabel *remaining, CGFloat *middleOut) {
+    CGRect a = [unit convertRect:taken.bounds fromView:taken], b = [unit convertRect:remaining.bounds fromView:remaining];
+    CGRect left = CGRectGetMidX(a) < CGRectGetMidX(b) ? a : b, right = CGRectGetMidX(a) < CGRectGetMidX(b) ? b : a;
+    CGFloat middle = (CGRectGetMinX(left) + CGRectGetMaxX(right)) / 2;
+    if (middleOut) *middleOut = middle;
+    return 2 * MIN(middle - CGRectGetMaxX(left), CGRectGetMinX(right) - middle) - 2 * kChipGap;
+}
+
+BOOL SGRChorusFitsBeside(UIView *unit, CGFloat beside, CGFloat room) {
+    if (!SGRChorusAhead()) return YES;
+    SGRChorusButton *button = objc_getAssociatedObject(unit, &kButtonKey);
+    CGFloat width = button.bounds.size.width;
+    if (width <= 0) return YES;
+    return width + (beside > 0 ? beside + kChipGap : 0) <= room;
 }
 
 void SGRChorusPlaceBetween(UIView *unit, UILabel *taken, UILabel *remaining, UIView *badge, CGFloat drop) {
@@ -490,23 +541,16 @@ void SGRChorusPlaceBetween(UIView *unit, UILabel *taken, UILabel *remaining, UIV
         [unit addSubview:button];
         objc_setAssociatedObject(unit, &kButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    UIView *stack = unit.superview;
-    if (button.overlapTap.view != stack) {
-        [button.overlapTap.view removeGestureRecognizer:button.overlapTap];
-        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:button action:@selector(tapped)];
-        tap.delegate = button;
-        [stack addGestureRecognizer:tap];
-        button.overlapTap = tap;
-    }
-    CGRect a = [unit convertRect:taken.bounds fromView:taken], b = [unit convertRect:remaining.bounds fromView:remaining];
-    CGRect left = CGRectGetMidX(a) < CGRectGetMidX(b) ? a : b, right = CGRectGetMidX(a) < CGRectGetMidX(b) ? b : a;
-    CGFloat middle = (CGRectGetMinX(left) + CGRectGetMaxX(right)) / 2;
+    SGRChipTakesTouches(unit, button);
+    CGRect a = [unit convertRect:taken.bounds fromView:taken];
+    CGFloat middle = 0;
+    CGFloat room = chorusRoom(unit, taken, remaining, &middle);
     CGFloat y = badge ? badge.center.y : CGRectGetMidY(a) - taken.superview.transform.ty + drop;
     [button placeAt:CGPointMake(middle, y) like:taken];
     CGFloat beside = badge ? badge.bounds.size.width + kChipGap : 0;
     CGFloat width = button.bounds.size.width;
-    CGFloat room = 2 * MIN(middle - CGRectGetMaxX(left), CGRectGetMinX(right) - middle) - 2 * kChipGap;
     button.fits = width + beside <= room;
+    button.reach = UIEdgeInsetsMake(6, badge ? kChipGap / 2 : 12, 8, 12);
     if (!badge || !button.fits) return;
     CGFloat side = unit.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ? -1 : 1;
     button.center = CGPointMake(middle + side * beside / 2, y);

@@ -1,7 +1,8 @@
 // Reading Spotify's add-to button and drawing the download glyph.
 #import "Core/SGCore.h"
+#import "Settings/SGMotion.h"
 #import "SGRDownload.h"
-#import "SGRRestyle.h"
+#import "SGRActivity.h"
 #import "SGRTokens.h"
 
 BOOL SGRReadAddTo(UIView *source, BOOL *added) {
@@ -46,25 +47,6 @@ static UIColor *tintFor(SGRDownloadState state) {
     return state == SGRDownloadDownloaded ? SGRAccent() : SGRPrimary();
 }
 
-@class SGRDownloadGlyph;
-static BOOL sg_downloadInactive;
-static NSHashTable<SGRDownloadGlyph *> *sg_downloadGlyphs;
-static NSHashTable *sg_downloadBackgroundedScenes;
-
-static id downloadWindowScene(UIWindow *window) {
-    return [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
-}
-
-static BOOL downloadViewIsActive(UIView *view) {
-    UIApplication *app = UIApplication.sharedApplication;
-    if (sg_downloadInactive || (app && app.applicationState != UIApplicationStateActive)) return NO;
-    id scene = downloadWindowScene(view.window);
-    if (!scene) return YES;
-    if ([sg_downloadBackgroundedScenes containsObject:scene]) return NO;
-    return !([scene respondsToSelector:@selector(activationState)] &&
-             [(UIWindowScene *)scene activationState] == UISceneActivationStateBackground);
-}
-
 @implementation SGRDownloadGlyph {
     UIImageView *_symbol;
     UIView *_ring;
@@ -77,51 +59,16 @@ static BOOL downloadViewIsActive(UIView *view) {
     NSUInteger _generation;
 }
 
-static void ensureDownloadActivityObserver(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        sg_downloadBackgroundedScenes = [NSHashTable weakObjectsHashTable];
-        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-        for (NSString *name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification]) {
-            [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-                BOOL active = [note.name isEqualToString:UIApplicationDidBecomeActiveNotification];
-                dispatch_block_t apply = ^{
-                    sg_downloadInactive = !active;
-                    for (SGRDownloadGlyph *glyph in [sg_downloadGlyphs allObjects]) {
-                        if (active) [glyph sgr_resumeActivity];
-                        else [glyph sgr_pauseActivity];
-                    }
-                };
-                if (NSThread.isMainThread) apply();
-                else dispatch_async(dispatch_get_main_queue(), apply);
-            }];
-        }
-        for (NSString *name in @[UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
-            [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-                id scene = note.object;
-                if (!scene) return;
-                BOOL backgrounded = [note.name isEqualToString:UISceneDidEnterBackgroundNotification];
-                dispatch_block_t apply = ^{
-                    if (backgrounded) [sg_downloadBackgroundedScenes addObject:scene];
-                    else [sg_downloadBackgroundedScenes removeObject:scene];
-                    for (SGRDownloadGlyph *glyph in [sg_downloadGlyphs allObjects]) {
-                        if (downloadWindowScene(glyph.window) != scene) continue;
-                        if (backgrounded) [glyph sgr_pauseActivity];
-                        else [glyph sgr_resumeActivity];
-                    }
-                };
-                if (NSThread.isMainThread) apply();
-                else dispatch_async(dispatch_get_main_queue(), apply);
-            }];
-        }
-    });
+- (void)sgr_activityChanged:(NSNotification *)note {
+    if (note.object && SGRWindowScene(self.window) != note.object) return;
+    if (SGRWindowActive(self.window)) [self sgr_resumeActivity];
+    else [self sgr_pauseActivity];
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
-    ensureDownloadActivityObserver();
-    if (!sg_downloadGlyphs) sg_downloadGlyphs = [NSHashTable weakObjectsHashTable];
-    [sg_downloadGlyphs addObject:self];
+    SGRTrackActivity();
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sgr_activityChanged:) name:SGRActivityChanged object:nil];
     _progress = -1;
     self.userInteractionEnabled = NO;
     self.isAccessibilityElement = NO;
@@ -144,7 +91,21 @@ static void ensureDownloadActivityObserver(void) {
     _stop = [CAShapeLayer layer];
     [_ring.layer addSublayer:_stop];
     [self sgr_paint];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sgr_powerChanged) name:NSProcessInfoPowerStateDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sgr_powerChanged) name:SGMotionChangedNotification object:nil];
     return self;
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)sgr_powerChanged {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self sgr_powerChanged]; });
+        return;
+    }
+    if (self.window && _state == SGRDownloadWaiting && _showsState) [self sgr_setProgress:-1 animated:NO];
 }
 
 - (void)sgr_paint {
@@ -189,7 +150,7 @@ static void ensureDownloadActivityObserver(void) {
     if (!self.window) {
         _paused = YES;
         [_arc removeAnimationForKey:@"sgr.spin"];
-    } else if (downloadViewIsActive(self)) {
+    } else if (SGRWindowActive(self.window)) {
         [self sgr_resumeActivity];
     } else {
         [self sgr_pauseActivity];
@@ -220,7 +181,7 @@ static void ensureDownloadActivityObserver(void) {
 }
 
 - (void)sgr_resumeActivity {
-    if (!downloadViewIsActive(self) || !self.window) return;
+    if (!SGRWindowActive(self.window) || !self.window) return;
     if (_paused && _beforeReveal) {
         _snapNextShow = YES;
         BOOL confirmed = _beforeReveal();
@@ -236,12 +197,12 @@ static void ensureDownloadActivityObserver(void) {
 - (void)sgr_setProgress:(CGFloat)progress animated:(BOOL)animated {
     _progress = progress;
     BOOL turning = progress < 0;
-    BOOL active = downloadViewIsActive(self);
+    BOOL active = SGRWindowActive(self.window);
     [CATransaction begin];
     if (turning) {
         [CATransaction setDisableActions:YES];
         _arc.strokeEnd = 0.28;
-        if (active && self.window) {
+        if (active && self.window && !SGLowPowerStills()) {
             if (![_arc animationForKey:@"sgr.spin"]) {
                 CABasicAnimation *spin = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
                 spin.fromValue = @0;
@@ -273,7 +234,7 @@ static void ensureDownloadActivityObserver(void) {
     BOOL had = _showsState;
     SGRDownloadState old = _state;
     BOOL ring = isRing(state), wasRing = had && isRing(old);
-    BOOL active = downloadViewIsActive(self);
+    BOOL active = SGRWindowActive(self.window);
     BOOL snap = _snapNextShow || (active && _paused);
     if (active) _paused = NO;
     animated = animated && !snap && had && self.window != nil && active;
@@ -287,6 +248,7 @@ static void ensureDownloadActivityObserver(void) {
     _pendingSwap = NO;
     NSUInteger generation = ++_generation;
     [_arc removeAnimationForKey:@"sgr.close"];
+    if (wasRing && !ring) [_arc removeAnimationForKey:@"sgr.spin"];
 
     // A same-kind state can supersede a ring/symbol swap that has not finished (or even started).
     // Its logical predecessor does not tell us which shape is visible yet.
@@ -369,7 +331,6 @@ static void ensureDownloadActivityObserver(void) {
     CGFloat from = [(CAShapeLayer *)(_arc.presentationLayer ?: _arc) strokeEnd];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    [_arc removeAnimationForKey:@"sgr.spin"];
     _arc.strokeEnd = 1;
     [CATransaction commit];
     CABasicAnimation *close = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];

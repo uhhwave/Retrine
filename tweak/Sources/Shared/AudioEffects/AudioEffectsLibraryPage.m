@@ -243,7 +243,8 @@ static UITableViewCell *actionCell(UITableView *table, NSString *title, NSString
 - (void)deleteFile:(NSString *)name at:(NSIndexPath *)path {
     ++sg_libraryRequest[_kind];
     if (!SGDSPDeleteFile(_kind, name)) {
-        SGPresentInformation(self, SGL(@"settings.audioeffects.library.deleteerror.title", @"Could not delete the file"), nil);
+        SGPresentInformation(self, SGL(@"settings.audioeffects.library.deleteerror.title", @"Could Not Delete the File"),
+                             SGL(@"settings.audioeffects.library.deleteerror.message", @"Try again, or delete it in the Files app, in Spotify's folder."));
         return;
     }
     if ([name isEqualToString:SGDSPString(SGDSPFileKey(_kind))]) SGDSPSetString(SGDSPFileKey(_kind), @"");
@@ -276,7 +277,7 @@ static UITableViewCell *actionCell(UITableView *table, NSString *title, NSString
     };
     if (![SGDSPFileExtensions(_kind) containsObject:url.pathExtension.lowercaseString]) {
         SGDSPAfterImportDialog(self, picker, ^{
-            if (current()) SGPresentInformation(self, SGL(@"settings.audioeffects.library.invalidfile.title", @"Not a file this effect takes"), [NSString stringWithFormat:SGL(@"settings.audioeffects.library.invalidfile.message", @"Pick a %@ file."), extensionList(kind)]);
+            if (current()) SGPresentInformation(self, SGL(@"settings.audioeffects.library.invalidfile.title", @"Not a File This Effect Takes"), [NSString stringWithFormat:SGL(@"settings.audioeffects.library.invalidfile.message", @"Pick a %@ file."), extensionList(kind)]);
         });
         return;
     }
@@ -290,7 +291,7 @@ static UITableViewCell *actionCell(UITableView *table, NSString *title, NSString
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!name) {
                 SGDSPAfterImportDialog(self, picker, ^{
-                    if (current()) SGPresentInformation(self, SGL(@"settings.audioeffects.library.importerror.title", @"Could not import the file"), error.localizedDescription);
+                    if (current()) SGPresentInformation(self, SGL(@"settings.audioeffects.library.importerror.title", @"Could Not Import the File"), error.localizedDescription);
                 });
                 return;
             }
@@ -453,8 +454,8 @@ typedef NS_ENUM(NSInteger, SGGraphicEqRow) {
 - (void)save:(NSString *)text {
     NSString *line = SGDSPGraphicEqLine(text);
     if (!line) {
-        SGPresentInformation(self, text.length ? SGL(@"settings.audioeffects.graphiceq.invalidline.title", @"Not a GraphicEQ line") : SGL(@"settings.audioeffects.graphiceq.nothingtopaste.title", @"Nothing to paste"),
-                  SGL(@"settings.audioeffects.graphiceq.invalidline.message", @"It starts with \"GraphicEQ:\", then pairs of a frequency and a gain: GraphicEQ: 20 -1.2; 21 -1.1; …"));
+        SGShowToast(text.length ? SGL(@"settings.audioeffects.graphiceq.invalidline.title", @"Not a GraphicEQ line") : SGL(@"settings.audioeffects.graphiceq.nothingtopaste.title", @"Nothing to paste"),
+                    SGL(@"settings.audioeffects.graphiceq.invalidline.message", @"It starts with \"GraphicEQ:\", then pairs of a frequency and a gain: GraphicEQ: 20 -1.2; 21 -1.1; …"));
         return;
     }
     [_text resignFirstResponder];

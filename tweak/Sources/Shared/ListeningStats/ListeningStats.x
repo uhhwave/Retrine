@@ -74,11 +74,16 @@ static NSString *playbackIDOf(SPTPlayerState *state) {
     SGPlayClock *_clock;
     NSString *_playbackID; // the playing one's, nil until a state gives it
     NSString *_finishedPlaybackID; // the one finished last: a late report of it is stale, not a replay
+    NSString *_replayedURI; // the track reloaded for a higher quality: its next playbackId continues this play
+    BOOL _replayPending;    // SGListeningReplayPending(YES) is in flight
+    BOOL _replayConsumed;   // the pending reload's new playbackId was already adopted before SGListeningReplayed
     SPTPlayerState *_state;
     BOOL _recordingEnabled;
     BOOL _chosen;
     BOOL _here;
 }
+
+static SGPlayRecorder *sg_recorder;
 
 - (instancetype)init {
     if ((self = [super init])) _recordingEnabled = SGEnabled(SGKeyListeningStats);
@@ -123,6 +128,22 @@ static BOOL isMusic(NSString *uri) {
     _playbackID = nil;
 }
 
+- (void)setQualityReplayPending:(BOOL)pending {
+    _replayPending = pending;
+    _replayConsumed = NO;
+    _replayedURI = pending ? [_play.uri copy] : nil;
+}
+
+- (void)noteQualityReplay {
+    if (_replayPending) {
+        _replayPending = NO;
+        if (!_replayConsumed) _replayedURI = [_play.uri copy];
+        _replayConsumed = NO;
+    } else {
+        _replayedURI = [_play.uri copy];
+    }
+}
+
 // The playing track began again: same URI, a different playback instance. Reports from other threads can
 // arrive late, so the id of the play just finished never starts one.
 - (BOOL)replayedIn:(SPTPlayerState *)state {
@@ -144,7 +165,18 @@ static BOOL isMusic(NSString *uri) {
     if (!_recordingEnabled) return;
     [_clock setPlaying:NO elapsed:elapsed at:now];
     NSString *uri = SGURIString(state.track.URI);
-    if (![uri isEqualToString:_play.uri] || [self replayedIn:state]) {
+    BOOL same = [uri isEqualToString:_play.uri];
+    BOOL replayed = same && [self replayedIn:state];
+    if (replayed && _replayedURI && [uri isEqualToString:_replayedURI]) {
+        _finishedPlaybackID = _playbackID;
+        _playbackID = playbackIDOf(state);
+        _replayedURI = nil;
+        if (_replayPending) _replayConsumed = YES;
+        replayed = NO;
+    } else if (!same || replayed) {
+        _replayedURI = nil;
+        _replayPending = NO;
+        _replayConsumed = NO;
         if (_play) [self finishAt:now];
         if (isMusic(uri)) {
             _play = [SGPlay new];
@@ -209,12 +241,20 @@ static BOOL isMusic(NSString *uri) {
 
 @end
 
+void SGListeningReplayPending(BOOL pending) {
+    [sg_recorder setQualityReplayPending:pending];
+}
+
+void SGListeningReplayed(int64_t at) {
+    [sg_recorder noteQualityReplay];
+    if (SGEnabled(SGKeyListeningStats) && SGHidden(SGKeyOtherPlays)) SGOtherDeviceLeft(at);
+}
+
 %ctor {
-    static SGPlayRecorder *recorder;
     static atomic_uint_fast64_t notificationRevision;
     // Accessed only on main, including when the enabled value did not change.
     static uint_fast64_t appliedRevision;
-    recorder = [SGPlayRecorder new];
+    SGPlayRecorder *recorder = sg_recorder = [SGPlayRecorder new];
     if (!SGEnabled(SGKeyListeningStats)) SGOtherDeviceRecording(NO, (int64_t)NSDate.date.timeIntervalSince1970);
     SGAddPlayerStateObserver(recorder);
     [NSNotificationCenter.defaultCenter addObserver:recorder selector:@selector(playbackLocationChanged:)

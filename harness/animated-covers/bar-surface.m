@@ -36,6 +36,9 @@ SGRLook *SGRLookNow(void) { return nil; }
 void SGRLookDressCard(UIView *glass, UIView *bar, CGFloat radius) {}
 UIFont *SGRLookFont(UIFont *font) { return font; }
 CGRect SGRTabBarGlassRow(UIView *host) { return CGRectNull; }
+BOOL SGRUIKitTabBarOn(void) { return NO; }
+BOOL SGRUIKitTabBarMinimized(void) { return NO; }
+CGRect SGRUIKitAccessoryFrame(UIView *host) { return CGRectNull; }
 CGFloat (^SGPlayerBarDrop)(void);
 CGRect (^SGPlayerBarRow)(UIView *host);
 void SGPlayerBarMoved(void) {}

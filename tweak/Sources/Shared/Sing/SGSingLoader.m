@@ -38,7 +38,7 @@ static BOOL isSmall(NSURL *url) {
     return [name isEqualToString:@"separator-light.mlmodelc"] || [name isEqualToString:@"separator-stems.mlmodelc"];
 }
 
-// Two models at once want both their rooms.
+// Two models in one load (the compile ahead) want both their rooms.
 static unsigned long long roomOf(NSArray<NSURL *> *urls, unsigned long long small, unsigned long long full) {
     unsigned long long room = 0;
     for (NSURL *url in urls) room += isSmall(url) ? small : full;
@@ -90,6 +90,16 @@ static SGSingFastState sg_fastState;
 static BOOL sg_foreground;
 static NSUInteger sg_keepToken;                 // counts the mic's releases and wants, so a stale minute drops nothing
 static BOOL sg_wanted;                          // the mic is on: the Neural Engine copy is worth loading
+static CFAbsoluteTime sg_cpuWaits;              // since when the CPU copy waits for the compile ahead of the mic, 0 while it does not
+
+// Combined's second model, beside the voice model once that is Ready, wanted while `sg_urls` has it.
+static NSURL *sg_partsURL;                      // what is loaded or loading
+static SGSingSeparator *sg_parts, *sg_pair;     // by itself, and the voice model with it
+static SGSingLoad *sg_partsLoad, *sg_partsFastLoad;
+static SGSingFastState sg_partsFast;
+static NSString *sg_partsError;
+static BOOL sg_partsNoRoom;                     // the error is for want of memory
+static NSUInteger sg_partsToken;                // as sg_keepToken
 
 // Run after the caller returns, so a listener that wants or purges again does not run inside it.
 static void changed(void) {
@@ -178,6 +188,7 @@ static void abandon(SGSingLoad *load) {
     sg_outstanding--;
 }
 
+static void startWaitingCPU(void);
 static void runLoad(SGSingLoad *load, double deadline, void (^done)(NSArray<MLModel *> *, NSError *), void (^late)(void)) {
     NSArray *urls = load.urls;
     SGLog(@"sing: load %u, the %@ copy of %@, starts (Spotify %@, thermal state %s, %@, %@, %u loads out)", load.number, load.name,
@@ -202,8 +213,9 @@ static void runLoad(SGSingLoad *load, double deadline, void (^done)(NSArray<MLMo
             ended(load);
             SGLog(@"sing: load %u, the %@ copy, %@, thermal state %s%@", load.number, load.name, [outcomes componentsJoinedByString:@"; "], SGSingThermalName(),
                   load.abandoned ? @"; it was abandoned before, so it is let go" : @"");
-            if (load.abandoned) return;
-            done(models.count == urls.count ? models : nil, error);
+            if (!load.abandoned) done(models.count == urls.count ? models : nil, error);
+            // A turn later, when this block has let go of the copy it holds, which counts against the room.
+            dispatch_async(dispatch_get_main_queue(), ^{ startWaitingCPU(); });
         });
     }});
     still(load, 0);
@@ -212,9 +224,11 @@ static void runLoad(SGSingLoad *load, double deadline, void (^done)(NSArray<MLMo
         BOOL givenUp = load.abandoned;
         load.abandoned = YES;
         ended(load);
-        if (givenUp) return;
-        SGLog(@"sing: load %u, the %@ copy, has not come back in %.0f s: abandoned", load.number, load.name, deadline);
-        late();
+        if (!givenUp) {
+            SGLog(@"sing: load %u, the %@ copy, has not come back in %.0f s: abandoned", load.number, load.name, deadline);
+            late();
+        }
+        startWaitingCPU();
     });
 }
 
@@ -235,11 +249,19 @@ static SGSingLoad *startLoad(NSArray<NSURL *> *urls, BOOL neural, double deadlin
 
 static SGSingLoad *sg_prepareLoad;   // SGSingLoaderPrepareNeural's, until it comes back or is taken over
 
+static NSArray<NSURL *> *voiceURLs(void) {
+    return [sg_urls subarrayWithRange:NSMakeRange(0, 1)];
+}
+
+static void startParts(void);
+
+// The compile ahead brings Combined's two; Instruments' is loaded again when it is wanted, from what Core ML keeps.
 static void fastLoaded(NSArray<MLModel *> *models) {
     sg_fastLoad = nil;
     sg_fastState = models ? SGSingFastReady : SGSingFastFailed;
     if (models) [sg_separator setFastModels:models named:SGSingDevicePolicy() == SGSingForegroundGPU ? @"GPU" : @"Neural Engine"];
     changed();
+    startParts();
 }
 
 static void fastLate(void) {
@@ -251,28 +273,105 @@ static void fastLate(void) {
 static void startFast(void) {
     if (!sg_wanted || sg_state != SGSingLoaderReady || !sg_foreground || !sg_neural || sg_fastState != SGSingFastNone) return;
     // The compile running ahead of the mic is this copy's: a second load would compile it again beside it.
-    if (sg_prepareLoad && [sg_prepareLoad.urls isEqual:sg_urls] && !sg_prepareLoad.finished && !sg_prepareLoad.abandoned) {
+    if (sg_prepareLoad && [sg_prepareLoad.urls.firstObject isEqual:sg_urls.firstObject] && !sg_prepareLoad.finished && !sg_prepareLoad.abandoned) {
         sg_fastState = SGSingFastLoading;
         sg_fastLoad = sg_prepareLoad;
         SGLog(@"sing: the Neural Engine copy is the one already compiling (load %u)", sg_fastLoad.number);
         changed();
         return;
     }
-    if (!roomFor(neuralRoom(sg_urls))) {
+    if (!roomFor(neuralRoom(voiceURLs()))) {
         sg_fastState = SGSingFastSkipped;
-        SGLog(@"sing: no Neural Engine copy: %@, it wants %.2f GB, so Sing stays on the CPU", memoryText(), neuralRoom(sg_urls) / 1e9);
+        SGLog(@"sing: no Neural Engine copy: %@, it wants %.2f GB, so Sing stays on the CPU", memoryText(), neuralRoom(voiceURLs()) / 1e9);
         changed();
         return;
     }
     abandon(sg_prepareLoad);
     sg_prepareLoad = nil;
     sg_fastState = SGSingFastLoading;
-    sg_fastLoad = startLoad(sg_urls, YES, SGSingLoaderNeuralDeadline, ^(NSArray<MLModel *> *models, NSError *error) {
+    sg_fastLoad = startLoad(voiceURLs(), YES, SGSingLoaderNeuralDeadline, ^(NSArray<MLModel *> *models, NSError *error) {
         fastLoaded(models);
     }, ^{
         fastLate();
     });
     changed();
+}
+
+static void dropParts(NSString *why) {
+    sg_partsToken++;
+    BOOL had = sg_parts || sg_partsLoad;
+    abandon(sg_partsLoad);
+    abandon(sg_partsFastLoad);
+    sg_partsLoad = sg_partsFastLoad = nil;
+    sg_parts = sg_pair = nil;
+    sg_partsFast = SGSingFastNone;
+    sg_partsURL = nil;
+    sg_partsError = nil;
+    sg_partsNoRoom = NO;
+    if (!had || !why) return;
+    SGLog(@"sing: Instruments is dropped: %@ (%@)", why, SGSingMemoryText());
+    changed();
+}
+
+static void partsFailed(NSString *why, BOOL noRoom) {
+    sg_partsLoad = nil;
+    SGLog(@"sing: no Instruments beside the voice model: %@", why);
+    if (!sg_wanted || sg_urls.count < 2) return;   // nobody needs it by now: the next one who does tries again
+    sg_partsError = why;
+    sg_partsNoRoom = noRoom;
+    changed();
+}
+
+// Instruments beside the voice model: its CPU copy, then its Neural Engine copy once the voice model's is in.
+static void startParts(void) {
+    if (!sg_wanted || sg_urls.count < 2 || sg_state != SGSingLoaderReady || !sg_foreground) return;
+    NSArray<NSURL *> *urls = @[sg_urls[1]];
+    if (!sg_parts) {
+        if (sg_partsLoad || sg_partsError) return;
+        unsigned long long room = firstRoom(urls);
+        if (!roomFor(room)) {
+            unsigned long long left = memoryLeft();
+            NSString *available = left ? [NSString stringWithFormat:SGL(@"settings.karaoke.error.available", @"Available memory: %.2f GB."), left / 1e9]
+                                       : SGL(@"settings.karaoke.error.unknown", @"Available memory is unknown.");
+            partsFailed([NSString stringWithFormat:SGL(@"settings.karaoke.error.instruments_insufficient", @"The Instruments model needs %.1f GB of memory. %@"), room / 1e9, available], YES);
+            return;
+        }
+        sg_partsURL = sg_urls[1];
+        sg_partsLoad = startLoad(urls, NO, SGSingLoaderCPUDeadline, ^(NSArray<MLModel *> *models, NSError *error) {
+            sg_parts = models ? [[SGSingSeparator alloc] initWithModel:models[0]] : nil;
+            sg_pair = sg_parts ? [[SGSingSeparator alloc] initWithVoice:sg_separator instruments:sg_parts] : nil;
+            if (!sg_pair) {
+                sg_parts = nil;
+                partsFailed(models ? SGL(@"settings.karaoke.error.instruments_memory", @"Could not allocate memory for the Instruments model.")
+                                   : [NSString stringWithFormat:SGL(@"settings.karaoke.error.instruments_load", @"The Instruments model did not load: %@"), SGSingModelErrorText(error) ?: SGL(@"settings.karaoke.error.no_reason", @"Core ML gave no reason.")], NO);
+                return;
+            }
+            sg_partsLoad = nil;
+            changed();
+            startParts();
+        }, ^{
+            partsFailed([NSString stringWithFormat:SGL(@"settings.karaoke.error.instruments_timeout", @"The Instruments model did not load in %.0f s. Loading stopped."), SGSingLoaderCPUDeadline], NO);
+        });
+        changed();
+        return;
+    }
+    if (!sg_neural || sg_fastState != SGSingFastReady || sg_partsFast != SGSingFastNone) return;
+    if (!roomFor(neuralRoom(urls))) {
+        sg_partsFast = SGSingFastSkipped;
+        SGLog(@"sing: no Neural Engine copy of Instruments: %@, it wants %.2f GB, so it stays on the CPU", memoryText(), neuralRoom(urls) / 1e9);
+        return;
+    }
+    sg_partsFast = SGSingFastLoading;
+    sg_partsFastLoad = startLoad(urls, YES, SGSingLoaderNeuralDeadline, ^(NSArray<MLModel *> *models, NSError *error) {
+        sg_partsFastLoad = nil;
+        sg_partsFast = models ? SGSingFastReady : SGSingFastFailed;
+        if (models) [sg_parts setFastModels:models named:SGSingDevicePolicy() == SGSingForegroundGPU ? @"GPU" : @"Neural Engine"];
+        changed();
+    }, ^{
+        sg_partsFastLoad = nil;
+        sg_partsFast = SGSingFastTimedOut;
+        changed();
+    });
 }
 
 BOOL SGSingLoaderPrepareNeural(NSArray<NSURL *> *urls, void (^done)(BOOL loaded)) {
@@ -281,7 +380,12 @@ BOOL SGSingLoaderPrepareNeural(NSArray<NSURL *> *urls, void (^done)(BOOL loaded)
     __block SGSingLoad *load = startLoad(urls, YES, SGSingLoaderNeuralDeadline, ^(NSArray<MLModel *> *models, NSError *error) {
         BOOL taken = sg_fastLoad == load;
         sg_prepareLoad = nil;
-        if (taken) fastLoaded(models);
+        if (taken && !models && urls.count > 1) {
+            // Combined's two: it may be Instruments that failed.
+            sg_fastLoad = nil;
+            sg_fastState = SGSingFastNone;
+            startFast();
+        } else if (taken) fastLoaded(models);
         else if (done) done(models != nil);
     }, ^{
         BOOL taken = sg_fastLoad == load;
@@ -294,13 +398,22 @@ BOOL SGSingLoaderPrepareNeural(NSArray<NSURL *> *urls, void (^done)(BOOL loaded)
 }
 
 static void startCPU(void) {
-    unsigned long long room = sg_outstanding ? copyRoom(sg_urls) : firstRoom(sg_urls);
+    unsigned long long room = sg_outstanding ? copyRoom(voiceURLs()) : firstRoom(voiceURLs());
     if (!roomFor(room)) {
+        // Only the compile ahead of the mic is out, and it comes back: the CPU copy then needs the first one's room alone.
+        if (sg_outstanding == 1 && sg_prepareLoad && !sg_prepareLoad.abandoned) {
+            sg_state = SGSingLoaderLoading;
+            sg_error = nil;
+            sg_cpuWaits = CFAbsoluteTimeGetCurrent();
+            SGLog(@"sing: the CPU copy waits for the compile ahead of the mic (load %u): %@, and beside it it wants %.2f GB", sg_prepareLoad.number, memoryText(), room / 1e9);
+            changed();
+            return;
+        }
         sg_state = SGSingLoaderFailed;
         unsigned long long left = memoryLeft();
         NSString *available = left ? [NSString stringWithFormat:SGL(@"settings.karaoke.error.available", @"Available memory: %.2f GB."), left / 1e9]
                                    : SGL(@"settings.karaoke.error.unknown", @"Available memory is unknown.");
-        sg_error = sg_outstanding > (sg_prepareLoad ? 1u : 0u)
+        sg_error = sg_outstanding
             ? [NSString stringWithFormat:SGL(@"settings.karaoke.error.abandoned", @"A previous load is still using memory. %@ Restart Spotify to load the voice model."), available]
             : [NSString stringWithFormat:SGL(@"settings.karaoke.error.insufficient", @"The voice model needs %.1f GB of memory. %@ Restarting Spotify may free up memory."), room / 1e9, available];
         SGLog(@"sing: no new load: %@, need %.1f GB, %u loads outstanding", memoryText(), room / 1e9, sg_outstanding);
@@ -309,7 +422,7 @@ static void startCPU(void) {
     }
     sg_state = SGSingLoaderLoading;
     sg_error = nil;
-    sg_cpuLoad = startLoad(sg_urls, NO, SGSingLoaderCPUDeadline, ^(NSArray<MLModel *> *models, NSError *error) {
+    sg_cpuLoad = startLoad(voiceURLs(), NO, SGSingLoaderCPUDeadline, ^(NSArray<MLModel *> *models, NSError *error) {
         sg_cpuLoad = nil;
         sg_separator = models ? [[SGSingSeparator alloc] initWithModels:models] : nil;
         if (sg_separator) {
@@ -321,6 +434,7 @@ static void startCPU(void) {
         }
         changed();
         startFast();
+        startParts();
     }, ^{
         sg_cpuLoad = nil;
         sg_state = SGSingLoaderFailed;
@@ -330,28 +444,57 @@ static void startCPU(void) {
     changed();
 }
 
+// A load is back or given up. Behind Spotify the CPU copy goes on waiting: no load starts there.
+static void startWaitingCPU(void) {
+    if (!sg_cpuWaits || !sg_foreground) return;
+    sg_cpuWaits = 0;
+    startCPU();
+}
+
 void SGSingLoaderSetChanged(void (^block)(void)) {
     sg_changed = block;
 }
 
 void SGSingLoaderDropFast(NSString *why) {
-    BOOL had = sg_fastState == SGSingFastLoading || sg_fastState == SGSingFastReady;
+    BOOL had = sg_fastState == SGSingFastLoading || sg_fastState == SGSingFastReady || sg_partsFast == SGSingFastLoading || sg_partsFast == SGSingFastReady;
     abandon(sg_fastLoad);
     if (sg_prepareLoad == sg_fastLoad) sg_prepareLoad = nil;
     sg_fastLoad = nil;
     BOOL needsCPU = sg_separator && ![sg_separator setFastModels:nil named:nil];
     sg_fastState = SGSingFastNone;
     sg_neural = NO;
+    abandon(sg_partsFastLoad);
+    sg_partsFastLoad = nil;
+    BOOL partsNeedsCPU = sg_parts && ![sg_parts setFastModels:nil named:nil];
+    sg_partsFast = SGSingFastNone;
+    if (partsNeedsCPU) {
+        sg_parts = sg_pair = nil;
+        sg_partsURL = nil;
+    }
     if (needsCPU) {
         // The fast copy ran alone. Unpublish the empty separator so the engine plays dry while
         // the ordinary CPU load warms a replacement; purge and mic-off must not start one.
+        dropParts(nil);
         sg_separator = nil;
         sg_state = SGSingLoaderIdle;
         if (sg_wanted) startCPU();
+    } else if (partsNeedsCPU && sg_wanted && sg_urls.count > 1) {
+        startParts();
     }
     if (!had) return;
     if (why) SGLog(@"sing: the Neural Engine copy is dropped: %@", why);
     changed();
+}
+
+void SGSingLoaderReleaseParts(void) {
+    if (sg_urls.count < 2) return;
+    sg_urls = voiceURLs();
+    sg_partsError = nil;
+    sg_partsNoRoom = NO;
+    NSUInteger token = ++sg_partsToken;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(SGSingLoaderKeepSeconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (token == sg_partsToken) dropParts([NSString stringWithFormat:@"nobody has needed the drums and the bass for %.0f s", SGSingLoaderKeepSeconds]);
+    });
 }
 
 static void purge(NSString *why, BOOL dropIndependentPrepare);
@@ -359,10 +502,16 @@ static void purge(NSString *why, BOOL dropIndependentPrepare);
 void SGSingLoaderWant(NSArray<NSURL *> *urls, BOOL neural) {
     if (SGSingDevicePolicy() == SGSingCPUOnly) neural = NO;
     // Another model (its update in): the copies of the one before go, a failure with them, and this one loads.
-    if (sg_urls && urls && ![urls isEqual:sg_urls]) {
-        purge([NSString stringWithFormat:@"the model is now %@", namesOf(urls)], ![sg_prepareLoad.urls isEqual:urls]);
+    if (sg_urls && urls && ![urls[0] isEqual:sg_urls[0]]) {
+        purge([NSString stringWithFormat:@"the model is now %@", namesOf(urls)], ![sg_prepareLoad.urls.firstObject isEqual:urls[0]]);
         sg_state = SGSingLoaderIdle;
         sg_error = nil;
+    }
+    if (urls.count > 1) {
+        sg_partsToken++;
+        if (sg_partsURL && ![urls[1] isEqual:sg_partsURL]) dropParts(@"the model is now another");
+    } else {
+        SGSingLoaderReleaseParts();
     }
     sg_keepToken++;
     sg_wanted = YES;
@@ -371,12 +520,14 @@ void SGSingLoaderWant(NSArray<NSURL *> *urls, BOOL neural) {
     if (!neural) SGSingLoaderDropFast(@"Karaoke runs on the CPU alone now");
     if (sg_state == SGSingLoaderIdle) startCPU();
     else startFast();
+    startParts();
 }
 
 static void purge(NSString *why, BOOL dropIndependentPrepare) {
     sg_keepToken++;
     sg_wanted = NO;
-    BOOL had = sg_separator || sg_cpuLoad || sg_fastLoad || (sg_prepareLoad && dropIndependentPrepare);
+    BOOL had = sg_separator || sg_cpuLoad || sg_fastLoad || sg_cpuWaits || (sg_prepareLoad && dropIndependentPrepare);
+    sg_cpuWaits = 0;
     if (dropIndependentPrepare) {
         abandon(sg_prepareLoad);
         sg_prepareLoad = nil;
@@ -384,6 +535,7 @@ static void purge(NSString *why, BOOL dropIndependentPrepare) {
     abandon(sg_cpuLoad);
     sg_cpuLoad = nil;
     SGSingLoaderDropFast(nil);
+    dropParts(nil);
     sg_separator = nil;
     if (!had) return;
     sg_state = SGSingLoaderIdle;
@@ -402,6 +554,10 @@ void SGSingLoaderRelease(void) {
         sg_state = SGSingLoaderIdle;
         sg_error = nil;
     }
+    sg_partsError = nil;
+    sg_partsNoRoom = NO;
+    // Nothing is loaded yet that would be worth keeping.
+    if (sg_cpuWaits) purge(@"the mic went off before it loaded", NO);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(SGSingLoaderKeepSeconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (token == sg_keepToken && (sg_separator || sg_cpuLoad || sg_fastLoad))
             purge([NSString stringWithFormat:@"the mic has been off for %.0f s", SGSingLoaderKeepSeconds], NO);
@@ -413,8 +569,12 @@ void SGSingLoaderSetForeground(BOOL foreground) {
     if (foreground) {
         beginWaiting(NO);
         beginWaiting(YES);
+        startWaitingCPU();
         if (sg_fastState == SGSingFastSkipped) sg_fastState = SGSingFastNone;
+        if (sg_partsFast == SGSingFastSkipped) sg_partsFast = SGSingFastNone;
+        if (sg_partsNoRoom) sg_partsError = nil, sg_partsNoRoom = NO;
         startFast();
+        startParts();
     } else if (sg_prepareLoad && sg_prepareLoad != sg_fastLoad) {
         abandon(sg_prepareLoad);
         sg_prepareLoad = nil;
@@ -434,7 +594,7 @@ SGSingLoaderState SGSingLoaderCurrentState(void) {
 }
 
 SGSingSeparator *SGSingLoaderSeparator(void) {
-    return sg_state == SGSingLoaderReady ? sg_separator : nil;
+    return sg_state != SGSingLoaderReady ? nil : sg_urls.count > 1 && sg_pair ? sg_pair : sg_separator;
 }
 
 NSString *SGSingLoaderError(void) {
@@ -442,7 +602,20 @@ NSString *SGSingLoaderError(void) {
 }
 
 NSTimeInterval SGSingLoaderSeconds(void) {
-    return sg_cpuLoad ? CFAbsoluteTimeGetCurrent() - sg_cpuLoad.began : 0;
+    CFAbsoluteTime since = sg_cpuLoad ? sg_cpuLoad.began : sg_cpuWaits;
+    return since ? CFAbsoluteTimeGetCurrent() - since : 0;
+}
+
+NSTimeInterval SGSingLoaderPartsSeconds(void) {
+    return sg_urls.count > 1 && sg_partsLoad ? CFAbsoluteTimeGetCurrent() - sg_partsLoad.began : -1;
+}
+
+NSString *SGSingLoaderPartsError(void) {
+    return sg_partsError;
+}
+
+SGSingFastState SGSingLoaderPartsFastState(void) {
+    return sg_partsFast;
 }
 
 SGSingFastState SGSingLoaderFastState(void) {

@@ -87,6 +87,8 @@ BOOL SGDeleteImportedLRC(NSString *name, void (^completion)(BOOL deleted));
 void SGRetireImportedLyrics(void (^completion)(NSArray<NSString *> *removed));
 // The file linked to a song, by its URI or its engine key; nil for none. Safe from any thread.
 NSString *SGImportedLRCLinkedTo(NSString *uri);
+// The imported sheet behind the installed words, including a local title/artist match.
+NSString *SGImportedLRCFilename(NSArray *lines);
 // The lines for a track: its linked file, else the first file whose title and artist match the names
 // given (for a local file, nil names are read from the file's URI and the player's track). nil when no
 // file has it. Synchronous: callers on the UI thread use SGImportedLRCFetch instead.
@@ -99,6 +101,9 @@ void SGImportedLRCFetch(NSString *trackID, NSString *title, NSString *artist, vo
 void SGPlaybackLyricsFetch(NSString *trackID, NSString *path, void (^done)(SGLyricsResult *result));
 // Posted on main after import/delete. Object: array of affected linked URIs; name matches may also change.
 extern NSNotificationName const SGImportedLRCDidChangeNotification;
+static NSString *const SGImportedLRCRemovedNamesKey = @"removedNames";
+// On import, tests the new file against an installed name match without scanning the library on main.
+static NSString *const SGImportedLRCWinsMatchKey = @"winsMatch";
 
 // LocalLyricsPage.m
 UIViewController *SGImportedLRCPage(void);

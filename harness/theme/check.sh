@@ -82,7 +82,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -isysroot "$
     "$SRC/Redesigned/Kit/SGRSideways.m" \
     "$SRC/Redesigned/Kit/SGRStretchHero.m" "$SRC/Redesigned/Kit/SGRHeroVeil.m" \
     "$SRC/Redesigned/Theme/SGRThemeStore.m" "$SRC/Redesigned/Theme/SGRThemePalette.m" "$SRC/Redesigned/Theme/SGRThemeSettings.m" \
-    "$SRC/Redesigned/Theme/SkinPictures.m" \
+    "$SRC/Core/SGAppMark.m" "$SRC/Redesigned/Theme/SkinPictures.m" \
     "$OUT/LookPages.m" "$SRC/Redesigned/Theme/AppLook.m" "$SRC/Redesigned/Theme/LookKit.m" \
     "$SRC/Redesigned/Theme/LookTextures.m" "$SRC/Redesigned/Theme/SkinTextures.m" \
     "$SRC/Redesigned/Kit/SGRPalette.m" "$SRC/Redesigned/Kit/SGRAccentContext.m" \
@@ -90,8 +90,9 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -isysroot "$
     "$SRC/Redesigned/Kit/SGRAccentSheet.m" "$SRC/Native/Appearance/AccentSheet.m" \
     "$SRC/Redesigned/Kit/SGRSurface.m" "$SRC/Redesigned/Kit/SGRGlass.m" "$SRC/Redesigned/Kit/SGRGlyph.m" \
     "$SRC/Redesigned/Pages/SGRDrawer.m" \
+    "$SRC/Redesigned/Home/SGRPageAmbient.m" "$SRC/Redesigned/Kit/SGRFlow.m" \
     -I"$SRC/Shared/PlanLabel" "$OUT/PlanLabel.m" "$SRC/Shared/PlanLabel/PlanLabelSettings.m" \
-    "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGPage.m" "$SRC/Settings/SGRestartBar.m" "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGPictureCell.m" "$SRC/Settings/SGGlowSwitch.m" \
+    "$SRC/Settings/SGPageStyle.m" "$SRC/Core/SGBackdropLuma.m" "$SRC/Settings/SGPage.m" "$SRC/Settings/SGRestartBar.m" "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGPictureCell.m" "$SRC/Settings/SGGlowSwitch.m" \
     "$SRC/Settings/SGSettingsSearch.m" "$SRC/Settings/SGSettingsIndex.m" \
     "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGTopController.m" "$SRC/Core/SGLocalize.m" \
     "$SRC/Redesigned/Home/HomeCinema.m" \
@@ -103,8 +104,11 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -isysroot "$
     -framework UIKit -framework CoreImage -framework CoreText -framework QuartzCore -framework CoreGraphics -framework Foundation \
     -o "$APP/Contents/MacOS/Theme"
 codesign -f -s - "$APP"
+sh "$HERE/../launch-catalyst.sh" "$APP" 'theme: drawer keeps visual mode' --args drawer-mode
 sh "$HERE/../launch-catalyst.sh" "$APP" 'theme: PlanLabel-first direct badge and in-place rebind passed' --args plan-first
 sh "$HERE/../launch-catalyst.sh" "$APP" 'theme: Spotify pick plus Light launch uses the clamped accent' --args themed-launch
 sh "$HERE/../launch-catalyst.sh" "$APP" 'theme: retained pages and cell reuse passed' --args navigation
 sh "$HERE/../launch-catalyst.sh" "$APP" 'theme: retained pages and cell reuse passed' --args navigation look
+sh "$HERE/../launch-catalyst.sh" "$APP" 'theme: chip sizing passed' --args pixel
+sh "$HERE/../launch-catalyst.sh" "$APP" 'theme: chip sizing passed' --args bubbles
 sh "$HERE/../launch-catalyst.sh" "$APP" 'theme: bright, dark, saturated, coverless, cleared and stale artwork passed'

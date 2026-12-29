@@ -19,6 +19,7 @@ typedef NS_ENUM(NSInteger, SGTapAction) {
     SGTapSearch = 100,   // Search with the keyboard up
     SGTapQueue = 101,
     SGTapLyrics = 103,   // the redesign's player only
+    SGTapMusicRecognition = 104,
 };
 
 // The places set, as dictionaries: "place", and "double" and "hold" with an action's number.

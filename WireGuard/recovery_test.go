@@ -158,6 +158,75 @@ func (l fixtureListener) Accept() (net.Conn, error) {
 func (l fixtureListener) Close() error   { close(l); return nil }
 func (l fixtureListener) Addr() net.Addr { return nil }
 
+type bridgeDevice struct {
+	pauseDevice
+	closed bool
+}
+
+func (d *bridgeDevice) Close() { d.closed = true }
+
+func TestBridgeStartOwnership(t *testing.T) {
+	for _, stopDuringStart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stopDuringStart=%t", stopDuringStart), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				open := func() *os.File {
+					f, err := os.Open(os.DevNull)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { f.Close() })
+					return f
+				}
+				anchor, duplicate := open(), open()
+				dev := &bridgeDevice{}
+				listener := make(fixtureListener)
+				e := &Engine{dev: dev, listener: listener}
+				entered, release := make(chan struct{}), make(chan struct{})
+				started := make(chan int, 1)
+				go func() {
+					started <- int(startBridge(anchor, func() (*Engine, error) {
+						go e.acceptLoop(listener)
+						close(entered)
+						<-release
+						return e, nil
+					}))
+				}()
+				<-entered
+				if !stopDuringStart {
+					close(release)
+					if result := <-started; result != bridgeStarted {
+						t.Errorf("initial start = %d", result)
+					}
+				}
+				if result := startBridge(duplicate, func() (*Engine, error) {
+					return nil, errEndpointDNS
+				}); result != bridgeStartRefused {
+					t.Errorf("duplicate start = %d, want refusal", result)
+				}
+				if _, err := duplicate.Stat(); !errors.Is(err, os.ErrClosed) {
+					t.Errorf("duplicate descriptor not consumed: %v", err)
+				}
+				stopped := make(chan struct{})
+				go func() { SGWGStop(); close(stopped) }()
+				if stopDuringStart {
+					synctest.Wait()
+					close(release)
+					if result := <-started; result != bridgeStartRefused {
+						t.Errorf("cancelled start = %d, want refusal", result)
+					}
+				}
+				<-stopped
+				if !dev.closed || SGWGRebind() != -1 {
+					t.Error("stopped bridge retained a live engine")
+				}
+				if _, err := anchor.Stat(); !errors.Is(err, os.ErrClosed) {
+					t.Errorf("engine descriptor not released: %v", err)
+				}
+			})
+		})
+	}
+}
+
 func TestListenerBackoffAndDemand(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := make(fixtureListener)

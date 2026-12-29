@@ -4,6 +4,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
 #import "Shared/Navigation/AddTabSheet.h"
+#import "Shared/Navigation/Links.h"
 #import "Shared/Navigation/TabIcons.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Redesigned/Radio/RadioPlacement.h"
@@ -620,6 +621,13 @@ void SGCheckCredits(UIViewController *root);
     [self.window makeKeyAndVisible];
 
     UIColor *color = UIColor.whiteColor;
+    extern BOOL SGHarnessMusicPresented;
+    for (NSString *action in @[@"retrine:music-recognition", @"spotify:retrine:music-recognition"]) {
+        NSURL *url = [NSURL URLWithString:action];
+        SGHarnessMusicPresented = NO;
+        HARNESS_CHECK(SGSpotifyURIRoute(url, NULL) == SGLinkRouteOpens && SGOpenSpotifyURI(url));
+        HARNESS_CHECK(SGHarnessMusicPresented);
+    }
     if (![SGTabIconView(@"home", NO, color) isKindOfClass:SPTEncoreIconView.class] ||
         homeCalls != 1 || otherCalls || excludedCalls) HARNESS_FAIL(@"single lookup invoked unrelated or duplicate selectors");
     for (NSString *name in @[@"inherited", @"_privateGlyph", @"self", @"iconNamed:", @"count", @"helper", @"emptyGlyph", @"brokenGlyph"]) {

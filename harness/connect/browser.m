@@ -197,6 +197,38 @@ int main(void) {
         HARNESS_CHECK(SGHarnessLiveTimers() == 0 && resolves == attempts);
         [browser foreground];
         HARNESS_CHECK(resolves == attempts + 1);
+        void (^exhaust)(void) = ^{
+            for (NSNumber *delay in @[@2, @4, @8, @16, @30]) {
+                NSDate *start = NSDate.date;
+                [browser netService:found didNotResolve:transient];
+                HARNESS_CHECK(SGHarnessLiveTimers() == 1);
+                NSTimer *timer = sg_testTimers.lastObject;
+                HARNESS_CHECK(fabs([timer.fireDate timeIntervalSinceDate:start] - delay.doubleValue) < 0.5);
+                NSUInteger before = resolves;
+                [timer fire];
+                HARNESS_CHECK(resolves == before + 1);
+            }
+            [browser netService:found didNotResolve:transient];
+            HARNESS_CHECK(SGHarnessLiveTimers() == 0);
+        };
+        exhaust();
+        attempts = resolves;
+        [browser background];
+        [browser foreground];
+        HARNESS_CHECK(resolves == attempts && SGHarnessLiveTimers() == 0);
+        pickerVisible(first, YES);
+        pickerVisible(first, NO);
+        HARNESS_CHECK(resolves == attempts + 1);
+        exhaust();
+        attempts = resolves;
+        [browser pathChanged];
+        HARNESS_CHECK(resolves == attempts + 1);
+        exhaust();
+        attempts = resolves;
+        [browser netServiceBrowser:[browser valueForKey:@"browser"] didFindService:found moreComing:NO];
+        HARNESS_CHECK(resolves == attempts + 1);
+        [browser netService:found didNotResolve:transient];
+        HARNESS_CHECK(SGHarnessLiveTimers() == 1);
         [browser background];
         manager.local = YES;
         [manager report];

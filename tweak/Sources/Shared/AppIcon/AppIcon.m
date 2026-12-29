@@ -184,7 +184,8 @@ void SGAppIconSet(NSString *icon, void (^done)(BOOL ok)) {
             SGLog(@"app icon: %@ not set: %@", SGAppIconLabel(icon), SGErrorCode(error));
             // A re-signed install, or a call while the app is not frontmost, can be refused; without
             // a word the row looks broken.
-            SGPresentInformation(SGTopController(), SGL(@"settings.appicon.error.alert.title", @"The icon did not change"), error.localizedDescription);
+            SGPresentInformation(SGTopController(), SGL(@"settings.appicon.error.alert.title", @"The Icon Did Not Change"),
+                                 SGL(@"settings.appicon.error.alert.message", @"iOS did not let Spotify change the icon. Open Spotify from the Home Screen, then try again."));
         });
     }];
 }

@@ -9,7 +9,11 @@ NSString *SGStatsDays(NSUInteger days);      // "1 day", "30 days"
 NSString *SGStatsCount(NSUInteger count);    // grouped digits
 UIViewController *SGStatsOnePage(SGChartKind kind, NSString *uri, NSString *name, NSString *artist);
 UIViewController *SGStatsPeriodPage(NSString *title, NSInteger days);
+// Every play in the log, the newest first (SGRecentPage.m).
+UIViewController *SGListeningRecentPage(void);
 NSDateFormatter *SGStatsDateFormatter(NSCalendar *calendar, NSString *localizedTemplate);
+NSString *SGStatsTime(int64_t at, NSCalendar *calendar);   // "18:04", or by the 12-hour clock where the phone goes by that
+NSString *SGStatsDay(int64_t at, NSCalendar *calendar);    // "Today", "Yesterday", "Tuesday, December 23", with the year when it is another one
 // What is added up for `interval` from a log's snapshot is cached under this: the interval, the calendar's identity,
 // time zone and first weekday, and the log's playsGeneration and play count.
 NSString *SGStatsCacheKey(NSDateInterval *interval, NSCalendar *calendar, NSUInteger playsGeneration, NSUInteger plays);

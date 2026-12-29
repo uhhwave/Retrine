@@ -94,6 +94,7 @@ NSData *HarnessActivityJPEGRepresentation(UIImage *image, CGFloat quality) {
 @implementation SGLiveActivityBridge
 + (NSString *)showingID { probes++; return showing ? @"activity" : nil; }
 + (BOOL)isShowing { return [self showingID] != nil; }
++ (BOOL)mayBeLeft { return YES; }
 + (NSDate *)startedAtFor:(NSString *)identifier { return [identifier isEqual:@"activity"] ? started ?: NSDate.activityDate : nil; }
 + (BOOL)canStart { return YES; }
 + (void)end { if (virtualClock) { ends++; showing = NO; } }
@@ -779,8 +780,9 @@ static void artworkJPEGGating(void) {
     MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = @{
         MPMediaItemPropertyTitle: @"Artwork Song A",
         MPMediaItemPropertyArtwork: artA,
+        MPNowPlayingInfoPropertyExternalContentIdentifier: @"spotify:track:activity-art-a",
     };
-    harnessReport(@"activity-art-a", @"Artwork Song A");
+    harnessReport(@"spotify:track:activity-art-a", @"Artwork Song A");
     SGSetLiveActivityEnabled(YES);
     HARNESS_AWAIT(sentTint.length > 0 && sentAccent.length > 0);
     check(sentTint.length > 0 && sentAccent.length > 0, @"artwork-off still reads 1x1 cover tint and accent");
@@ -813,8 +815,9 @@ static void artworkJPEGGating(void) {
     MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = @{
         MPMediaItemPropertyTitle: @"Artwork Song B",
         MPMediaItemPropertyArtwork: artB,
+        MPNowPlayingInfoPropertyExternalContentIdentifier: @"spotify:track:activity-art-b",
     };
-    harnessReport(@"activity-art-b", @"Artwork Song B");
+    harnessReport(@"spotify:track:activity-art-b", @"Artwork Song B");
     HARNESS_AWAIT(atomic_load(&jpegHeld));
     check(atomic_load(&jpegHeld), @"new track enters held coverJPEG encode");
     [defaults setVolatileDomain:@{
@@ -854,8 +857,9 @@ static void artworkJPEGGating(void) {
     MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = @{
         MPMediaItemPropertyTitle: @"Artwork Song C",
         MPMediaItemPropertyArtwork: artC,
+        MPNowPlayingInfoPropertyExternalContentIdentifier: @"spotify:track:activity-art-c",
     };
-    harnessReport(@"activity-art-c", @"Artwork Song C");
+    harnessReport(@"spotify:track:activity-art-c", @"Artwork Song C");
     HARNESS_AWAIT(sentTint.length > 0);
     check(sentCover == nil, @"track C starts tinted without cover while artwork is off");
     atomic_store(&jpegHeld, false);
@@ -897,8 +901,9 @@ static void artworkJPEGGating(void) {
     MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = @{
         MPMediaItemPropertyTitle: @"Artwork Song D",
         MPMediaItemPropertyArtwork: artPlaceholder,
+        MPNowPlayingInfoPropertyExternalContentIdentifier: @"spotify:track:activity-art-d",
     };
-    harnessReport(@"activity-art-d", @"Artwork Song D");
+    harnessReport(@"spotify:track:activity-art-d", @"Artwork Song D");
     HARNESS_AWAIT(sentTint.length > 0 && sentCover.length > 0);
     NSString *placeholderTint = [sentTint copy];
     NSData *placeholderCover = [sentCover copy];
@@ -910,6 +915,7 @@ static void artworkJPEGGating(void) {
     MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = @{
         MPMediaItemPropertyTitle: @"Artwork Song D",
         MPMediaItemPropertyArtwork: artReal,
+        MPNowPlayingInfoPropertyExternalContentIdentifier: @"spotify:track:activity-art-d",
     };
     HARNESS_AWAIT(atomic_load(&jpegHeld));
     check(atomic_load(&jpegHeld), @"replacement cover on same track enters held coverJPEG encode");
@@ -932,6 +938,17 @@ static void artworkJPEGGating(void) {
     HARNESS_AWAIT(sentCover.length > 0);
     check(sentCover.length > 0 && ![sentCover isEqual:placeholderCover],
           @"B4: re-enabling artwork encodes the replacement cover instead of reusing placeholder JPEG");
+    sentCover = nil;
+    harnessActivityCover(@"same-title", solidActivityCover(UIColor.systemRedColor));
+    HARNESS_AWAIT(sentCover.length);
+    check([sentTint isEqual:placeholderTint], @"a stale same-title Spotify URI uses the current track's own cover");
+    MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = @{
+        MPMediaItemPropertyTitle: @"Artwork Song D", MPMediaItemPropertyArtwork: artReal,
+    };
+    sentCover = nil;
+    harnessActivityCover(@"ambiguous-title", solidActivityCover(UIColor.systemRedColor));
+    HARNESS_AWAIT(sentCover.length);
+    check([sentTint isEqual:placeholderTint], @"title alone cannot identify the cover");
 
     SGSetLiveActivityEnabled(NO);
     MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = nil;
@@ -1045,6 +1062,15 @@ void activityChecks(void) {
     HARNESS_AWAIT([sentTranslation isEqual:@"다른 소스"]);
     check([sentTranslation isEqual:@"다른 소스"], @"Live Activity restores translations onto replacement source lines");
     check(harnessAutomaticTranslations == automaticBefore, @"Live Activity never starts automatic translation");
+    SGKaraokeLine *lead = lineOf(@"Lead", 0, 1000);
+    lead.backing = lineOf(@"Backing", 500, 5000);
+    harnessLines(@[lead, lineOf(@"Next", 20000, 21000)]);
+    harnessPosition(6500);
+    refresh();
+    check([sentLine isEqual:@"Lead"], @"activity keeps the lead through the backing grace interval");
+    harnessPosition(9500);
+    refresh();
+    check([sentLine isEqual:@"♪"], @"activity rests after the backing grace interval");
     SGSetLiveActivityEnabled(NO);
     harnessTranslations = nil;
     harnessLanguage = @"en";

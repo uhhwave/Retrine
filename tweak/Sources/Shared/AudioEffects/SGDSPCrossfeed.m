@@ -20,10 +20,6 @@ SGDSPCrossfeed *SGDSPCrossfeedCreate(double rate, int preset) {
     return crossfeed;
 }
 
-void SGDSPCrossfeedSet(SGDSPCrossfeed *crossfeed, int preset) {
-    bs2b_set_level(&crossfeed->bs2b, kLevels[preset < 0 ? 0 : preset >= SGDSPCrossfeedPresetCount ? SGDSPCrossfeedPresetCount - 1 : preset]);
-}
-
 void SGDSPCrossfeedRun(void *state, float *left, float *right, uint32_t frames) {
     SGDSPCrossfeed *crossfeed = state;
     for (uint32_t i = 0; i < frames; i++) {

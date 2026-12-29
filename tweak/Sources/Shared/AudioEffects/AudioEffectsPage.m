@@ -189,6 +189,8 @@ static NSString *numberText(SGDSPRow *row, double value) {
     if (fabs(value - round(value)) < 1e-6) decimals = 0;
     NSString *number = [NSString localizedStringWithFormat:@"%.*f", decimals, fabs(value)];
     NSString *sign = value == 0 ? @"" : value < 0 ? @"−" : range.min < 0 && range.max > 0 ? @"+" : @"";
+    // Seconds are written out in some languages' own letters; the other units are the same symbols in all but Russian's.
+    if ([row.unit isEqualToString:@" s"]) return [NSString stringWithFormat:SGL(@"settings.audioeffects.unit.seconds", @"%@ s"), [sign stringByAppendingString:number]];
     return [NSString stringWithFormat:@"%@%@%@", sign, number, row.unit ?: @""];
 }
 
@@ -393,6 +395,7 @@ static NSString *statusLine(void) {
     _intro = SGNote(SGL(@"settings.audioeffects.intro", @"Changes apply straight away."));
     self.tableView.tableHeaderView = _intro;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(outputsChanged:) name:SGAutoEqOutputsChangedNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(outputsChanged:) name:SGDSPTrackPresetsChangedNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(buildCredits) name:SGPageThemeDidChange object:nil];
     [self buildCredits];
 }
@@ -452,7 +455,7 @@ static NSString *statusLine(void) {
 
 - (void)outputsChanged:(NSNotification *)note {
     NSString *uid = SGAutoEqOutputUID();
-    if (_outputUID == uid || [_outputUID isEqualToString:uid]) return;
+    if ([note.name isEqual:SGAutoEqOutputsChangedNotification] && (_outputUID == uid || [_outputUID isEqualToString:uid])) return;
     [self readState];
     [self.tableView reloadData];
 }
@@ -469,7 +472,7 @@ static NSString *statusLine(void) {
 
 #pragma mark - rows
 
-// Section 0 is the effects' switch, Presets and Headphones, then a card per effect, then the reset.
+// Section 0 is the effects' switch and subpages, then a card per effect, then the reset.
 - (SGDSPEffect *)effectIn:(NSInteger)section {
     return section >= 1 && section <= (NSInteger)_effects.count ? _effects[(NSUInteger)section - 1] : nil;
 }
@@ -489,7 +492,7 @@ static NSString *statusLine(void) {
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
     SGDSPEffect *e = [self effectIn:section];
-    return e ? [self rowCountOf:e] : section == 0 ? 3 : 1;
+    return e ? [self rowCountOf:e] : section == 0 ? 1 + (NSInteger)self.sg_searchPageRows.count : 1;
 }
 
 - (SGDSPEffect *)outputIn:(NSInteger)section {
@@ -555,12 +558,14 @@ static NSString *statusLine(void) {
     return @[
         SGSearchIdentified(SGPageRow(SGL(@"settings.audioeffects.presets.title", @"Presets"), ^UIViewController *{ return SGDSPPresetsPage(); }), @"page.audiopresets"),
         SGSearchIdentified(SGPageRow(SGL(@"settings.audioeffects.headphones.title", @"Headphones"), ^UIViewController *{ return SGDSPHeadphonesPage(); }), @"page.headphones"),
+        SGSearchIdentified(SGPageRow(SGL(@"settings.audioeffects.tracks.title", @"Per-track presets"), ^UIViewController *{ return SGDSPTrackPresetsPage(); }), @"page.audiotracks"),
     ];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section == 0 && path.row > 0)
-        return [self valueCell:table title:self.sg_searchPageRows[path.row-1].title value:path.row == 2 ? SGDSPHeadphoneSummary() : @""];
+        return [self valueCell:table title:self.sg_searchPageRows[path.row-1].title
+                         value:path.row == 2 ? SGDSPHeadphoneSummary() : path.row == 3 ? SGDSPTrackPresetSummary() : @""];
     if (path.section == 0) {
         UITableViewCell *cell = SGDequeueCell(table, @"master");
         [self fillHead:cell title:SGL(@"settings.audioeffects.effects.title", @"Effects") subtitle:statusLine()];
@@ -621,7 +626,7 @@ static NSString *statusLine(void) {
                 if (index == (NSInteger)i) item.state = UIMenuElementStateOn;
                 [items addObject:item];
             }];
-            SGEndWithMenu(cell, SGMenuButton(row.title, name, items), name);
+            SGEndWithMenu(cell, SGMenuButton(row.title, name, NO, items), name);
             return cell;
         }
         case SGDSPRowPage:
@@ -730,7 +735,7 @@ static NSString *statusLine(void) {
 }
 
 - (void)confirmReset {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.audioeffects.reset.alert.title", @"Reset all effects?")
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.audioeffects.reset.alert.title", @"Reset All Effects?")
         message:SGL(@"settings.audioeffects.reset.alert.message", @"Every effect goes off, and every value, curve and file choice back to its default. The Effects switch and your imported files stay.")
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.reset", @"Reset") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {

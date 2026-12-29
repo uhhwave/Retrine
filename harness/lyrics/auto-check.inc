@@ -96,7 +96,7 @@ static void autoCheck(UIWindow *window) {
     };
     lines = autoSong(@"auto-partial"); pump();
     check(googleCalls == 1 && bingCalls == 1 && [translations(lines) isEqual:@"source | first part* | B: cinco seis*"], @"partial success survives the next provider");
-    tap(item(autoPlayer, @"Remove Translation")); pump();
+    check(confirmRemoval(item(autoPlayer, @"Remove Translation")), @"confirm automatic translation removal"); pump();
     ((void (*)(id, SEL))objc_msgSend)(autoPage, NSSelectorFromString(@"timeLines")); pump();
     check(googleCalls == 1 && bingCalls == 1 && [translations(lines) isEqual:@"source | - | -"], @"removal suppresses regeneration in all views");
     check(tap(item(autoPlayer, @"Translate with Google")), @"manual translation remains available after automatic removal");
@@ -229,7 +229,7 @@ static void autoCheck(UIWindow *window) {
     SGRAutoTranslationProgress *partialStatus = SGRAutoTranslationProgressFor(@"auto-partial-status", @"en");
     check(partialStatus.phase == SGRAutoTranslationPhasePartial && partialStatus.completed == 1 && partialStatus.total == 2 && partialStatus.failure == SGRAutoTranslationFailureConnection,
         @"partial terminal status preserves counts and the last actual failure reason");
-    tap(item(autoPlayer, @"Remove Translation"));
+    check(confirmRemoval(item(autoPlayer, @"Remove Translation")), @"confirm partial translation removal");
     check(!SGRAutoTranslationProgressFor(@"auto-partial-status", @"en") && !SGRAutoTranslationRetry(@"auto-partial-status", @"en"),
         @"removal clears status without opening an automatic retry loophole");
 

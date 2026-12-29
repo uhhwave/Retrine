@@ -41,7 +41,8 @@ typedef NS_ENUM(NSInteger, SGRHomeKind) {
     SGRHomeKindDrop,
 };
 
-static char kCollapsedKey, kListState, kLatestReceipt, kHeadingStackKey, kRestoreHeadingKey;
+static char kCollapsedKey, kListState, kLatestReceipt, kHeadingStackKey, kRestoreHeadingKey, kPreparedFit;
+static char kSectionSpacing;
 
 @interface SGRHomeStoreReceipt : NSObject
 @property (atomic) BOOL returned;
@@ -56,25 +57,37 @@ typedef NS_ENUM(NSInteger, SGRHomeModelRead) {
     SGRHomeModelFinished,
 };
 
+@interface SGRHomeSectionFrame : NSObject
+@property (nonatomic) CGRect original, moved;
+@property (nonatomic) CGFloat delta;
+@end
+@implementation SGRHomeSectionFrame
+@end
+
+@interface SGRHomeMeasurement : NSObject
+@property CGFloat height;
+@property BOOL shelf, grid;
+@end
+@implementation SGRHomeMeasurement
+@end
+
 @interface SGRHomeSectionsState : NSObject
 @property (nonatomic, weak) UICollectionView *list;
 @property (nonatomic, weak) UICollectionViewLayout *layout;
 @property (nonatomic, weak) id source;
 @property (nonatomic, strong) SGRHomeStoreReceipt *receipt;
 @property (nonatomic, strong) NSMutableIndexSet *known, *dropped;
-@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *shelfHeights;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, SGRHomeMeasurement *> *measurements;
 @property CGFloat shelfEstimate;
-@property (nonatomic, strong) NSNumber *gridSection;
-@property CGFloat gridHeight;
 @property (nonatomic, strong) NSIndexSet *modelSections;
 @property (nonatomic, copy) NSArray *model;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSString *> *measuredIdentities;
-@property (nonatomic, copy) NSArray<NSValue *> *origFrames, *movedFrames;
-@property (nonatomic, copy) NSArray<NSNumber *> *sectionDeltas;
+@property (nonatomic, copy) NSArray<SGRHomeSectionFrame *> *sectionFrames, *visualFrames;
 @property CGFloat orderedContentBottom, customShortcutsY;
 @property BOOL orderCacheValid, hasReorder, customShortcutsEmbedded;
 @property (nonatomic, strong) NSIndexPath *banner;
-@property (nonatomic, strong) NSHashTable<UICollectionViewCell *> *refit;
+// A provisional fit before binding is superseded by a bound fit. Explicit refits must survive both.
+@property (nonatomic, strong) NSMapTable<UICollectionViewCell *, NSNumber *> *refit;
 @property (nonatomic, strong) CADisplayLink *link;
 @property (nonatomic, strong) id backgroundObserver, foregroundObserver;
 @property SGRHomeModelRead modelRead;
@@ -176,14 +189,13 @@ static SGRHomeSectionsState *listState(UICollectionView *list, BOOL allowRefitOn
     if (changed) {
         state.dirty |= state.dropped.count != 0;
         if (state.receipt && state.source != source) [state.refit removeAllObjects];
-        else for (UICollectionViewCell *cell in state.refit.allObjects)
-            if (![cell isDescendantOfView:list]) [state.refit removeObject:cell];
+        else for (UICollectionViewCell *cell in state.refit.keyEnumerator.allObjects)
+            if (![cell isDescendantOfView:list]) [state.refit removeObjectForKey:cell];
         state.source = source;
         state.receipt = receipt;
         state.known = [NSMutableIndexSet indexSet];
         state.dropped = [NSMutableIndexSet indexSet];
         state.measuredIdentities = [NSMutableDictionary dictionary];
-        state.orderCacheValid = NO;
         state.hasReorder = NO;
         state.customShortcutsEmbedded = NO;
         state.banner = nil;
@@ -194,9 +206,10 @@ static SGRHomeSectionsState *listState(UICollectionView *list, BOOL allowRefitOn
         state.notify = receipt != nil;
     }
     if (changed || state.layout != list.collectionViewLayout) {
-        state.shelfHeights = [NSMutableDictionary dictionary];
+        state.orderCacheValid = NO;
+        state.sectionFrames = state.visualFrames = nil;
+        state.measurements = [NSMutableDictionary dictionary];
         state.shelfEstimate = 0;
-        state.gridSection = nil;
     }
     if (state.layout != list.collectionViewLayout) {
         state.layout = list.collectionViewLayout;
@@ -211,6 +224,7 @@ static SGRHomeSectionsState *stateForList(UICollectionView *list) {
 }
 
 static void classifyModel(SGRHomeSectionsState *state) {
+    state.orderCacheValid = NO;
     NSMutableIndexSet *classified = [NSMutableIndexSet indexSet];
     NSMutableArray<NSString *> *shelves = [NSMutableArray array];
     [state.model enumerateObjectsUsingBlock:^(id entry, NSUInteger i, BOOL *stop) {
@@ -275,14 +289,50 @@ id SGRHomeArtworkSlots(UICollectionView *list, NSIndexPath **banner, NSIndexPath
 
 static void syncCustomShortcutsPlacement(UICollectionView *list, SGRHomeSectionsState *state);
 
+@interface SGRHomePreparedFit : NSObject
+@property (nonatomic, weak) SGRHomeStoreReceipt *receipt;
+@property (nonatomic, weak) UICollectionViewLayout *layout;
+@property (nonatomic, weak) UIView *root;
+@property (nonatomic, copy) NSString *identity;
+@property (nonatomic, copy) NSArray<UIView *> *arranged;
+@property SGRHomeKind kind;
+@property (nonatomic, copy) UICollectionViewLayoutAttributes *attributes;
+@end
+@implementation SGRHomePreparedFit
+@end
+
+static BOOL acceptPreparedFit(SGRHomeSectionsState *state, UICollectionViewCell *cell, NSIndexPath *path);
+
+// UIKit charges interSectionSpacing even for a zero-height group. While sections
+// are collapsed, the provider puts the gap only before subsequent visible groups.
+static BOOL updateSectionSpacing(UICollectionViewLayout *layout, BOOL collapsing) {
+    if (![layout isKindOfClass:UICollectionViewCompositionalLayout.class]) return NO;
+    UICollectionViewCompositionalLayout *compositional = (id)layout;
+    NSNumber *saved = objc_getAssociatedObject(layout, &kSectionSpacing);
+    if (collapsing == (saved != nil)) return NO;
+    UICollectionViewCompositionalLayoutConfiguration *configuration = [compositional.configuration copy];
+    if (collapsing) {
+        if (configuration.scrollDirection != UICollectionViewScrollDirectionVertical || configuration.interSectionSpacing <= 0) return NO;
+        saved = @(configuration.interSectionSpacing);
+        configuration.interSectionSpacing = 0;
+    } else {
+        configuration.interSectionSpacing = saved.doubleValue;
+        saved = nil;
+    }
+    objc_setAssociatedObject(layout, &kSectionSpacing, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    compositional.configuration = configuration;
+    return YES;
+}
+
 @implementation SGRHomeSectionsState
 - (instancetype)init {
     if (!(self = [super init])) return nil;
-    _refit = [NSHashTable weakObjectsHashTable];
+    _refit = [NSMapTable weakToStrongObjectsMapTable];
     _background = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
     __weak typeof(self) weak = self;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(shelvesChanged:) name:SGRHomeShelvesChanged object:nil];
+    [center addObserver:self selector:@selector(stripHeightChanged:) name:SGRHomeStripHeightChanged object:nil];
     _backgroundObserver = [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         dispatch_block_t stop = ^{ weak.background = YES; [weak stopLink]; };
         if (NSThread.isMainThread) stop(); else dispatch_async(dispatch_get_main_queue(), stop);
@@ -292,14 +342,21 @@ static void syncCustomShortcutsPlacement(UICollectionView *list, SGRHomeSections
     }];
     return self;
 }
+- (void)stripHeightChanged:(NSNotification *)note {
+    if (note.object != _list || !SGRHomeHasCustomSectionOrder() || stateForList(_list) != self) return;
+    _orderCacheValid = NO;
+    _dirty = YES;
+    [self requestDrain];
+}
 - (void)shelvesChanged:(NSNotification *)note {
     if (stateForList(_list) != self) return;
-    [_shelfHeights removeAllObjects];
+    [_measurements removeAllObjects];
     _shelfEstimate = 0;
     [_known removeAllIndexes];
     [_dropped removeAllIndexes];
     _orderCacheValid = NO;
     _hasReorder = NO;
+    _sectionFrames = _visualFrames = nil;
     _customShortcutsEmbedded = NO;
     _customShortcutsY = 0;
     // Without a saved order the layout hooks never rebuild the order cache, so release the strip's slot here.
@@ -339,14 +396,43 @@ static void syncCustomShortcutsPlacement(UICollectionView *list, SGRHomeSections
     // Spotify can publish the matching renderer snapshot just after UIKit stores it.
     // Resolve that handoff before offscreen hidden shelves become scroll-time estimates.
     publishModel(self, SGRHomeModelAwaitingGeneration);
+    UICollectionViewLayout *layout = _layout;
+    SGRHomeStoreReceipt *epoch = _receipt;
+    // UIKit can keep a prepared cell hidden by the dropped layout even after applying
+    // the visible frame. Discard that cache when Following lifts the section filter.
+    BOOL reload = _restoreFollowing && isFollowingList(list);
+    if (!reload && _refitVisible) {
+        for (UICollectionViewCell *cell in list.visibleCells) [_refit setObject:@YES forKey:cell];
+    }
+    NSArray *cells = reload ? nil : _refit.keyEnumerator.allObjects;
+    NSMutableArray *paths = [NSMutableArray array];
+    for (UICollectionViewCell *cell in cells) {
+        NSIndexPath *path = [list indexPathForCell:cell];
+        if (!path) {
+            if ([[_refit objectForKey:cell] isEqual:@YES]) {
+                SGRHomePreparedFit *fit = objc_getAssociatedObject(cell, &kPreparedFit);
+                fit.attributes = nil;
+            }
+            continue;
+        }
+        if (acceptPreparedFit(self, cell, path)) continue;
+        [cell invalidateIntrinsicContentSize];
+        [cell setNeedsLayout];
+        [paths addObject:path];
+    }
+    if (listState(list, YES) != self || epoch != _receipt || layout != list.collectionViewLayout || !settled(self)) {
+        [self requestDrain];
+        return;
+    }
     // Seed unvisited shelves from the first measured viewport once. Updating the
     // estimate on every scroll would itself invalidate the entire feed again.
-    if (!_shelfEstimate && _shelfHeights.count) {
+    if (!_shelfEstimate && _measurements.count) {
         CGFloat total = 0;
         NSUInteger samples = 0;
-        for (NSNumber *section in _shelfHeights) {
-            if (SGRHomeTopPicksHeight(_layout, _receipt, section.integerValue)) continue;
-            total += _shelfHeights[section].doubleValue;
+        for (NSNumber *section in _measurements) {
+            SGRHomeMeasurement *sample = _measurements[section];
+            if (!sample.shelf || SGRHomeTopPicksHeight(_layout, _receipt, section.integerValue)) continue;
+            total += sample.height;
             samples++;
         }
         if (samples) _shelfEstimate = total / samples;
@@ -358,27 +444,6 @@ static void syncCustomShortcutsPlacement(UICollectionView *list, SGRHomeSections
               (unsigned long)_known.count, (unsigned long)_dropped.count, _dirty, _shelfEstimate);
     }
 #endif
-    UICollectionViewLayout *layout = _layout;
-    SGRHomeStoreReceipt *epoch = _receipt;
-    // UIKit can keep a prepared cell hidden by the dropped layout even after applying
-    // the visible frame. Discard that cache when Following lifts the section filter.
-    BOOL reload = _restoreFollowing && isFollowingList(list);
-    if (!reload && _refitVisible) {
-        for (UICollectionViewCell *cell in list.visibleCells) [_refit addObject:cell];
-    }
-    NSArray *cells = reload ? nil : _refit.allObjects;
-    NSMutableArray *paths = [NSMutableArray array];
-    for (UICollectionViewCell *cell in cells) {
-        NSIndexPath *path = [list indexPathForCell:cell];
-        if (!path) continue;
-        [cell invalidateIntrinsicContentSize];
-        [cell setNeedsLayout];
-        [paths addObject:path];
-    }
-    if (listState(list, YES) != self || epoch != _receipt || layout != list.collectionViewLayout || !settled(self)) {
-        [self requestDrain];
-        return;
-    }
     BOOL geometry = _dirty, notify = _notify;
     _notify = NO;
     [_refit removeAllObjects];
@@ -390,8 +455,9 @@ static void syncCustomShortcutsPlacement(UICollectionView *list, SGRHomeSections
     if (geometry && stateForList(list) == self) {
         if (epoch == _receipt && layout == list.collectionViewLayout && settled(self)) {
             _dirty = _refitVisible = _restoreFollowing = NO;
+            BOOL invalidated = updateSectionSpacing(layout, _dropped.count && !isFollowingList(list));
             if (reload) [list reloadData];
-            else [layout invalidateLayout];
+            else if (!invalidated) [layout invalidateLayout];
         }
         else [self requestDrain];
     }
@@ -463,19 +529,28 @@ static UICollectionViewCompositionalLayoutSectionProvider withoutDroppedSections
             return [NSCollectionLayoutSection sectionWithGroup:
                 [NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]]];
         }
-        CGFloat measured = state.gridSection && state.gridSection.integerValue == section ? state.gridHeight :
-            (state ? SGRHomeTopPicksHeight(owner, state.receipt, section) : 0);
-        if (!measured && !state.shelfEstimate && !sg_sectionEstimate) return inner(section, environment);
+        SGRHomeMeasurement *record = state.measurements[@(section)];
+        CGFloat measured = state && !record.grid ? SGRHomeTopPicksHeight(owner, state.receipt, section) : 0;
+        if (!measured) measured = record.height;
+        CGFloat spacing = state && section > 0 ? [objc_getAssociatedObject(owner, &kSectionSpacing) doubleValue] : 0;
+        if (!spacing && !measured && !state.shelfEstimate && !sg_sectionEstimate) return inner(section, environment);
         CGFloat previous = sg_sectionEstimate;
         sg_sectionEstimate = measured;
         if (!measured && state.shelfEstimate) {
             id entry = (NSUInteger)section < state.model.count ? state.model[section] : nil;
             NSString *kind = [entry isKindOfClass:NSArray.class] ? [entry firstObject] : nil;
             if (!kind || [kind isEqual:@"shelf"] || [kind isEqual:@"recents"])
-                sg_sectionEstimate = [state.shelfHeights[@(section)] doubleValue] ?: state.shelfEstimate;
+                sg_sectionEstimate = state.shelfEstimate;
         }
         @try {
-            return inner(section, environment);
+            NSCollectionLayoutSection *made = inner(section, environment);
+            if (spacing && [state.dropped countOfIndexesInRange:NSMakeRange(0, section)] < (NSUInteger)section) {
+                made = [made copy];
+                NSDirectionalEdgeInsets insets = made.contentInsets;
+                insets.top += spacing;
+                made.contentInsets = insets;
+            }
+            return made;
         } @finally {
             sg_sectionEstimate = previous;
         }
@@ -564,16 +639,15 @@ static void ensureOrderCache(UICollectionViewCompositionalLayout *layout, SGRHom
             break;
         }
     }
-    Class shortcutsClass = NSClassFromString(@"SGRHomeShortcuts");
-    BOOL showCustom = shortcutsClass && [(id)shortcutsClass shouldShowStrip];
-    NSUInteger customSlot = showCustom ? [(id)editorClass customShortcutsSlotIndexForIdentities:identities savedOrder:savedOrder] : 0;
-    CGFloat customHeight = (showCustom && customSlot > 0) ? [(id)shortcutsClass stripHeightForWidth:list.bounds.size.width] : 0;
+    UIView *strip = objc_getAssociatedObject(list, sel_registerName("sgr_customShortcutsStrip"));
+    NSUInteger customSlot = strip.superview == list ? [(id)editorClass customShortcutsSlotIndexForIdentities:identities savedOrder:savedOrder] : 0;
+    CGFloat customHeight = customSlot > 0 ? strip.bounds.size.height : 0;
     if (!orderChanged && customHeight <= 0) {
         syncCustomShortcutsPlacement(list, state);
         return;
     }
 
-    NSMutableArray<NSValue *> *orig = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+    NSMutableArray<SGRHomeSectionFrame *> *sections = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
     BOOL wasUnmoved = sg_orderUnmoved;
     sg_orderUnmoved = YES;
     CGFloat firstMinY = CGFLOAT_MAX;
@@ -581,16 +655,13 @@ static void ensureOrderCache(UICollectionViewCompositionalLayout *layout, SGRHom
     CGFloat gapSum = 0;
     NSUInteger gapSamples = 0;
     for (NSInteger s = 0; s < count; s++) {
-        if ([state.dropped containsIndex:(NSUInteger)s] || [list numberOfItemsInSection:s] < 1) {
-            [orig addObject:[NSValue valueWithCGRect:CGRectNull]];
-            continue;
-        }
+        SGRHomeSectionFrame *frame = [SGRHomeSectionFrame new];
+        frame.original = frame.moved = CGRectNull;
+        [sections addObject:frame];
+        if ([state.dropped containsIndex:(NSUInteger)s] || [list numberOfItemsInSection:s] < 1) continue;
         UICollectionViewLayoutAttributes *a = [layout layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:s]];
-        if (!a || a.frame.size.height <= 0.5) {
-            [orig addObject:[NSValue valueWithCGRect:CGRectNull]];
-            continue;
-        }
-        [orig addObject:[NSValue valueWithCGRect:a.frame]];
+        if (!a || a.frame.size.height <= 0.5) continue;
+        frame.original = a.frame;
         if (CGRectGetMinY(a.frame) < firstMinY) firstMinY = CGRectGetMinY(a.frame);
         if (prevMaxY < CGFLOAT_MAX) {
             CGFloat g = CGRectGetMinY(a.frame) - prevMaxY;
@@ -608,45 +679,100 @@ static void ensureOrderCache(UICollectionViewCompositionalLayout *layout, SGRHom
         return;
     }
     CGFloat gap = gapSamples ? round(gapSum / gapSamples) : 0;
-    NSMutableArray<NSValue *> *moved = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
-    NSMutableArray<NSNumber *> *deltas = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
-    for (NSInteger i = 0; i < count; i++) {
-        [moved addObject:[NSValue valueWithCGRect:CGRectNull]];
-        [deltas addObject:@0];
-    }
+    NSMutableArray<SGRHomeSectionFrame *> *visual = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
 
     CGFloat cursorY = firstMinY;
-    NSUInteger visiblePlaced = 0;
     BOOL placedCustom = NO;
     for (NSInteger slot = 0; slot < count; slot++) {
         NSInteger s = visualOrder[(NSUInteger)slot].integerValue;
         if (s < 0 || s >= count) continue;
-        CGRect f = orig[(NSUInteger)s].CGRectValue;
+        SGRHomeSectionFrame *frame = sections[(NSUInteger)s];
+        CGRect f = frame.original;
         if (CGRectIsNull(f)) continue;
-        if (customHeight > 0 && !placedCustom && visiblePlaced == customSlot) {
+        if (customHeight > 0 && !placedCustom && visual.count == customSlot) {
             state.customShortcutsEmbedded = YES;
             state.customShortcutsY = cursorY;
             cursorY += customHeight + gap;
             placedCustom = YES;
         }
-        CGFloat d = cursorY - f.origin.y;
-        deltas[(NSUInteger)s] = @(d);
-        CGRect mf = CGRectOffset(f, 0, d);
-        moved[(NSUInteger)s] = [NSValue valueWithCGRect:mf];
-        cursorY = CGRectGetMaxY(mf) + gap;
-        visiblePlaced++;
+        frame.delta = cursorY - f.origin.y;
+        frame.moved = CGRectOffset(f, 0, frame.delta);
+        [visual addObject:frame];
+        cursorY = CGRectGetMaxY(frame.moved) + gap;
     }
     if (customHeight > 0 && !placedCustom) {
         state.customShortcutsEmbedded = YES;
         state.customShortcutsY = cursorY;
         cursorY += customHeight;
     }
-    state.origFrames = orig;
-    state.movedFrames = moved;
-    state.sectionDeltas = deltas;
+    state.sectionFrames = sections;
+    state.visualFrames = visual;
     state.orderedContentBottom = MAX(0, cursorY - gap);
     state.hasReorder = YES;
     syncCustomShortcutsPlacement(list, state);
+}
+
+static NSUInteger firstVisibleFrame(NSArray<SGRHomeSectionFrame *> *visual, CGFloat top) {
+    NSUInteger lo = 0, hi = visual.count;
+    while (lo < hi) {
+        NSUInteger mid = lo + (hi - lo) / 2;
+        if (CGRectGetMaxY(visual[mid].moved) < top) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+static void appendAttributes(NSArray<UICollectionViewLayoutAttributes *> *chunk, CGRect rect,
+                             NSArray<SGRHomeSectionFrame *> *sections, BOOL viewport, CGFloat delta,
+                             NSMutableSet *seen, NSMutableArray *result) {
+    for (UICollectionViewLayoutAttributes *attr in chunk) {
+        NSIndexPath *path = attr.indexPath;
+        SGRHomeSectionFrame *frame = (NSUInteger)path.section < sections.count ? sections[path.section] : nil;
+        BOOL mapped = frame && !CGRectIsNull(frame.moved);
+        CGFloat shift = 0;
+        if (!mapped) {
+            if (!viewport) continue;
+        } else {
+            shift = fabs(frame.delta) > 0.5 ? frame.delta : 0;
+            if ((!viewport && shift != delta) || !CGRectIntersectsRect(frame.moved, rect) ||
+                !CGRectIntersectsRect(attr.frame, frame.original) ||
+                !CGRectIntersectsRect(CGRectOffset(attr.frame, 0, shift), rect)) continue;
+        }
+        id key = attr.representedElementCategory == UICollectionElementCategoryCell && !attr.representedElementKind
+            ? (id)path : @[@(attr.representedElementCategory), attr.representedElementKind ?: @"", path];
+        if ([seen containsObject:key]) continue;
+        [seen addObject:key];
+        UICollectionViewLayoutAttributes *placed = shift ? [attr copy] : attr;
+        if (shift) placed.frame = CGRectOffset(attr.frame, 0, shift);
+        [result addObject:placed];
+    }
+}
+
+static NSArray *orderedAttributes(SGRHomeSectionsState *state, CGRect rect, NSArray *(^query)(CGRect)) {
+    NSArray<SGRHomeSectionFrame *> *visual = state.visualFrames, *sections = state.sectionFrames;
+    NSMutableArray *result = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    BOOL viewport = visual.count != sections.count || state.list.hasUncommittedUpdates;
+    NSUInteger i = firstVisibleFrame(visual, CGRectGetMinY(rect));
+    while (i < visual.count) {
+        SGRHomeSectionFrame *frame = visual[i++];
+        if (CGRectGetMinY(frame.moved) > CGRectGetMaxY(rect)) break;
+        if (!CGRectIntersectsRect(frame.moved, rect)) continue;
+        if (fabs(frame.delta) <= 0.5) {
+            viewport = YES;
+            continue;
+        }
+        // Adjacent sections translated together share a single native range query.
+        CGRect range = frame.original;
+        while (i < visual.count && visual[i].delta == frame.delta && CGRectIntersectsRect(visual[i].moved, rect)) {
+            range = CGRectUnion(range, visual[i].original);
+            i++;
+        }
+        if (CGRectContainsRect(rect, range)) viewport = YES;
+        else appendAttributes(query(range), rect, sections, NO, frame.delta, seen, result);
+    }
+    if (viewport) appendAttributes(query(rect), rect, sections, YES, 0, seen, result);
+    return result;
 }
 
 %hook UICollectionViewCompositionalLayout
@@ -675,49 +801,12 @@ static void ensureOrderCache(UICollectionViewCompositionalLayout *layout, SGRHom
     ensureOrderCache(self, state);
     if (!state.hasReorder) return %orig;
 
-    NSMutableArray<UICollectionViewLayoutAttributes *> *result = [NSMutableArray array];
-    NSMutableSet<NSString *> *seen = [NSMutableSet set];
-    NSArray<NSValue *> *orig = state.origFrames;
-    NSArray<NSValue *> *moved = state.movedFrames;
-    NSArray<NSNumber *> *deltas = state.sectionDeltas;
-    NSUInteger count = MIN(orig.count, MIN(moved.count, deltas.count));
-
-    BOOL wasUnmoved = sg_orderUnmoved;
     sg_orderUnmoved = YES;
-    for (NSUInteger s = 0; s < count; s++) {
-        CGRect mf = moved[s].CGRectValue;
-        if (CGRectIsNull(mf) || !CGRectIntersectsRect(mf, rect)) continue;
-        CGRect of = orig[s].CGRectValue;
-        if (CGRectIsNull(of)) continue;
-        CGFloat d = deltas[s].doubleValue;
-        NSArray<UICollectionViewLayoutAttributes *> *chunk = %orig(of);
-        for (UICollectionViewLayoutAttributes *attr in chunk) {
-            if (attr.indexPath.section != (NSInteger)s) continue;
-            NSString *token = [NSString stringWithFormat:@"%lu:%@:%ld:%ld",
-                (unsigned long)attr.representedElementCategory, attr.representedElementKind ?: @"",
-                (long)attr.indexPath.section, (long)attr.indexPath.item];
-            if ([seen containsObject:token]) continue;
-            UICollectionViewLayoutAttributes *copy = fabs(d) > 0.5 ? [attr copy] : attr;
-            if (fabs(d) > 0.5) copy.frame = CGRectOffset(copy.frame, 0, d);
-            if (CGRectIntersectsRect(copy.frame, rect)) {
-                [seen addObject:token];
-                [result addObject:copy];
-            }
-        }
+    @try {
+        return orderedAttributes(state, rect, ^NSArray *(CGRect range) { return %orig(range); });
+    } @finally {
+        sg_orderUnmoved = NO;
     }
-    NSArray<UICollectionViewLayoutAttributes *> *base = %orig(rect);
-    sg_orderUnmoved = wasUnmoved;
-    for (UICollectionViewLayoutAttributes *attr in base) {
-        NSInteger s = attr.indexPath.section;
-        if (s >= 0 && (NSUInteger)s < count && !CGRectIsNull(moved[(NSUInteger)s].CGRectValue)) continue;
-        NSString *token = [NSString stringWithFormat:@"%lu:%@:%ld:%ld",
-            (unsigned long)attr.representedElementCategory, attr.representedElementKind ?: @"",
-            (long)attr.indexPath.section, (long)attr.indexPath.item];
-        if ([seen containsObject:token]) continue;
-        [seen addObject:token];
-        [result addObject:attr];
-    }
-    return result;
 }
 - (UICollectionViewLayoutAttributes *)layoutAttributesForItemAtIndexPath:(NSIndexPath *)path {
     UICollectionViewLayoutAttributes *attributes = %orig;
@@ -735,8 +824,8 @@ static void ensureOrderCache(UICollectionViewCompositionalLayout *layout, SGRHom
         SGRHomeSectionsState *state = stateForLayout(self);
         if (state) {
             ensureOrderCache(self, state);
-            if (state.hasReorder && path.section >= 0 && (NSUInteger)path.section < state.sectionDeltas.count) {
-                CGFloat d = state.sectionDeltas[(NSUInteger)path.section].doubleValue;
+            if (state.hasReorder && path.section >= 0 && (NSUInteger)path.section < state.sectionFrames.count) {
+                CGFloat d = state.sectionFrames[(NSUInteger)path.section].delta;
                 if (fabs(d) > 0.5) {
                     attributes = [attributes copy];
                     attributes.frame = CGRectOffset(attributes.frame, 0, d);
@@ -898,10 +987,8 @@ static SGRHomeKind stackKind(UIStackView *stack) {
 
 // A shelf stays unless its heading names one that is switched off; one with no heading to read yet stays, and
 // HomeHeadings.x asks the cell to measure again once there is one.
-static SGRHomeKind shelfKind(UIView *shelf) {
-    NSString *identity = SGRHomeShelfIdentity(shelf);
+static SGRHomeKind shelfKind(NSString *identity) {
     if (!identity) return SGRHomeKindKeep;
-    SGRHomeNoteShelf(identity);
     return SGRHomeShelfHidden(identity) ? SGRHomeKindDrop : SGRHomeKindKeep;
 }
 
@@ -941,15 +1028,20 @@ static void dropDJHeading(UIView *content) {
     }
 }
 
-static SGRHomeKind kindOf(UIView *content, NSString **rootName) {
-    UIView *root = content.subviews.firstObject.subviews.firstObject;
+static NSString *measuredIdentity(UIView *root) {
+    if ([root isKindOfClass:SGHomeShelfClass()]) return SGRHomeShelfIdentity(root);
+    if ([root isKindOfClass:UICollectionView.class])
+        return root.accessibilityIdentifier.length ? nil : SGRHomeSectionIDShortcuts;
+    return containsDJCard(root) ? SGRHomeSectionIDDJ : nil;
+}
+
+static SGRHomeKind kindOf(UIView *root, NSString *identity) {
     if (!root) return SGRHomeKindPending;
-    *rootName = root.accessibilityIdentifier ?: @"Home element";
     if (SGRHomeFridayBannerImage(root)) return SGRHomeKindKeep;
-    if (containsDJCard(root)) return SGHidden(SGRKeyHomeHideDJ) ? SGRHomeKindDrop : SGRHomeKindKeep;
     Class shelf = SGHomeShelfClass();
-    if (shelf && [root isKindOfClass:shelf]) return shelfKind(root);
+    if (shelf && [root isKindOfClass:shelf]) return shelfKind(identity);
     if ([root isKindOfClass:UICollectionView.class]) return gridKind((UICollectionView *)root);
+    if (identity) return SGHidden(SGRKeyHomeHideDJ) ? SGRHomeKindDrop : SGRHomeKindKeep;
     if ([root isKindOfClass:UIStackView.class]) return stackKind((UIStackView *)root);
     if ([root isKindOfClass:SGClassOnce(NSClassFromString(@"_TtC36Home_ContentEvaluationListElementKit38ContentEvaluationListCarouselElementUI"))])
         return SGHidden(SGRKeyHomeSongSuggestions) ? SGRHomeKindKeep : SGRHomeKindDrop;
@@ -970,7 +1062,7 @@ void SGRHomeMeasureAgain(UIView *view) {
     // The list asks a self-sizing cell for its size again once the cell's item is invalidated in the layout and the
     // cell lays out; the cell's intrinsic size alone was not enough for a cell already sized.
     SGRHomeSectionsState *state = listState(list, YES);
-    [state.refit addObject:(id)cell];
+    [state.refit setObject:@YES forKey:(id)cell];
     [state requestDrain];
 }
 
@@ -992,6 +1084,22 @@ static void restoreFollowingCell(UICollectionViewCell *cell) {
         [NSNotificationCenter.defaultCenter postNotificationName:SGRHomeHeadingVisibilityChanged object:cell];
     }
     restoreDJHeading(cell.contentView);
+}
+
+static BOOL finishSectionFit(SGRHomeSectionsState *state, UICollectionView *list, UICollectionViewCell *cell,
+                             UIView *root, UICollectionViewLayoutAttributes *result, SGRHomePreparedFit *prepared);
+
+// Invalidating a prefetched item discards its measured height and starts another
+// prefetch at the estimate. Commit the fit once UIKit confirms its binding instead.
+static BOOL acceptPreparedFit(SGRHomeSectionsState *state, UICollectionViewCell *cell, NSIndexPath *path) {
+    SGRHomePreparedFit *fit = objc_getAssociatedObject(cell, &kPreparedFit);
+    if (!fit || !path) return NO;
+    objc_setAssociatedObject(cell, &kPreparedFit, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIView *root = cell.contentView.subviews.firstObject.subviews.firstObject;
+    if (!state.receipt || fit.receipt != state.receipt || fit.layout != state.layout ||
+        !root || fit.root != root || ![fit.attributes.indexPath isEqual:path] ||
+        [[state.refit objectForKey:cell] isEqual:@YES] || isFollowingList(state.list) || !settled(state)) return NO;
+    return finishSectionFit(state, state.list, cell, root, fit.attributes, fit);
 }
 
 // A dropped section's cell is 0 tall, but what it holds keeps the height it measured at, hidden and cut off
@@ -1024,9 +1132,9 @@ static void restoreFollowingCell(UICollectionViewCell *cell) {
     UIView *root = content.subviews.firstObject.subviews.firstObject;
     if (SGRHomeLook() && [root isKindOfClass:UICollectionView.class] && ![root.backgroundColor isEqual:UIColor.clearColor]) root.backgroundColor = UIColor.clearColor;
 
-    NSString *rootName = nil;
+    objc_setAssociatedObject(cell, &kPreparedFit, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     SGRHomeSectionsState *state = stateForList(list);
-    NSIndexPath *live = [list indexPathForCell:cell];
+    NSIndexPath *live = state ? [list indexPathForCell:cell] : nil;
 #if SG_DRIVER
     if (!state) {
         static dispatch_once_t missing;
@@ -1037,74 +1145,20 @@ static void restoreFollowingCell(UICollectionViewCell *cell) {
     }
 #endif
     if (state && ![live isEqual:attributes.indexPath]) {
-        [state.refit addObject:cell];
+        if (!live && settled(state)) {
+            SGRHomePreparedFit *fit = [SGRHomePreparedFit new];
+            fit.receipt = state.receipt;
+            fit.layout = state.layout;
+            fit.root = root;
+            fit.identity = measuredIdentity(root);
+            fit.kind = kindOf(root, fit.identity);
+            if ([root isKindOfClass:UIStackView.class]) fit.arranged = ((UIStackView *)root).arrangedSubviews;
+            if (fit.kind != SGRHomeKindPending) fit.attributes = result;
+            objc_setAssociatedObject(cell, &kPreparedFit, fit, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (![state.refit objectForKey:cell]) [state.refit setObject:@NO forKey:cell];
         [state requestDrain];
-        SGRHomeProbeEnd(SGRHomeProbeSections, began);
-        return result;
-    }
-    NSInteger section = attributes.indexPath.section;
-    SGRHomeKind kind;
-    if ([state.modelSections containsIndex:section]) {
-        kind = [state.dropped containsIndex:section] ? SGRHomeKindDrop : SGRHomeKindKeep;
-        rootName = @"feed section";
-    } else {
-        kind = kindOf(content, &rootName);
-        if (state && kind != SGRHomeKindPending) {
-            if (settled(state)) {
-                [state.known addIndex:section];
-                if ([state.dropped containsIndex:section] != (kind == SGRHomeKindDrop)) {
-                    if (kind == SGRHomeKindDrop) [state.dropped addIndex:section];
-                    else [state.dropped removeIndex:section];
-                    state.dirty = YES;
-                }
-            } else [state.refit addObject:cell];
-            [state requestDrain];
-        }
-    }
-    BOOL collapsed = objc_getAssociatedObject(cell, &kCollapsedKey) != nil;
-    static NSMutableSet<NSString *> *loggedKinds[SGRHomeKindDrop + 1];
-    BOOL log = SGLogFirst(&loggedKinds[kind], rootName ?: @"no root");
-    if (kind == SGRHomeKindDrop) {
-        SGRCollapseCell(cell, MAX(1, result.size.height), &kCollapsedKey);
-        result.size = CGSizeMake(result.size.width, 0);
-        if (log) SGLog(@"redesign home: dropped a section of %@", rootName);
-    } else if (kind == SGRHomeKindKeep) {
-        // Cells are reused across kinds: one collapsed before holds a section to keep now.
-        if (collapsed) SGRRestoreCell(cell, &kCollapsedKey);
-        if (state && root) {
-            NSString *measuredID = nil;
-            if (containsDJCard(root)) measuredID = SGRHomeSectionIDDJ;
-            else if ([root isKindOfClass:SGHomeShelfClass()]) measuredID = SGRHomeShelfIdentity(root);
-            else if ([root isKindOfClass:UICollectionView.class] && !root.accessibilityIdentifier.length) measuredID = SGRHomeSectionIDShortcuts;
-            if (measuredID.length && ![state.measuredIdentities[@(section)] isEqualToString:measuredID]) {
-                state.measuredIdentities[@(section)] = measuredID;
-                if (SGRHomeHasCustomSectionOrder()) {
-                    state.orderCacheValid = NO;
-                    state.dirty = YES;
-                    [state requestDrain];
-                }
-            }
-        }
-        if (state && result.size.height > 0 && [root isKindOfClass:UICollectionView.class]) {
-            if ([root isKindOfClass:SGHomeShelfClass()]) {
-                state.shelfHeights[@(section)] = @(result.size.height);
-                if (!state.shelfEstimate && !SGRHomeTopPicksHeight(state.layout, state.receipt, section)) {
-                    state.dirty = YES;
-                    [state requestDrain];
-                }
-            } else if (!root.accessibilityIdentifier.length) {
-                // Rebuilding an offscreen grid at Spotify's estimate shifts the scroll anchor
-                // again when the shortcuts reenter. Its height isn't a sample for shelves.
-                state.gridSection = @(section);
-                state.gridHeight = result.size.height;
-            }
-        }
-        if (log) SGLog(@"redesign home: kept a section of %@", rootName);
-    } else if (log) {
-        SGLog(@"redesign home: sized a section before its root was in, left as it is: %@", rootName ?: @"no root");
-    }
-    if (collapsed != SGRHomeSectionCollapsed(cell))
-        [NSNotificationCenter.defaultCenter postNotificationName:SGRHomeHeadingVisibilityChanged object:cell];
+    } else finishSectionFit(state, list, cell, root, result, nil);
     SGRHomeProbeEnd(SGRHomeProbeSections, began);
     return result;
 }
@@ -1113,6 +1167,11 @@ static void restoreFollowingCell(UICollectionViewCell *cell) {
 // is what the page shows (HomeHeader.x).
 - (void)layoutSubviews {
     %orig;
+    if (objc_getAssociatedObject(self, &kPreparedFit)) {
+        UICollectionView *list = sectionList((id)self);
+        NSIndexPath *path = [list indexPathForCell:(id)self];
+        if (path && !acceptPreparedFit(stateForList(list), (id)self, path)) SGRHomeMeasureAgain((id)self);
+    }
     NSNumber *natural = objc_getAssociatedObject(self, &kCollapsedKey);
     if (natural && isFollowingList(listAround((UIView *)self)) && !dropFollowingCell((id)self)) restoreFollowingCell((UICollectionViewCell *)self);
     else if (natural) SGRCollapseCell((UICollectionViewCell *)self, natural.doubleValue, &kCollapsedKey);
@@ -1120,11 +1179,85 @@ static void restoreFollowingCell(UICollectionViewCell *cell) {
 }
 
 - (void)prepareForReuse {
+    objc_setAssociatedObject(self, &kPreparedFit, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     restoreDJHeading(((UICollectionViewCell *)self).contentView);
     %orig;
     if (objc_getAssociatedObject(self, &kCollapsedKey)) SGRRestoreCell((UICollectionViewCell *)self, &kCollapsedKey);
 }
 %end
+
+static BOOL finishSectionFit(SGRHomeSectionsState *state, UICollectionView *list, UICollectionViewCell *cell,
+                             UIView *root, UICollectionViewLayoutAttributes *result, SGRHomePreparedFit *prepared) {
+    NSInteger section = result.indexPath.section;
+    BOOL classified = [state.modelSections containsIndex:section];
+    NSString *rootName = root ? (root.accessibilityIdentifier ?: @"Home element") : nil;
+    NSString *measuredID = measuredIdentity(root);
+    SGRHomeKind kind = SGRHomeKindPending;
+    if (!classified || prepared) kind = kindOf(root, measuredID);
+    if (prepared && (kind != prepared.kind ||
+        (measuredID != prepared.identity && ![measuredID isEqualToString:prepared.identity]) ||
+        (prepared.arranged && ![prepared.arranged isEqualToArray:((UIStackView *)root).arrangedSubviews]))) return NO;
+    if (classified) {
+        kind = [state.dropped containsIndex:section] ? SGRHomeKindDrop : SGRHomeKindKeep;
+        rootName = @"feed section";
+    } else {
+        if (measuredID && [root isKindOfClass:SGHomeShelfClass()]) SGRHomeNoteShelf(measuredID);
+        BOOL change = [state.dropped containsIndex:section] != (kind == SGRHomeKindDrop);
+        if (state && kind != SGRHomeKindPending && (change || ![state.known containsIndex:section] || list.hasUncommittedUpdates)) {
+            if (settled(state)) {
+                [state.known addIndex:section];
+                if (change) {
+                    if (kind == SGRHomeKindDrop) [state.dropped addIndex:section];
+                    else [state.dropped removeIndex:section];
+                    state.orderCacheValid = NO;
+                    state.dirty = YES;
+                }
+            } else [state.refit setObject:@YES forKey:cell];
+            [state requestDrain];
+        }
+    }
+    if (kind != SGRHomeKindPending && [[state.refit objectForKey:cell] isEqual:@NO])
+        [state.refit removeObjectForKey:cell];
+    BOOL collapsed = objc_getAssociatedObject(cell, &kCollapsedKey) != nil;
+    static NSMutableSet<NSString *> *loggedKinds[SGRHomeKindDrop + 1];
+    BOOL log = SGLogFirst(&loggedKinds[kind], rootName ?: @"no root");
+    if (kind == SGRHomeKindDrop) {
+        [state.measurements removeObjectForKey:@(section)];
+        SGRCollapseCell(cell, MAX(1, result.size.height), &kCollapsedKey);
+        result.size = CGSizeMake(result.size.width, 0);
+        if (log) SGLog(@"redesign home: dropped a section of %@", rootName);
+    } else if (kind == SGRHomeKindKeep) {
+        // Cells are reused across kinds: one collapsed before holds a section to keep now.
+        if (collapsed) SGRRestoreCell(cell, &kCollapsedKey);
+        if (state && measuredID.length && ![state.measuredIdentities[@(section)] isEqualToString:measuredID]) {
+            NSString *previous = state.measuredIdentities[@(section)];
+            if (!previous && (NSUInteger)section < state.model.count) previous = sectionIdentityForModelEntry(state.model[section]);
+            state.measuredIdentities[@(section)] = measuredID;
+            if (![previous isEqualToString:measuredID] && SGRHomeHasCustomSectionOrder()) {
+                state.orderCacheValid = NO;
+                state.dirty = YES;
+                [state requestDrain];
+            }
+        }
+        if (state && root && result.size.height > 0) {
+            SGRHomeMeasurement *record = state.measurements[@(section)];
+            if (!record) state.measurements[@(section)] = record = [SGRHomeMeasurement new];
+            record.height = result.size.height;
+            record.shelf = [root isKindOfClass:SGHomeShelfClass()];
+            record.grid = !record.shelf && [root isKindOfClass:UICollectionView.class] && !root.accessibilityIdentifier.length;
+            if (record.shelf && !state.shelfEstimate && !state.dirty && !SGRHomeTopPicksHeight(state.layout, state.receipt, section)) {
+                state.dirty = YES;
+                [state requestDrain];
+            }
+        }
+        if (log) SGLog(@"redesign home: kept a section of %@", rootName);
+    } else if (log) {
+        SGLog(@"redesign home: sized a section before its root was in, left as it is: %@", rootName ?: @"no root");
+    }
+    if (collapsed != SGRHomeSectionCollapsed(cell))
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRHomeHeadingVisibilityChanged object:cell];
+    return YES;
+}
 
 BOOL SGRHomeSectionCollapsed(UIView *cell) {
     return objc_getAssociatedObject(cell, &kCollapsedKey) != nil;

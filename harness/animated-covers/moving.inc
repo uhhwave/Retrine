@@ -99,9 +99,16 @@ static void checkMovingCovers(void) {
     CoverFixtureWifi(NO);
     HARNESS_AWAIT(!video(small));
     [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
-    list.contentOffset = CGPointZero;
+    UIScrollView *retired = list;
+    list = [[UIScrollView alloc] initWithFrame:retired.frame];
+    list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    list.contentSize = retired.contentSize;
+    [page.view addSubview:list];
+    for (UIView *child in retired.subviews)
+        if ([child isKindOfClass:CoverFixtureSimpleCard.class]) [list addSubview:child];
     CoverFixtureWifi(YES);
     HARNESS_AWAIT([requested isEqual:@"Large"]);
+    retired.contentOffset = CGPointZero;
     unavailable = YES;
     deliverSmall();
     HARNESS_AWAIT([requested isEqual:@"Small"]);

@@ -23,12 +23,18 @@
 #import "../tabbar/touch.h"
 
 #pragma mark - what the footer reaches outside the file
+static BOOL sg_singSupported;
+BOOL SGSingOSSupported(void) { return sg_singSupported; }
+BOOL SGSingRuns(void) { return NO; }
+void SGRPlayerShowSingStagePanel(UIView *anchor) {}
 
 static BOOL sg_contrast, sg_lyricsOpen, sg_musicIcons = YES;
 static BOOL sg_litDevice = YES, sg_quoteAvailable = YES, sg_deviceSymbols = YES;
 static BOOL sg_lyricsAvailable = YES;
 static NSURL *openedURI;
 BOOL SGOpenSpotifyURI(NSURL *uri) { openedURI = uri; return YES; }
+SGRDeviceName *SGRPlayerDeviceNameIn(UIView *row) { return nil; }
+void SGRPlayerPlaceDeviceName(UIView *row, UIView *glyph, CGFloat spacing) {}
 #ifndef SGR_PLAYER_ACCENT_CHECK
 @implementation SPTPlayerTrack
 @end
@@ -52,7 +58,9 @@ BOOL SGEnabled(NSString *key) {
     return [key isEqualToString:SGRKeyPlayerMusicIcons] ? sg_musicIcons : [key isEqual:SGRKeyPlayerLitDevice] && sg_litDevice;
 }
 static NSNumber *speakerIcon;
+static BOOL sg_showStage;
 BOOL SGFlag(NSString *key, BOOL fallback) {
+    if ([key isEqual:SGRKeyPlayerFooterShowStage]) return sg_showStage;
     return [key isEqual:SGRKeyPlayerDeviceSpeakerIcon] && speakerIcon ? speakerIcon.boolValue : fallback;
 }
 NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
@@ -80,6 +88,7 @@ UIColor *SGRPlayerLitColor(void) { return SGRAccent(); }
 void SGRPlayerVisualiserUpdate(void) {}
 void SGRShownTitleRestyle(void) {}
 BOOL SGRPlayerLyricsAvailable(void) { return sg_lyricsAvailable; }
+BOOL SGRPlayerLyricsComing(void) { return NO; }
 BOOL SGRPlayerLyricsOpen(void) { return sg_lyricsOpen; }
 BOOL SGRPlayerIsTransitioning(void) { return YES; }
 static BOOL queuePage, queueSide, twoColumns;
@@ -508,6 +517,83 @@ static void checkSharedBy(UIWindow *window) {
 @interface QueueElement : UIView @end
 @implementation QueueElement @end
 
+@interface _TtC21NowPlaying_ScrollImpl23NPVScrollViewController : UIViewController @end
+@implementation _TtC21NowPlaying_ScrollImpl23NPVScrollViewController @end
+@interface _TtC21NowPlaying_ScrollImpl28NPVTapToScrollViewController : UIViewController @end
+@implementation _TtC21NowPlaying_ScrollImpl28NPVTapToScrollViewController @end
+@interface _TtCO17NowPlaying_ECMKit11ProgressBar6Slider : UISlider @end
+@implementation _TtCO17NowPlaying_ECMKit11ProgressBar6Slider @end
+
+@interface _TtC19MainUI_TabBarUIImpl18GestureCoordinator : NSObject <UIGestureRecognizerDelegate> {
+    UIPanGestureRecognizer *$__lazy_storage_$_collapsePanGesture;
+}
+@property(nonatomic, weak) UIView *page;
+@end
+@implementation _TtC19MainUI_TabBarUIImpl18GestureCoordinator
+- (void)attachTo:(UIView *)player list:(UICollectionView *)list {
+    UIPanGestureRecognizer *collapse = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleCollapsePan:)];
+    $__lazy_storage_$_collapsePanGesture = collapse;
+    collapse.delegate = self;
+    [player addGestureRecognizer:collapse];
+    [collapse requireGestureRecognizerToFail:list.panGestureRecognizer];
+    [list.panGestureRecognizer addTarget:self action:@selector(handleCollapsePan:)];
+}
+- (void)handleCollapsePan:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateBegan) self.page.frame = self.page.superview.bounds;
+}
+@end
+
+static void checkPanelDrags(UIWindow *window) {
+    CGRect original = window.frame;
+    window.traitOverrides.userInterfaceIdiom = UIUserInterfaceIdiomPad;
+    window.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClassRegular;
+    [window updateTraitsIfNeeded];
+    UIView *split = [UIView new], *page = [UIView new], *panel = [UIView new];
+    [window.rootViewController.view addSubview:split];
+    [split addSubview:page];
+    [split addSubview:panel];
+    UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:[UICollectionViewFlowLayout new]];
+    list.accessibilityIdentifier = @"scrolling_npv_collection_view_accessibility_identifier";
+    list.alwaysBounceVertical = YES;
+    [panel addSubview:list];
+    __attribute__((objc_precise_lifetime)) _TtC19MainUI_TabBarUIImpl18GestureCoordinator *coordinator =
+        [_TtC19MainUI_TabBarUIImpl18GestureCoordinator new];
+    coordinator.page = page;
+    [coordinator attachTo:panel list:list];
+    void (^drag)(CGFloat, CGFloat) = ^(CGFloat dx, CGFloat dy) {
+        CGPoint start = [panel convertPoint:CGPointMake(180, 180) toView:window];
+        UITouch *touch = SGHarnessTouchDown(window, start);
+        HARNESS_CHECK([touch.view isDescendantOfView:list]);
+        SGHarnessTouchMove(touch, CGPointMake(start.x + dx/2, start.y + dy/2));
+        CGPoint end = CGPointMake(start.x + dx, start.y + dy);
+        SGHarnessTouchMove(touch, end);
+        SGHarnessTouchUp(touch, end);
+    };
+    for (NSNumber *landscape in @[@YES, @NO]) {
+        window.frame = landscape.boolValue ? CGRectMake(0, 0, 1194, 834) : CGRectMake(0, 0, 834, 1194);
+        split.frame = window.bounds;
+        CGFloat width = split.bounds.size.width - 400;
+        page.frame = CGRectMake(0, 0, width, split.bounds.size.height);
+        panel.frame = CGRectMake(width, 0, 400, split.bounds.size.height);
+        list.frame = panel.bounds;
+        [window layoutIfNeeded];
+        HARNESS_CHECK(SGRPlayerIPadRegular(list) && width > 0);
+        list.panGestureRecognizer.enabled = YES;
+        drag(100, 12);
+        HARNESS_CHECK(page.frame.size.width == width);
+        list.panGestureRecognizer.enabled = NO;
+        drag(-100, 12);
+        HARNESS_CHECK(page.frame.size.width == width);
+        drag(10, 120);
+        HARNESS_CHECK(CGRectEqualToRect(page.frame, split.bounds));
+    }
+    [split removeFromSuperview];
+    window.frame = original;
+    window.traitOverrides.userInterfaceIdiom = UIUserInterfaceIdiomUnspecified;
+    window.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClassUnspecified;
+    [window updateTraitsIfNeeded];
+}
+
 @interface _TtC19MainUI_TabBarUIImpl25CompactGestureCoordinator : NSObject <UIGestureRecognizerDelegate> {
     UIPanGestureRecognizer *$__lazy_storage_$_dismissPanGesture;
 }
@@ -677,6 +763,7 @@ static void runChecks(UIWindow *window) {
     checkConnectLayout(window);
     checkSharedBy(window);
     checkQueueTouches(window);
+    checkPanelDrags(window);
     UIColor *blue = [UIColor colorWithRed:0 green:44 / 255.0 blue:69 / 255.0 alpha:1];
     UIColor *gray = [UIColor colorWithRed:53 / 255.0 green:53 / 255.0 blue:53 / 255.0 alpha:1];
     UIView *root = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)];
@@ -968,6 +1055,66 @@ static void runChecks(UIWindow *window) {
           [NSString stringWithFormat:@"new button: the disc %@ stands in the button's middle %@ before any layout of the footer",
                                      NSStringFromCGPoint(madeDisc.center), NSStringFromCGPoint(madeMiddle)]);
     [fresh removeFromSuperview];
+
+    // M9: optional Mixer & Stage footer glyph (retrine.player.footer.showStage): default OFF keeps 3 slots; ON evenly spaces 4 slots in LTR and RTL.
+    {
+        sg_singSupported = YES;
+        sg_showStage = NO;
+        _TtC20NowPlaying_ModesImpl18FooterElementsUnit *unit = [_TtC20NowPlaying_ModesImpl18FooterElementsUnit new];
+        UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 400, 44)];
+        unit.view = host;
+        UIStackView *stack = [[UIStackView alloc] initWithFrame:host.bounds];
+        stack.axis = UILayoutConstraintAxisHorizontal;
+        stack.distribution = UIStackViewDistributionEqualSpacing;
+        [host addSubview:stack];
+        UIView *connectHolder = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 120, 44)];
+        UIView *connect = [[UIView alloc] initWithFrame:CGRectMake(0, 4, 120, 36)];
+        connect.accessibilityIdentifier = @"Components.ConnectButtonOutputSwitcher";
+        UIImageView *connectImg = [[UIImageView alloc] initWithFrame:CGRectMake(10, 8, 20, 20)];
+        [connect addSubview:connectImg];
+        [connectHolder addSubview:connect];
+        [stack addArrangedSubview:connectHolder];
+        UIView *queueHolder = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 48, 44)];
+        UIControl *queueBtn = [[UIControl alloc] initWithFrame:CGRectMake(0, 6, 48, 32)];
+        queueBtn.accessibilityIdentifier = @"QueueButtonNowPlaying";
+        [queueHolder addSubview:queueBtn];
+        [stack addArrangedSubview:queueHolder];
+        [root addSubview:host];
+        [unit viewDidLayoutSubviews];
+        SGRGlyphButton *(^findStageBtn)(UIView *) = ^SGRGlyphButton *(UIView *container) {
+            for (UIView *v in container.subviews) {
+                if ([v isKindOfClass:SGRGlyphButton.class] && [((SGRGlyphButton *)v).glyph.symbol isEqualToString:@"music.mic"]) {
+                    return (SGRGlyphButton *)v;
+                }
+            }
+            return nil;
+        };
+        SGRGlyphButton *stageBtn = findStageBtn(host);
+        check(!stageBtn || stageBtn.hidden, @"footer showStage default OFF keeps 3-glyph layout");
+
+        sg_showStage = YES;
+        host.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+        [unit viewDidLayoutSubviews];
+        SGRGlyphButton *lyrBtn = SGRPlayerLyricsGlyphIn(host);
+        stageBtn = findStageBtn(host);
+        CGFloat connX = [connectImg convertPoint:CGPointMake(10, 10) toView:host].x;
+        CGFloat qX = [queueBtn convertPoint:CGPointMake(24, 16) toView:host].x;
+        check(stageBtn && !stageBtn.hidden && lyrBtn.center.x < stageBtn.center.x && stageBtn.center.x < connX && connX < qX,
+              @"footer showStage ON (LTR): 4 glyphs ordered left-to-right");
+        check(fabs(stageBtn.center.x - 400 * 0.387) < 2 && fabs(lyrBtn.center.x - 400 * 0.16) < 2 && fabs(qX - 400 * 0.84) < 2,
+              @"footer showStage ON (LTR): 4 glyphs evenly spaced");
+
+        host.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+        [unit viewDidLayoutSubviews];
+        CGFloat connXRTL = [connectImg convertPoint:CGPointMake(10, 10) toView:host].x;
+        CGFloat qXRTL = [queueBtn convertPoint:CGPointMake(24, 16) toView:host].x;
+        check(lyrBtn.center.x > stageBtn.center.x && stageBtn.center.x > connXRTL && connXRTL > qXRTL,
+              @"footer showStage ON (RTL): 4 glyphs mirrored right-to-left");
+
+        [host removeFromSuperview];
+        sg_showStage = NO;
+        sg_singSupported = NO;
+    }
 
     [root removeFromSuperview];
     printf("%d checks, %d failed\n", checked, failed);

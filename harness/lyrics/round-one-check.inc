@@ -53,7 +53,7 @@ static void unresolvedChecks(void) {
         SGHarnessOnDevice = ^(NSArray *sent, SGHarnessDone done) {
             sentTexts = sent; done(@[@"second", @"third"], nil);
         };
-        NSUInteger revision = SGRAutoTranslationClaim(track, @"en");
+        NSUInteger revision = SGRAutoTranslationClaim(track, @"en", lines);
         SGRTranslateLyrics(lines, track, @"en", revision,
             ^(NSArray *sent, NSString *song, NSString *target, SGRAutoTranslated progress, SGRAutoTranslated done) {
                 SGRAutoTranslateInOrder(sent, song, target, revision, ^BOOL { return YES; }, progress, done);
@@ -336,8 +336,10 @@ static void providerRevisionChecks(UIWindow *window) {
     authoritative[0] = different;
     SGKaraokeKeepLines(SGHarnessPlayingTrack, authoritative);
     autoTick(view);
-    check(extrasWait(^BOOL { return [firstRow().accessibilityLabel isEqual:@"Nouvelle source prioritaire"]; }),
+    check(extrasWait(^BOOL { return [firstRow().accessibilityLabel isEqual:@"Nouvelle source prioritaire"] &&
+                                    [[view valueForKey:@"languageReady"] boolValue]; }),
           @"different authoritative words replace same-timing rows even with unchanged translations");
+    HarnessDrainLyricsWork();
     check(!refreshedReconciledCredit && [firstRow().accessibilityLabel isEqual:@"Nouvelle source prioritaire"],
           @"settled equivalent snapshots do no repeated credit work while a later different snapshot is adopted");
     [scroll.delegate scrollViewWillBeginDragging:scroll];
@@ -349,11 +351,17 @@ static void providerRevisionChecks(UIWindow *window) {
     SGKaraokeKeepLines(SGHarnessPlayingTrack, SGLyricsMergeTiming(authoritative, late));
     [NSNotificationCenter.defaultCenter postNotificationName:SGKaraokeLinesKeptNotification object:SGHarnessPlayingTrack];
     autoTick(view);
-    check(firstRow() == oldRow && extrasWait(^BOOL {
+    HarnessDrainLyricsWork();
+    check(firstRow() == oldRow && ((SGRKaraokeLineView *)oldRow).line.timing == SGKaraokeTimingLine &&
+          [firstRow().accessibilityValue isEqual:@"다른 번역"] && fabs(anchorY() - anchor) < 1,
+          @"a late word clock leaves the browsed verse and its translation in place");
+    [UIView performWithoutAnimation:^{ [view followSong]; }];
+    autoTick(view);
+    check(extrasWait(^BOOL {
         SGRKaraokeLineView *fresh = (id)firstRow();
         return fresh && fresh != oldRow && fresh.line.timing == SGKaraokeTimingWords;
-    }) && [firstRow().accessibilityValue isEqual:@"다른 번역"] && fabs(anchorY() - anchor) < 1,
-          @"a late word clock retains the translation and browsed verse without clearing the page");
+    }) && [firstRow().accessibilityValue isEqual:@"다른 번역"],
+          @"following the song adopts the word clock with its translation");
     [view removeFromSuperview];
     [defaults removeObjectForKey:@"translateTo"];
 }

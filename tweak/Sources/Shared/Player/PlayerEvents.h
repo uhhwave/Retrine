@@ -11,3 +11,5 @@ CFTimeInterval SGPlayerTransitionEnds(void);
 // A held dismissal still coordinates the surrounding UI, but its visible clocks must run.
 CFTimeInterval SGPlayerRenderHoldEnds(void);
 BOOL SGPlayerIsOpen(void);
+// Whether the open player lies over the whole page of `window` (UnderPlayer.x). Not beside it, as on an iPad.
+BOOL SGPlayerCovers(UIWindow *window);

@@ -2,6 +2,7 @@
 // in a sandbox: Caches is redirected to a temporary folder, the catalog answers through an offline URL protocol and
 // the clip transfers are fakes. No network, and no file outside the sandbox is read or written.
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import <CommonCrypto/CommonDigest.h>
 #import "../harness-fail.h"
@@ -111,6 +112,20 @@ static NSArray<NSString *> *ownedClipNames(void) {
 static unsigned long long sizeOf(NSURL *file) {
     return [[files() attributesOfItemAtPath:file.path error:nil][NSFileSize] unsignedLongLongValue];
 }
+static unsigned long long posterBytes(NSUInteger expectedCount) {
+    __block unsigned long long total;
+    waitFor(^BOOL {
+        NSUInteger count = 0;
+        total = 0;
+        for (NSString *name in ownedClipNames()) {
+            unsigned long long size = sizeOf([motion URLByAppendingPathComponent:[name stringByAppendingPathExtension:@"jpg"]]);
+            if (size) count++;
+            total += size;
+        }
+        return count == expectedCount;
+    });
+    return total;
+}
 static NSString *shown(unsigned long long bytes) {
     return [NSByteCountFormatter stringFromByteCount:(long long)bytes countStyle:NSByteCountFormatterCountStyleFile];
 }
@@ -126,6 +141,39 @@ static NSString *shown(unsigned long long bytes) {
 - (void)resume {}
 - (void)cancel {}
 @end
+static const NSUInteger clipBytes = 16384;
+static NSData *video;
+static NSData *makeVideo(void) {
+    NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mp4"]]];
+    AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:nil];
+    const int side = 64;
+    AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
+        AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey: @(side), AVVideoHeightKey: @(side)
+    }];
+    AVAssetWriterInputPixelBufferAdaptor *adaptor = [AVAssetWriterInputPixelBufferAdaptor
+        assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input sourcePixelBufferAttributes:nil];
+    [writer addInput:input];
+    CHECK([writer startWriting]);
+    [writer startSessionAtSourceTime:kCMTimeZero];
+    CVPixelBufferRef frame = NULL;
+    CHECK(CVPixelBufferCreate(NULL, side, side, kCVPixelFormatType_32BGRA, NULL, &frame) == kCVReturnSuccess);
+    CHECK(CVPixelBufferLockBaseAddress(frame, 0) == kCVReturnSuccess);
+    memset(CVPixelBufferGetBaseAddress(frame), 255, CVPixelBufferGetBytesPerRow(frame) * side);
+    CVPixelBufferUnlockBaseAddress(frame, 0);
+    waitFor(^BOOL { return input.readyForMoreMediaData; });
+    CHECK([adaptor appendPixelBuffer:frame withPresentationTime:kCMTimeZero]);
+    CVPixelBufferRelease(frame);
+    [writer endSessionAtSourceTime:CMTimeMake(1, 1)];
+    [input markAsFinished];
+    [writer finishWritingWithCompletionHandler:^{}];
+    waitFor(^BOOL { return writer.status != AVAssetWriterStatusWriting; });
+    CHECK(writer.status == AVAssetWriterStatusCompleted);
+    NSData *data = [NSData dataWithContentsOfURL:url];
+    CHECK(data.length && [files() removeItemAtURL:url error:nil]);
+    return data;
+}
+
 @interface FakeSession : NSObject
 @property (nonatomic, strong) id<NSURLSessionDataDelegate> delegate;
 @property (nonatomic, strong) FakeTask *task;
@@ -143,11 +191,14 @@ static NSMutableArray<FakeSession *> *sessions;
     NSDictionary *headers = @{@"Content-Length": @(bytes).stringValue};
     NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:self.url statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:headers];
     [self.delegate URLSession:(id)self dataTask:(id)self.task didReceiveResponse:response completionHandler:^(NSURLSessionResponseDisposition d) {}];
-    static const uint8_t kHeader[16] = {
-        0x00, 0x00, 0x00, 0x10, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0x00, 0x00, 0x00, 0x00
-    };
-    NSMutableData *data = [NSMutableData dataWithLength:bytes];
-    if (bytes >= sizeof(kHeader)) [data replaceBytesInRange:NSMakeRange(0, sizeof(kHeader)) withBytes:kHeader];
+    NSMutableData *data = [video mutableCopy];
+    if (bytes != data.length) {
+        CHECK(bytes >= data.length + 8);
+        uint32_t padding = CFSwapInt32HostToBig((uint32_t)(bytes - data.length));
+        [data appendBytes:&padding length:sizeof(padding)];
+        [data appendBytes:"free" length:4];
+        data.length = bytes;
+    }
     [self.delegate URLSession:(id)self dataTask:(id)self.task didReceiveData:data];
 }
 // The transport calls its delegate off main; the store's reply comes back to main before this returns.
@@ -265,7 +316,7 @@ static NSData *makeLogo(BOOL red) {
 static BOOL isBlue(UIImage *image) {
     uint8_t pixel[4] = {0};
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = CGBitmapContextCreate(pixel, 1, 1, 8, 4, space, kCGImageAlphaPremultipliedLast);
+    CGContextRef context = CGBitmapContextCreate(pixel, 1, 1, 8, 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGContextDrawImage(context, CGRectMake(0, 0, 1, 1), image.CGImage);
     CGContextRelease(context); CGColorSpaceRelease(space);
     return pixel[2] > 240 && pixel[0] < 10;
@@ -286,7 +337,7 @@ static BOOL album(NSString *name, NSString **remote) {
     if (!finished) {
         FakeSession *transfer = sessions.lastObject;
         if (remote) *remote = transfer.url.absoluteString;
-        [transfer receive:100];
+        [transfer receive:clipBytes];
         [transfer finish];
         waitFor(^BOOL { return finished; });
     }
@@ -337,7 +388,7 @@ static ArtistResult artistRun(NSString *artist, void (^whileAsked)(void)) {
     if (!finished) waitFor(^BOOL { return finished || sessions.count > before; });
     if (!finished) {   // the clip transfer of a request that is allowed to download
         FakeSession *transfer = sessions.lastObject;
-        [transfer receive:100];
+        [transfer receive:clipBytes];
         [transfer finish];
         waitFor(^BOOL { return finished; });
     }
@@ -385,6 +436,7 @@ int main(void) {
     @autoreleasepool {
         sandbox = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
         CHECK([sandbox.path hasPrefix:NSTemporaryDirectory()]);
+        video = makeVideo();
         NSURL *caches = [sandbox URLByAppendingPathComponent:@"Caches" isDirectory:YES];
         motion = [caches URLByAppendingPathComponent:@"Retrine/Motion" isDirectory:YES];
         support = [sandbox URLByAppendingPathComponent:@"Application Support" isDirectory:YES];
@@ -441,7 +493,8 @@ int main(void) {
         NSURL *leased = nil;
         @autoreleasepool { makeClip(@"leased", 1000, &leased); }
         @autoreleasepool { makeClip(@"second", 2000, NULL); makeClip(@"third", 3000, NULL); }
-        CHECK(cacheBytes() == 6000 + 100 + sizeOf(answers));   // the release of the two others has run before the sum did
+        unsigned long long posters = posterBytes(1);
+        CHECK(cacheBytes() == 6000 + clipBytes + posters + sizeOf(answers));
         CHECK(ownedClipNames().count == 4);
 
         // Warm the memory: an answer fetched, an artist image.
@@ -450,6 +503,7 @@ int main(void) {
         CHECK(!isBlue(logo(@"Singer")) && artistSearches == 1 && logoFetches == 1);
         CHECK(!isBlue(logo(@"Singer")) && artistSearches == 1 && logoFetches == 1);
         waitFor(^BOOL { return savedClip(@"https://fixture.invalid/first/Fresh/clip.mp4"); });
+        posters = posterBytes(2);
 
         // The row names the size on disk.
         SGModRow *row = SGArtworkCacheRow();
@@ -459,7 +513,7 @@ int main(void) {
         NSURL *catalog = [caches URLByAppendingPathComponent:@"Retrine/Catalog" isDirectory:YES];
         NSArray *logos = [files() contentsOfDirectoryAtURL:catalog includingPropertiesForKeys:nil options:0 error:nil];
         CHECK(logos.count == 1);
-        unsigned long long expected = 6000 + 2 * 100 + sizeOf(answers) + sizeOf(logos.firstObject);
+        unsigned long long expected = 6000 + 2 * clipBytes + posters + sizeOf(answers) + sizeOf(logos.firstObject);
         CHECK([detail(row) isEqual:shown(expected)]);
 
         // Cancel changes nothing.
@@ -482,7 +536,7 @@ int main(void) {
         NSURL *inflight = [NSURL URLWithString:@"https://fixture.invalid/inflight.mp4"];
         SGMotionRequestFile(inflight, ^(NSURL *file) { transferFile = file; transferDone = YES; });
         FakeSession *transfer = sessionAfter(count);
-        [transfer receive:100];
+        [transfer receive:clipBytes];
         holdTerm = @"Slow";
         __block BOOL slowDone = NO;
         __block NSURL *slowFile = leased;
@@ -528,7 +582,7 @@ int main(void) {
         newReply();
         FakeSession *again = sessionAfter(count + 1);
         CHECK([again.url.absoluteString isEqual:@"https://fixture.invalid/second/Slow/clip.mp4"]);
-        [again receive:100];
+        [again receive:clipBytes];
         [again finish];
         waitFor(^BOOL { return againDone; });
         CHECK(againGot);

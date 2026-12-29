@@ -28,18 +28,21 @@ final class SGRArtistReleaseRow: NSObject {
         return "\(String(reflecting: type(of: props))) case=\(label ?? "-")"
     }
 
-    private static func row(_ configuration: Any) -> Any? {
+    private static func row(_ configuration: Any, includeTitle: Bool = false) -> Any? {
         guard let props = SGStoredField.child(configuration, "props") else { return nil }
         let model = String(reflecting: type(of: props))
         guard let fields = releaseFields[model] else { return nil }
         let structure = Mirror(reflecting: props)
         guard structure.displayStyle == .enum, let item = structure.children.first, let label = item.label else { return nil }
-        if model == "CreatorPages_ReleasesPageImpl.ReleasesPageItem", label == "titleRow" { return NSNull() }
+        if model == "CreatorPages_ReleasesPageImpl.ReleasesPageItem", label == "titleRow" {
+            if includeTitle, let title = SGStoredField.child(item.value, "title") as? String { return title }
+            return NSNull()
+        }
         guard let field = fields[label], let url = SGStoredField.child(item.value, field) as? URL else { return nil }
         return url.absoluteString
     }
 
-    // Element_List retains the same props for rows it has not displayed. NSNull identifies Show all's headings.
+    // Sizing needs only a heading marker. Projection also needs the title when Latest isn't repeated below.
     @objc(rowsIn:controller:)
     static func rows(in list: UICollectionView?, controller: UIViewController?) -> [IndexPath: Any]? {
         func field(_ value: Any, _ key: String) -> Any? {
@@ -63,7 +66,7 @@ final class SGRArtistReleaseRow: NSObject {
             for (index, key) in ids.enumerated() {
                 guard let entry = items[key], let item = SGStoredField.child(entry, "item"),
                       let configuration = SGStoredField.child(item, "configuration") else { return nil }
-                result[IndexPath(item: index, section: section)] = row(configuration)
+                result[IndexPath(item: index, section: section)] = row(configuration, includeTitle: list == nil)
             }
         }
         return result

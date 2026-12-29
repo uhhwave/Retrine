@@ -5,13 +5,13 @@
 #import "Settings/SGSettingsIndex.h"
 #import "Shared/Gestures/TapActions.h"
 #import "Shared/Navigation/AddTabSheet.h"
+#import "Shared/Navigation/TabIcons.h"
+#import "Shared/MusicRecognition/MusicRecognition.h"
 #import "Shared/Navigation/BarTabs.h"
 #import "Shared/Navigation/StartPage.h"
 #import "Shared/Navigation/StockNavbar.h"
 #import "Native/NowPlayingBar/NowPlayingBar.h"
 
-// What "Add a tab" offers: URIs Spotify's own router resolves to a page of its own, each with the
-// name of the SPTEncoreIcon class method that draws its glyph.
 static NSArray<NSDictionary *> *tabPresets(void) {
     return @[
         @{SGTabTitle: SGL(@"settings.tabbar.preset.home", @"Home"), SGTabURI: @"spotify:home", SGTabIcon: @"home"},
@@ -31,6 +31,8 @@ static NSArray<NSDictionary *> *tabPresets(void) {
         @{SGTabTitle: SGL(@"settings.tabbar.preset.concerts", @"Concerts"), SGTabURI: @"spotify:concerts", SGTabIcon: @"events"},
         @{SGTabTitle: SGL(@"settings.tabbar.preset.queue", @"Queue"), SGTabURI: @"spotify:now-playing:queue", SGTabIcon: @"queue"},
         @{SGTabTitle: SGL(@"settings.tabbar.preset.create", @"Create"), SGTabURI: @"spotify:create-menu", SGTabIcon: @"plus"},
+        @{SGTabTitle: SGL(@"settings.tabbar.preset.music_recognition", @"Music Recognition"), SGTabURI: SGMusicURI,
+          SGTabIcon: @"waveform.circle.fill", SGTabIconSet: SGTabIconSetSymbols},
     ];
 }
 
@@ -348,7 +350,7 @@ typedef NS_ENUM(NSInteger, SGNavbarSection) {
 }
 
 - (void)reset {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.tabbar.use_spotify_tabs.title", @"Use Spotify's tabs")
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.tabbar.reset.alert.title", @"Use Spotify's Tabs")
                                                                   message:SGL(@"settings.tabbar.reset.alert.message", @"Every tab of Spotify's comes back where Spotify put it, the tabs you added go, and no tab is split apart.")
                                                            preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];

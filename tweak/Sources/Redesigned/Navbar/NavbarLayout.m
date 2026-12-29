@@ -69,7 +69,7 @@ SGRNavbarGroups *SGRReadNavbarGroups(NSUserDefaults *store, NSArray *stock) {
             if (!entry[SGRNavbarURI]) [missing addObject:entry[SGRNavbarID]];
         [missing minusSet:[NSSet setWithArray:stock]];
 
-        NSDictionary *aliases = SGStockNavbarAliases(missing, available, SGRNavbarStockPage);
+        NSDictionary *aliases = SGStockNavbarAliases(missing, available, SGStockNavbarPage);
         for (NSMutableArray *group in groups) for (NSUInteger i = 0; i < group.count; i++) {
             NSDictionary *entry = group[i];
             NSString *ident = entry[SGRNavbarID], *current = aliases[ident];
@@ -118,7 +118,7 @@ void SGRSaveNavbarGroups(SGRNavbarGroups *groups) {
 
 NSString *SGRStockTabTitle(NSString *title) {
     if (![title isEqual:@"검색하기"]) return title;
-    NSString *uri = SGRNavbarStockPage(title);
+    NSString *uri = SGStockNavbarPage(title);
     return [uri isEqual:@"spotify:search"] || [uri isEqual:@"spotify:find"] ? @"검색" : title;
 }
 
@@ -167,26 +167,8 @@ NSArray *SGRCurrentNavbarStock(BOOL includeAnonymousSlots) {
     return (includeAnonymousSlots ? sg_stockSlots : sg_stockIDs) ?: SGRNavbarStock();
 }
 
-// Read again from Spotify every launch, so it is not stored. Read and written on the main thread only.
-static NSDictionary<NSString *, NSString *> *sg_stockURIs;
-
-NSDictionary<NSString *, NSString *> *SGRNavbarStockURIs(void) {
-    return sg_stockURIs ?: @{};
-}
-
-NSString *SGRNavbarStockPage(NSString *title) {
-    return title ? SGRNavbarStockURIs()[title] ?: SGStockNavbarPage(title) : nil;
-}
-
 void SGRSetNavbarStockURIs(NSDictionary<NSString *, NSString *> *urisByTitle) {
-    NSDictionary<NSString *, NSString *> *uris = [urisByTitle copy] ?: @{};
-    if (!NSThread.isMainThread) {
-        dispatch_async(dispatch_get_main_queue(), ^{ SGRSetNavbarStockURIs(uris); });
-        return;
-    }
-    if ([uris isEqualToDictionary:SGRNavbarStockURIs()]) return;
-    sg_stockURIs = uris;
-    SGRRefreshTabBar();
+    SGSetStockNavbarURIs(urisByTitle, SGRRefreshTabBar);
 }
 
 NSURL *SGRNavbarTabURL(NSString *uri) {

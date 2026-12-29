@@ -299,9 +299,9 @@ static NSData *pageBody(SGLyricsResult *chain, NSData *colours) {
     return SGPBSerialize(@[SGPBBytes(1, SGPBSerialize(lyrics)), SGPBBytes(2, colours ?: defaultColours())]);
 }
 
-// The keeper gets its answer before Spotify waits for the page's words.
-static BOOL selectPage(NSString *track, SGLyricsResult *chain, NSData *spotifyBody) {
-    NSArray<SGKaraokeLine *> *spotifyLines = spotifyBody ? SGKaraokeLinesFromBody(spotifyBody) : nil;
+// The keeper gets its answer before Spotify waits for the page's words. `spotifyLines` are what `spotifyBody` reads as.
+static BOOL selectPage(NSString *track, SGLyricsResult *chain, NSData *spotifyBody, NSArray<SGKaraokeLine *> *spotifyLines) {
+    if (!spotifyLines && spotifyBody) spotifyLines = SGKaraokeLinesFromBody(spotifyBody);
     if (!spotifyLines.count) spotifyLines = nil;
     SGKaraokeTiming spotifyTiming = SGKaraokeLinesTiming(spotifyLines);
     BOOL pinned = chain.picked || [chain.recordID isEqual:SGLyricsPinnedID(track)];
@@ -321,7 +321,18 @@ static BOOL selectPage(NSString *track, SGLyricsResult *chain, NSData *spotifyBo
 }
 
 static NSData *decide(NSString *track, SGLyricsResult *chain, NSData *spotifyBody, BOOL donor, NSData *colours) {
-    return selectPage(track, chain, spotifyBody) ? pageBody(chain, colours) : nil;
+    return selectPage(track, chain, spotifyBody, nil) ? pageBody(chain, colours) : nil;
+}
+
+// Main queue. The mod's own views get Spotify's timed lines as its reply comes and not once the sources have said:
+// they can change lines at any time, where Spotify's page reads its text once and is held for it.
+static void showAtOnce(NSString *track, NSArray<SGKaraokeLine *> *spotifyLines) {
+    if (SGKaraokeLinesTiming(spotifyLines) == SGKaraokeTimingNone || SGLyricsKeptAnswer(track) ||
+        SGKaraokeReadingOffline(track) || SGLyricsPinnedID(track) || SGLyricsChosenSource(track) ||
+        SGKaraokeLinesTiming(SGKaraokeLinesForTrack(track)) != SGKaraokeTimingNone) return;
+    SGLyricsSetCredit(track, @"Spotify");
+    SGKaraokeKeepLines(track, spotifyLines);
+    SGLog(@"lyrics: the lyrics view gets Spotify's own lines of %@ at once", track);
 }
 
 #pragma mark - the card list
@@ -616,15 +627,14 @@ static BOOL forwardsData(NSURLSessionTask *task, NSData *data) {
     }
 }
 
-// Main queue.
-static void finishSpotify(id delegate, NSURLSession *session, NSURLSessionDataTask *task, SGLyricsTaskState *state,
-                          NSData *body, NSError *error, SGForwardEnd forward) {
+// Main queue. `own` are the body's lines, parsed off the main queue when coming from completed().
+static void finishSpotifyParsed(id delegate, NSURLSession *session, NSURLSessionDataTask *task, SGLyricsTaskState *state,
+                                NSData *body, NSArray<SGKaraokeLine *> *own, NSError *error, SGForwardEnd forward) {
     if (error || !currentChoice(state)) {
         forward(error ?: staleChoiceError());
         return;
     }
     BOOL json = isJSON(body);
-    NSArray *own = SGKaraokeLinesFromBody(body);
     if (json || !SGLyricsMayStartRequest()) {
         if (json || SGKaraokeLinesTiming(own) != SGKaraokeTimingNone) SGKaraokeKeepSpotifyLines(state.track, own);
         give(delegate, session, task, state, body);
@@ -645,7 +655,7 @@ static void finishSpotify(id delegate, NSURLSession *session, NSURLSessionDataTa
             if (retired) {
                 if (SGKaraokeLinesTiming(own) != SGKaraokeTimingNone) SGKaraokeKeepSpotifyLines(state.track, own);
             }
-            BOOL replace = !retired && selectPage(state.track, chain, body);
+            BOOL replace = !retired && selectPage(state.track, chain, body, own ?: @[]);
             whenWordsAreIn(state, replace ? chain : nil, ^(SGLyricsResult *ready) {
                 if (!currentChoice(state)) { forward(staleChoiceError()); return; }
                 give(delegate, session, task, state, ready ? pageBody(ready, coloursIn(body)) : body);
@@ -654,6 +664,10 @@ static void finishSpotify(id delegate, NSURLSession *session, NSURLSessionDataTa
         });
         static const NSTimeInterval timedPageWaitSeconds = 3;
         if (SGKaraokeLinesTiming(own) == SGKaraokeTimingNone) return;
+        // Let admitLyrics run before showing Spotify's timed lines.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (pendingEnd && currentChoice(state)) showAtOnce(state.track, own);
+        });
         NSTimeInterval left = timedPageWaitSeconds - (NSProcessInfo.processInfo.systemUptime - state.receivedAt);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0, left) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (!pendingEnd || !currentChoice(state) || SGLyricsPinnedID(state.track) || SGLyricsChosenSource(state.track)) return;
@@ -663,6 +677,12 @@ static void finishSpotify(id delegate, NSURLSession *session, NSURLSessionDataTa
             forward(nil);
         });
     });
+}
+
+// Entry point for host harnesses that slice LyricsHook.x without going through completed()'s off-main parse.
+__attribute__((unused)) static void finishSpotify(id delegate, NSURLSession *session, NSURLSessionDataTask *task, SGLyricsTaskState *state,
+                          NSData *body, NSError *error, SGForwardEnd forward) {
+    finishSpotifyParsed(delegate, session, task, state, body, error ? nil : SGKaraokeLinesFromBody(body), error, forward);
 }
 
 // Main queue.
@@ -716,8 +736,9 @@ static void completed(id delegate, NSURLSession *session, NSURLSessionTask *task
         if (!error) give(delegate, session, dataTask, state, amendedCardList(body, state.track));
         forward(error);
     } else if (state.kind == SGLyricsTaskSpotify) {
+        NSArray<SGKaraokeLine *> *own = error ? nil : SGKaraokeLinesFromBody(body);
         dispatch_async(dispatch_get_main_queue(), ^{
-            finishSpotify(delegate, session, dataTask, state, body, error, forward);
+            finishSpotifyParsed(delegate, session, dataTask, state, body, own, error, forward);
         });
     } else if (held) {
         if (pending) pending(NSURLSessionResponseCancel);

@@ -373,3 +373,9 @@ void SGViewSetRedactsDiagnosticText(UIView *view, BOOL redact) {
 BOOL SGViewRedactsDiagnosticText(UIView *view) {
     return view ? [objc_getAssociatedObject(view, &kRedactsDiagnosticTextKey) boolValue] : NO;
 }
+
+void SGKeepInFront(UIView *parent, NSArray<UIView *> *views) {
+    NSArray<UIView *> *now = parent.subviews;
+    if (now.count >= views.count && [[now subarrayWithRange:NSMakeRange(now.count - views.count, views.count)] isEqualToArray:views]) return;
+    for (UIView *view in views) [parent bringSubviewToFront:view];
+}

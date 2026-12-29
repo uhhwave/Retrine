@@ -680,6 +680,10 @@
 "radio.wait" = "正在暫停 Spotify…";
 
 "radio.world" = "世界音樂";
+"search.top_card.add" = "加入";
+"search.top_card.pause" = "暫停";
+"search.top_card.play" = "播放";
+"search.top_card.saved" = "已儲存";
 
 "settings.addtab.action.use_link" = "使用連結";
 "settings.addtab.add_tab.title" = "新增分頁";
@@ -822,7 +826,7 @@
 
 "settings.api_keys.add" = "新增金鑰";
 "settings.api_keys.keywords" = "歌詞 翻譯 AI Gemini Claude OpenAI DeepL Spicy Lyrics Deezer";
-"settings.api_keys.lyrics_note" = "請在「Mod 設定」的「API 金鑰」中設定翻譯金鑰和模型。";
+"settings.api_keys.lyrics_note" = "「在 iPhone 上翻譯」和 Apple Intelligence 不需要金鑰。其他所有翻譯器都使用你在「Mod 設定」的「API 金鑰」中設定的個人金鑰。";
 "settings.api_keys.provider_key" = "%@ API 金鑰";
 "settings.api_keys.saved" = "金鑰已儲存";
 "settings.api_keys.timeout" = "AI 或翻譯服務最長可以用多久來回應。";
@@ -890,12 +894,28 @@
 "settings.appearance.legacy_glass.subtitle" = "在此 iOS 版本上近似實現液態玻璃效果。關閉後使用深色模糊。";
 "settings.appearance.legacy_glass.title" = "舊版 Liquid Glass";
 "settings.appearance.legacy_glass.unavailable" = "此裝置不支援，按鈕將改用深色模糊。";
+"settings.appearance.motion.footer" = "「減少動態效果」會停止所有這些效果。";
 "settings.appearance.motion.header" = "動態效果與觸感";
+"settings.appearance.motion.low_power.info" = "它們會像未開啟低耗電模式時一樣移動。動態封面和動態背景仍會保持靜止。";
+"settings.appearance.motion.low_power.keywords" = "省電模式 低耗電 動畫 下載 長標題";
+"settings.appearance.motion.low_power.subtitle" = "長標題、彩虹光暈和等待中的下載項目。會消耗更多電量";
+"settings.appearance.motion.low_power.subtitle_native" = "長標題和彩虹光暈。會消耗更多電量";
+"settings.appearance.motion.low_power.title" = "在低耗電模式下保持動態效果";
+"settings.appearance.motion.rainbow.keywords" = "重新設計的介面 光暈 動畫 顏色 電量";
+"settings.appearance.motion.rainbow.subtitle" = "圍繞「重新設計的介面」開關。顯示時會消耗更多電量";
+"settings.appearance.motion.rainbow.title" = "讓彩虹光暈持續旋轉";
 "settings.appearance.motion.reduced" = "減少";
 "settings.appearance.motion.snappy" = "快速";
 "settings.appearance.motion.standard" = "標準";
 "settings.appearance.motion.subtitle" = "開啟「減弱動態效果」或「低電量模式」時，動畫始終會受到限制。";
 "settings.appearance.motion.title" = "動態效果";
+"settings.appearance.motion.titles.info" = "關閉此選項時，過長的標題會捲動兩次然後停止。歌曲暫停時會保持靜止。";
+"settings.appearance.motion.titles.info_native" = "關閉此選項時，過長的標題會捲動兩次然後停止。";
+"settings.appearance.motion.titles.keywords" = "跑馬燈 歌名 藝人名稱 捲動文字 迷你播放器 電量";
+"settings.appearance.motion.titles.subtitle" = "反覆捲動，即使歌曲暫停時也是如此。會消耗更多電量";
+"settings.appearance.motion.titles.subtitle_native" = "在卡拉 OK 卡片上反覆捲動。會消耗更多電量";
+"settings.appearance.motion.titles.title" = "讓長標題持續捲動";
+"settings.appearance.motion_controls.header" = "動態效果";
 "settings.appearance.native.note" = "兒童不宜標記會立即生效。部分顏色和版面配置更改需要重新啟動 Spotify。";
 "settings.appearance.page_zoom.subtitle" = "專輯和播放清單會從你輕點的封面放大，返回時再縮回。重新啟動後生效";
 "settings.appearance.page_zoom.title" = "從封面開啟頁面";
@@ -941,6 +961,7 @@
 
 "settings.appicon.choice.default" = "預設";
 "settings.appicon.edit" = "編輯";
+"settings.appicon.error.alert.message" = "iOS 未允許 Spotify 更改圖示。請從主畫面開啟 Spotify，然後再試一次。";
 "settings.appicon.error.alert.title" = "圖示未更改";
 "settings.appicon.find" = "搜尋圖示";
 "settings.appicon.group.anniversary" = "20 週年";
@@ -1249,6 +1270,7 @@
 "settings.audioeffects.graphiceq.subtitle" = "任意曲線，例如 AutoEq 的校正";
 "settings.audioeffects.graphiceq.text.a11y" = "圖形等化器";
 "settings.audioeffects.graphiceq.title" = "圖形等化器";
+"settings.audioeffects.headphones.applyerror.retry" = "請再試一次，或選擇其他耳機。";
 "settings.audioeffects.headphones.applyerror.title" = "無法套用 %@";
 "settings.audioeffects.headphones.applying.a11y" = "正在套用";
 "settings.audioeffects.headphones.applying.value" = "正在套用";
@@ -1276,12 +1298,15 @@
 "settings.audioeffects.impulseresponse.title" = "脈衝響應";
 "settings.audioeffects.intro" = "更改立即生效。";
 "settings.audioeffects.library.ddcfiles.title" = "DDC 檔案";
+"settings.audioeffects.library.deleteerror.message" = "請再試一次，或在「檔案」App 中的 Spotify 資料夾內刪除。";
 "settings.audioeffects.library.deleteerror.title" = "無法刪除檔案";
 "settings.audioeffects.library.error.ddc" = "%@ 不是 DDC 檔案";
 "settings.audioeffects.library.error.file" = "檔案";
 "settings.audioeffects.library.error.impulse" = "%@ 不是脈衝響應";
 "settings.audioeffects.library.error.liveprog" = "%@ 不是 Liveprog 指令碼";
-"settings.audioeffects.library.error.read" = "無法讀取 %@";
+"settings.audioeffects.library.error.pick_another" = "請選擇其他檔案。";
+"settings.audioeffects.library.error.read" = "無法讀取 %@。請將其下載到此 iPhone，然後重新選擇。";
+"settings.audioeffects.library.error.save" = "無法儲存 %@。請釋放此裝置的儲存空間後再試一次。";
 "settings.audioeffects.library.extensions.format" = "%@ 或 %@";
 "settings.audioeffects.library.footer" = "選擇檔案後立即使用。向左滑動檔案可刪除。";
 "settings.audioeffects.library.import.subtitle" = "來自「檔案」App 的 %@ 檔案";
@@ -1378,9 +1403,21 @@
 "settings.audioeffects.stereowidening.subtitle" = "更寬或更窄的立體聲聲場";
 "settings.audioeffects.stereowidening.title" = "立體聲展寬";
 "settings.audioeffects.title" = "音訊效果";
+"settings.audioeffects.tracks.add" = "新增類型規則…";
+"settings.audioeffects.tracks.auto" = "自動切換";
+"settings.audioeffects.tracks.choose" = "選擇預設";
+"settings.audioeffects.tracks.custom" = "使用自訂標籤";
+"settings.audioeffects.tracks.failed" = "無法儲存此規則。請檢查預設名稱或移除舊規則。";
+"settings.audioeffects.tracks.footer" = "曲目預設優先於類型規則，其次是輸出預設，最後是目前設定。類型會在可用時進行比對。預設結束後，除非你變更了設定，否則會恢復先前的設定。";
+"settings.audioeffects.tracks.genres" = "類型規則";
+"settings.audioeffects.tracks.invalid" = "請輸入一個類型標籤，最多 80 個字元。";
+"settings.audioeffects.tracks.saved" = "曲目預設";
+"settings.audioeffects.tracks.tag" = "自訂類型標籤";
+"settings.audioeffects.tracks.title" = "依曲目預設";
 "settings.audioeffects.unit.db" = " dB";
 "settings.audioeffects.unit.ms" = " 毫秒";
 "settings.audioeffects.unit.s" = " 秒";
+"settings.audioeffects.unit.seconds" = "%@ 秒";
 "settings.audioeffects.viperddc.subtitle" = "耳機校正檔案";
 "settings.audioeffects.viperddc.title" = "ViPER DDC";
 "settings.audioeffects.width.title" = "寬度";
@@ -1552,6 +1589,7 @@
 "settings.dj.request_note" = "根據你的喜好向 DJ 請求一組新混音。請求以英文傳送。";
 "settings.dj.retrine.a_few_sets_for_christmas_and_halloween_close_to_the_day_automatic_waits_until_you_play_or_ask_for_such_songs" = "臨近聖誕節和萬聖節時播放幾組節日歌曲。「自動」會等到你播放或點播這類歌曲後才開始。";
 "settings.dj.retrine.add_an_artist" = "新增藝人";
+"settings.dj.retrine.add_an_artist.alert_title" = "新增藝人";
 "settings.dj.retrine.added_to_the_queue" = "已新增到播放佇列";
 "settings.dj.retrine.allowance" = "輸入每日額度，或留空以將剩餘額度平均分配到下次續期。";
 "settings.dj.retrine.an_ai_can_put_each_introduction_in_new_words_if_you_choose_one_with_your_own_key_it_gets_the_song_the_artist_and_why_they_were_picked" = "AI 可以用新的說法來介紹每組歌。如果你選擇使用自己金鑰的 AI，它會收到歌曲、藝人和選歌理由。";
@@ -1567,6 +1605,7 @@
 "settings.dj.retrine.brain_detail" = "用於點歌請求和 AI 草稿。自動模式會在可用時使用 Apple Intelligence，否則使用本機搜尋。雲服務會透過你的 API 金鑰接收請求。";
 "settings.dj.retrine.brain_unavailable" = "Apple Intelligence 無法使用。本機搜尋和聆聽紀錄仍可正常使用。";
 "settings.dj.retrine.calm_songs" = "平靜的歌曲";
+"settings.dj.retrine.check_connection" = "請檢查你的網路連線，然後再試一次。";
 "settings.dj.retrine.choose_folder" = "選擇備份資料夾";
 "settings.dj.retrine.choose_voice" = "選擇語音";
 "settings.dj.retrine.christmas" = "聖誕";
@@ -1594,6 +1633,7 @@
 "settings.dj.retrine.finding_out_what_you_re_in_the_mood_for" = "正在了解你現在想聽什麼";
 "settings.dj.retrine.footer" = "Retrine DJ 在 Spotify 的 DJ 介面中分組播放歌曲，每組幾首。各組歌曲在你熟悉的歌、新歌、你的合輯和排行榜之間輪換，並優先選擇你較少略過的合輯。它在音樂庫中有一行，播放器中的 DJ 按鈕可以開始下一組或接受點歌。你可以點藝人、歌曲、心情、曲風或年代，也可以要與某首歌相似的歌，或說明不想聽哪位藝人。輕點播放器頂部的 DJ，可以多聽或少聽這樣的歌，或回到上一組。在支援 Apple 智能的 iPhone 上，手機會自行理解你的意思。也可以讓 AI 選歌：它會透過「API 金鑰」中你自己的金鑰收到你點歌時說的話。它使用 iPhone 內建的聲音。如需更好的聲音，請開啟「設定」App，依次進入「無障礙」、「閱讀與朗讀」或「朗讀內容」、「聲音」，下載此語言的最佳化音質或高音質聲音。";
 "settings.dj.retrine.forget_everything" = "全部忘記";
+"settings.dj.retrine.forget_everything.action" = "全部忘記";
 "settings.dj.retrine.forget_everything_confirm" = "全部忘記？";
 "settings.dj.retrine.forget_this" = "忘記這項";
 "settings.dj.retrine.from_your_liked_songs" = "來自你「已按讚的歌曲」";
@@ -1651,6 +1691,7 @@
 "settings.dj.retrine.need_music" = "請先播放一首歌曲以取得推薦。";
 "settings.dj.retrine.new_music" = "新音樂";
 "settings.dj.retrine.no_answer" = "Spotify 沒有回應";
+"settings.dj.retrine.no_answer_retry" = "Spotify 沒有回應。請再試一次。";
 "settings.dj.retrine.no_artist" = "沒有名為「%@」的藝人";
 "settings.dj.retrine.no_holiday_music" = "不要節日音樂";
 "settings.dj.retrine.no_more" = "沒有其他與「%@」相符的歌曲";
@@ -1704,7 +1745,7 @@
 "settings.dj.retrine.songs_without_words" = "沒有歌詞的歌曲";
 "settings.dj.retrine.songs_you_used_to_play_a_lot" = "你以前常聽的歌";
 "settings.dj.retrine.songs_you_ve_heard_before" = "你聽過的歌";
-"settings.dj.retrine.spotify_did_not_make_the_playlist" = "Spotify 沒有建立播放清單";
+"settings.dj.retrine.spotify_did_not_make_the_playlist" = "Spotify 沒有建立播放清單。請再試一次。";
 "settings.dj.retrine.spotify_is_not_playing_this_song_right_now" = "Spotify 現在沒有播放這首歌";
 "settings.dj.retrine.start" = "啟動 Retrine DJ";
 "settings.dj.retrine.start_near_the_singing" = "從接近人聲處開始";
@@ -1763,6 +1804,7 @@
 "settings.dj.retrine.your_daylist" = "你的 daylist";
 "settings.dj.retrine.your_mixes" = "你的合輯";
 "settings.dj.retrine.your_name" = "你的名字";
+"settings.dj.retrine.your_name.alert_title" = "你的名字";
 "settings.dj.section" = "DJ";
 "settings.dj.skip" = "跳到下一個 DJ 段落";
 "settings.dj.skip_note" = "不傳送請求，直接開始下一段。";
@@ -1913,6 +1955,7 @@
 "settings.environment.app_changes.message" = "Retrine 的部分功能需要只有 IPA 建置才會做的 App 修改。缺少這些修改時：%@。請建置包含 Retrine 的 IPA，而不是注入 .deb。";
 "settings.environment.app_changes.title" = "安裝時缺少 Retrine 的 App 修改";
 "settings.environment.current_version.subtitle" = "這是 %@。輕點了解其作用";
+"settings.environment.eevee.alert.title" = "同時注入了 EeveeSpotify";
 "settings.environment.eevee.message" = "Retrine 已能封鎖廣告並提供歌詞，而 EeveeSpotify 會修改 Spotify 的相同部分。兩者並存時，Spotify 可能在啟動時無回應或顯示錯誤的歌詞。請在不含 EeveeSpotify 的情況下重新簽名 Spotify。";
 "settings.environment.eevee.title" = "EeveeSpotify 也已注入";
 "settings.environment.fallback.message" = "Spotify 在 iOS %@ 上未能啟動重新設計的介面，因此已切回原生介面，重新設計介面已關閉。可在 Mod 設定中重新開啟。";
@@ -2012,6 +2055,7 @@
 "settings.gestures.enable.subtitle" = "輕點格子進行設定";
 "settings.gestures.enable.title" = "輕點播放器兩下";
 "settings.gestures.footer.note" = "Spotify 自己的按鈕保留其點按功能。";
+"settings.gestures.grid.cell_accessibility" = "第 %ld 列，第 %ld 欄";
 "settings.gestures.hold.edge" = "按住邊緣以更改速度";
 "settings.gestures.hold.subtitle" = "封面任意一側，按住直到放開";
 "settings.gestures.hold_announcement.format" = "以 %g 倍速播放";
@@ -2127,6 +2171,10 @@
 "settings.home.following" = "正在追蹤";
 "settings.home.following_button.subtitle" = "使用首頁篩選器旁的按鈕在「正在追蹤」和「全部」之間切換";
 "settings.home.following_button.title" = "正在追蹤按鈕";
+"settings.home.friday_ring.info" = "關閉此選項時，光環會在你開啟 Spotify 時旋轉一次，並在離開半小時後再次旋轉。";
+"settings.home.friday_ring.keywords" = "新歌報到 光環 膠囊 動畫 電量";
+"settings.home.friday_ring.subtitle" = "在「新歌報到」時圍繞頂部膠囊旋轉。會消耗更多電量";
+"settings.home.friday_ring.title" = "讓週五光環持續旋轉";
 "settings.home.gradient.color.title" = "顏色";
 "settings.home.gradient.header" = "漸層";
 "settings.home.gradient.height.medium" = "中";
@@ -2244,6 +2292,10 @@
 "settings.karaoke.error.abandoned" = "上次載入仍在佔用記憶體。%@請重新啟動 Spotify 以載入人聲模型。";
 "settings.karaoke.error.available" = "可用記憶體：%.2f GB。";
 "settings.karaoke.error.format_not_stereo" = "Spotify 的音訊格式不受卡拉 OK 支援，因此歌曲將原樣播放。";
+"settings.karaoke.error.instruments_insufficient" = "樂器模型需要 %.1f GB 記憶體。%@";
+"settings.karaoke.error.instruments_load" = "無法載入樂器模型：%@";
+"settings.karaoke.error.instruments_memory" = "無法為樂器模型配置記憶體。";
+"settings.karaoke.error.instruments_timeout" = "未能在 %.0f 秒內載入樂器模型，已停止載入。";
 "settings.karaoke.error.insufficient" = "人聲模型需要 %.1f GB 記憶體。%@重新啟動 Spotify 或許能釋放一些記憶體。";
 "settings.karaoke.error.load" = "無法載入人聲模型：%@";
 "settings.karaoke.error.model_memory" = "無法為人聲模型分配記憶體。";
@@ -2318,6 +2370,8 @@
 "settings.karaoke.note.download_waiting_wifi" = "人聲模型的下載會等待 Wi-Fi，因為 %@ 對行動數據方案來說很大；一旦 iPhone 連上 Wi-Fi，就會從 %.0f%% 繼續。卡拉 OK 頁面中的「人聲模型」一項可讓其使用行動網路。";
 "settings.karaoke.note.elsewhere" = "Spotify 正在播放，但此 iPhone 已連續 3 秒未播放任何內容（正在其他裝置上播放），而卡拉 OK 只對 iPhone 自身播放的內容生效。歌曲在此播放後即會開始。";
 "settings.karaoke.note.error_toggle_hint" = " 將卡拉 OK 關閉後再開啟，然後重試。";
+"settings.karaoke.note.instruments_failed_suffix" = " 仍可調整人聲，鼓、貝斯和其他樂器則維持原錄音的效果。若要重試，請關閉卡拉 OK 再重新開啟。";
+"settings.karaoke.note.instruments_loading" = "正在同時載入樂器模型和人聲模型。再過幾秒，就能聽到調整鼓、貝斯和其他樂器音量與位置後的效果。";
 "settings.karaoke.note.loads_on_open" = "人聲模型會在 Spotify 開啟後載入。";
 "settings.karaoke.note.low_memory_cpu" = "剩餘記憶體不足以執行神經網路引擎版本，因此卡拉 OK 僅使用 CPU。";
 "settings.karaoke.note.neural_engine_failed" = "人聲模型的神經網路引擎副本%@，因此在再次開啟 Spotify 前，卡拉 OK 在 CPU 上執行。";
@@ -2685,6 +2739,7 @@
 "settings.lockscreen.translations.title" = "翻譯";
 
 "settings.look.areas" = "用於首頁、音樂庫、分頁列和迷你播放器";
+"settings.look.areas.below26" = "用於首頁、音樂庫和迷你播放器";
 "settings.look.bubbles" = "氣泡";
 "settings.look.day" = "光澤·白天";
 "settings.look.night" = "光澤·夜晚";
@@ -3134,6 +3189,8 @@
 "settings.lyricstools.menu.translating" = "正在翻譯";
 "settings.lyricstools.menu.translation.hide" = "隱藏翻譯";
 "settings.lyricstools.menu.translation.remove" = "移除翻譯";
+"settings.lyricstools.menu.translation.remove.confirm.message" = "下次要求翻譯時會重新翻譯這首歌曲。";
+"settings.lyricstools.menu.translation.remove.confirm.title" = "要移除此翻譯嗎？";
 "settings.lyricstools.menu.translation.remove.subtitle" = "僅此歌曲";
 "settings.lyricstools.menu.translation.scope" = "適用於所有歌曲";
 "settings.lyricstools.menu.translation.show" = "顯示翻譯";
@@ -3212,6 +3269,42 @@
 "settings.main.optimized.detail" = "裝置發熱或開啟低電量模式時減少視覺效果。音樂播放和歌詞同步不受影響。";
 "settings.main.optimized.title" = "最佳化模式";
 "settings.main.outside.header" = "Spotify 之外與裝置";
+"webremote.title" = "網頁遙控器";
+"settings.tabbar.preset.music_recognition" = "音樂辨識";
+"recognition.now" = "立即辨識歌曲";
+"recognition.engine" = "辨識引擎";
+"recognition.key" = "AudD API 金鑰";
+"recognition.consent" = "儲存金鑰即表示允許在選擇 AudD 或自動模式下無法使用 ShazamKit 時，將一小段音訊傳送給 AudD。移除金鑰即可停止分享。";
+"recognition.forget" = "AudD API 金鑰也會一併刪除。";
+"recognition.lyrics" = "自動顯示即時歌詞";
+"recognition.pause" = "聆聽辨識時暫停 Spotify 播放";
+"recognition.history" = "最近辨識的歌曲";
+"recognition.clear" = "清除記錄";
+"recognition.matching" = "正在辨識歌曲…";
+"recognition.denied" = "請在「設定」中允許取用麥克風，以便辨識歌曲。";
+"recognition.offline" = "目前離線。請連上網際網路後再試一次。";
+"recognition.unavailable" = "無法使用服務。請在「音樂辨識」設定中新增或檢查 AudD 金鑰，或在 Spotify 中搜尋。";
+"recognition.miss" = "找不到相符的歌曲。請靠近音樂來源後再試一次。";
+"recognition.error" = "無法辨識歌曲。請再試一次。";
+"recognition.search" = "在 Spotify 中搜尋";
+"recognition.open" = "在 Spotify 中開啟";
+"recognition.again" = "再次辨識";
+"webremote.keywords" = "瀏覽器 區域網路 LAN Wi-Fi 播放 佇列 同步歌詞 密碼";
+"webremote.url" = "區域網路位址";
+"webremote.key_error" = "無法使用鑰匙圈";
+"webremote.no_wifi" = "請連接 Wi-Fi 或乙太網路";
+"webremote.failed" = "無法監聽連接埠（錯誤 %d）";
+"webremote.starting" = "正在啟動…";
+"webremote.copied" = "已複製到剪貼板";
+"webremote.security" = "安全性";
+"webremote.require" = "需要密碼";
+"webremote.show" = "顯示或複製密碼";
+"webremote.set" = "設定密碼";
+"webremote.length" = "4–128 個字元";
+"webremote.regenerate" = "產生新密碼";
+"webremote.network" = "網路";
+"webremote.footer" = "請在同一個受信任的區域網路中開啟此位址。HTTP 未加密。關閉密碼後，網路中的任何人都能控制播放。App 進入背景時遙控器會暫停，返回時自動恢復。";
+"webremote.clear" = "網頁遙控器將關閉，其密碼也會刪除。";
 "settings.main.pip.title" = "子母畫面";
 "settings.main.player.title" = "播放器";
 "settings.main.premium_ads_privacy.title" = "Premium、廣告和隱私權";
@@ -3232,6 +3325,7 @@
 "settings.mod.backup.import_confirm.alert.message" = "你的設定將被檔案中的設定替換，該檔案由版本 %@ 匯出。檔案中沒有的項將還原為預設，但音訊預設除外：檔案中的預設會被新增，同名預設會被替換，你原有的其他預設會保留。Spotify 會重新啟動。";
 "settings.mod.backup.import_confirm.alert.title" = "匯入設定？";
 "settings.mod.backup.invalid_file.alert.message" = "請選擇由「匯出設定」生成的檔案。";
+"settings.mod.backup.too_large" = "備份檔案超過了 5 MiB 的匯入限制。";
 "settings.mod.backup.invalid_file.alert.title" = "不是設定檔案";
 "settings.mod.capture.copy" = "複製摘要";
 "settings.mod.capture.issue" = "在 GitHub 上建立議題";
@@ -3257,6 +3351,7 @@
 "settings.mod.language.chinese_traditional" = "繁體中文";
 "settings.mod.language.czech" = "Čeština";
 "settings.mod.language.english" = "English";
+"settings.mod.language.german" = "Deutsch";
 "settings.mod.language.italian" = "Italiano";
 "settings.mod.language.korean" = "한국어";
 "settings.mod.language.polish" = "Polski";
@@ -3288,6 +3383,7 @@
 "settings.mod.reset.alert.message" = "所有開關和歌詞來源都會關閉，旗標覆寫和分頁列版面配置會被清除，Spotify 會還原原樣重新啟動，在你重新啟用前 Mod 不會做任何事。由 AutoMix 和 Lossless 更改的 Spotify 設定會還原。";
 "settings.mod.reset.alert.title" = "重設所有設定？";
 "settings.mod.reset.title" = "重設所有設定";
+"settings.mod.share_diagnostics.alert.title" = "分享診斷資料";
 "settings.mod.share_diagnostics.subtitle" = "用於提交錯誤回報：版本、廣告數量、本次啟動的記錄檔和 Spotify 的設定。可能會顯示歌曲名稱。";
 "settings.mod.share_diagnostics.title" = "分享診斷資訊";
 "settings.mod.spotify_version.likely_works" = "，可能可用";
@@ -3348,6 +3444,8 @@
 
 "settings.nowplayingbar.animated_cover.subtitle" = "每張專輯播放一次。會將藝人和專輯名稱傳送至 Apple Music，並可能使用行動數據。僅限本機的動畫優先。";
 "settings.nowplayingbar.animated_cover.title" = "迷你播放器動態封面";
+"settings.nowplayingbar.apple_tabbar.subtitle" = "由 iOS 繪製並縮小分頁列，而非 Retrine";
+"settings.nowplayingbar.apple_tabbar.title" = "Apple 分頁列";
 "settings.nowplayingbar.artists.all" = "全部";
 "settings.nowplayingbar.artists.main" = "主藝人";
 "settings.nowplayingbar.artists.none" = "無";
@@ -3401,6 +3499,7 @@
 "settings.onboarding.report_bug" = "回報問題";
 "settings.onboarding.restart" = "重新啟動 Spotify";
 "settings.onboarding.settings_hint" = "長按「首頁」開啟設定。";
+"settings.onboarding.skip" = "略過";
 "settings.onboarding.split_tabs.title" = "整理你的分頁";
 "settings.onboarding.sponsorblock.podcasts" = "將五位數的單集雜湊前綴和所選類別傳送至 %@。可在「介面 › Podcast › SponsorBlock」中更改伺服器和類別。";
 "settings.onboarding.sponsorblock.subtitle" = "略過由聽眾標記的Podcast片段。點「還原」則改為播放該片段。";
@@ -4252,6 +4351,9 @@
 "settings.plan_label.color.title" = "文字顏色";
 "settings.plan_label.custom.footer" = "背景只改變側邊抽屜裡的方案徽章。使用自訂背景且文字顏色為「預設」時，徽章會用黑字或白字保證對比度。";
 "settings.plan_label.custom.header" = "自訂外觀";
+"settings.plan_label.disable_tap.keywords" = "你的方案 側邊欄 選單 停用 點按 點擊 輕觸";
+"settings.plan_label.disable_tap.subtitle" = "點按側邊欄中的「你的方案」時不會開啟頁面。";
+"settings.plan_label.disable_tap.title" = "停用「你的方案」點按操作";
 "settings.plan_label.display.header" = "顯示";
 "settings.plan_label.intro" = "改變方案名稱在帳號設定和側邊抽屜裡的顯示方式。你的 Spotify 訂閱和功能不變。";
 "settings.plan_label.mode.custom" = "自訂";
@@ -4259,7 +4361,7 @@
 "settings.plan_label.mode.hidden" = "已隱藏";
 "settings.plan_label.mode.title" = "模式";
 "settings.plan_label.reset_color.title" = "顏色還原為預設";
-"settings.plan_label.subtitle" = "自訂或隱藏帳號設定和側邊抽屜裡的方案名稱";
+"settings.plan_label.subtitle" = "自訂或隱藏方案名稱，或停用側邊欄中方案的點按操作";
 "settings.plan_label.text.alert.message" = "輸入方案標籤的自訂文字，留空則保留 Spotify 原文。";
 "settings.plan_label.text.alert.title" = "標籤文字";
 "settings.plan_label.text.placeholder" = "例如 Spotify Premium";
@@ -4424,7 +4526,7 @@
 "settings.player.landscape.right" = "右側";
 "settings.player.landscape.rotate" = "橫向按鈕";
 "settings.player.landscape.rotate.keywords" = "展開 全螢幕 旋轉 歌詞";
-"settings.player.landscape.rotate.subtitle" = "位於歌詞選項旁。隱藏此按鈕不會影響自動旋轉。";
+"settings.player.landscape.rotate.subtitle" = "在歌詞畫面和橫向播放器中顯示。隱藏此按鈕不會影響自動旋轉。";
 "settings.player.landscape.side" = "並排模式下的封面位置";
 "settings.player.landscape.split" = "並排";
 "settings.player.landscape.tap" = "僅在輕點時隱藏控制項";
@@ -4449,6 +4551,7 @@
 "settings.player.lyric_line.size_19" = "19 pt";
 "settings.player.lyric_line.subtitle" = "精簡模式在進度列上方顯示一行歌詞。較大尺寸會在封面下方顯示歌詞。輕點歌詞行即可開啟完整歌詞。";
 "settings.player.lyric_line.title" = "歌詞行";
+"settings.player.lyrics.looking" = "正在搜尋歌詞";
 "settings.player.lyrics.thumb_a11y" = "顯示播放器";
 "settings.player.lyrics_line.choice.original" = "原始";
 "settings.player.lyrics_line.choice.translation" = "翻譯";
@@ -4479,6 +4582,9 @@
 "settings.player.photo.choose" = "選取照片";
 "settings.player.picture_in_picture.subtitle" = "離開 Spotify 時在小視窗中繼續播放 Spotify 影片。從下一個影片開始生效。";
 "settings.player.picture_in_picture.title" = "子母畫面";
+"settings.player.pitch.original" = "原調";
+"settings.player.pitch.semitone" = "半音";
+"settings.player.pitch.semitones" = "半音";
 "settings.player.play_next_menu.title" = "快顯選單中的「下一首播放」";
 "settings.player.player_screen.header" = "播放器畫面";
 "settings.player.preview.a11y" = "播放器預覽";
@@ -4533,6 +4639,7 @@
 "settings.player.remember_speed.keywords" = "播放 速率 節奏 半音 保持 滑桿";
 "settings.player.remember_speed.subtitle" = "Spotify 再次開啟時還原上次的滑桿值。";
 "settings.player.remember_speed.title" = "記住速度和音高";
+"settings.player.reverb.format" = "殘響 %.0f%%";
 "settings.player.rolling_digits.subtitle" = "進度條下方變化的數字會捲動切換。";
 "settings.player.rolling_digits.title" = "捲動時間數字";
 "settings.player.sheet_style.title" = "面板式播放器";
@@ -4540,7 +4647,11 @@
 "settings.player.skip_animation.subtitle" = "滑動封面時，歌名會跟隨手指移動。";
 "settings.player.skip_animation.title" = "切換歌曲動畫";
 "settings.player.sleep_fade.note" = "在 Labs 中開啟 Spotify 內建淡出時，由 Spotify 控制其自己的計時器。";
+"settings.player.smooth_colors.keywords" = "背景 顏色 影格率 流暢 電量";
+"settings.player.smooth_colors.subtitle" = "背景顏色的流動更流暢。會消耗更多電量";
+"settings.player.smooth_colors.title" = "更流暢的色彩動態";
 "settings.player.song_card.menu" = "分享歌曲卡片";
+"settings.player.sound.normal" = "正常";
 "settings.player.sound_menu" = "速度、音高與殘響";
 "settings.player.style.handheld" = "掌上機";
 "settings.player.style.print" = "印刷";
@@ -4785,7 +4896,7 @@
 "settings.search_tab.spotify_codes.subtitle" = "頭像旁的 Spotify 掃描相機，用於掃描 Spotify Code";
 "settings.search_tab.spotify_codes.title" = "Spotify 碼";
 "settings.search_tab.title" = "搜尋";
-"settings.search_tab.top_card.subtitle" = "第一個搜尋結果以卡片形式突出顯示";
+"settings.search_tab.top_card.subtitle" = "第一個搜尋結果會以大卡片顯示，並附有「播放」按鈕";
 "settings.search_tab.top_card.title" = "首個結果卡片";
 
 "settings.signing.action.copy_bundle_id" = "複製 Bundle ID";
@@ -4798,6 +4909,7 @@
 "settings.signing.signed_until.refreshed.subtitle" = "內嵌描述檔案仍顯示重新整理前的到期日期。請在 SideStore 或 AltStore 中檢視目前到期日期。";
 "settings.signing.signed_until.subtitle" = "截至 %@。在 SideStore 或 AltStore 中重新整理後，此日期可能不會更新。";
 "settings.signing.signed_until.title" = "簽名有效期至";
+"settings.sing.button.accessibility_value" = "%@。人聲音量：%@";
 
 "settings.sing.button.hint" = "降低人聲";
 "settings.sing.button.lasterror_format" = "\n\n上次嘗試失敗：%@";
@@ -5088,6 +5200,11 @@
 "settings.stats.recap.year.not_ready" = "資料還不夠";
 "settings.stats.recap.year.play" = "播放";
 "settings.stats.recap.years.footer" = "一年中有 %lu 天有播放紀錄時才會生成年度回顧。回顧在此手機上根據你的聆聽紀錄生成；分享卡片僅分享該圖片。";
+"settings.stats.recent.empty" = "尚未記錄或匯入任何播放紀錄。";
+"settings.stats.recent.empty_note" = "歌曲播放滿 30 秒，或較短歌曲播放一半後會顯示在這裡。所有資料都只保留在這台手機上。";
+"settings.stats.recent.no_link" = "Spotify 匯出的資料中沒有這首歌的連結，因此無法從這裡播放。請在 Spotify 中搜尋。";
+"settings.stats.recent.off_note" = "目前未開啟記錄。若要新增播放紀錄，請在「聆聽統計」中開啟「記錄播放」。";
+"settings.stats.recent.title" = "最近播放";
 "settings.stats.record.footer" = "歌曲播放滿 30 秒，或較短歌曲播放一半後即計為一次播放。除非你匯出，否則歷史紀錄只儲存在這台手機上。";
 "settings.stats.record.title" = "記錄播放";
 "settings.stats.row.best_streak" = "最長連續記錄";
@@ -5170,6 +5287,7 @@
 "settings.tabbar.preview.a11y" = "分頁列預覽";
 "settings.tabbar.range" = "分頁列上方的漸隱高度";
 "settings.tabbar.reset.alert.message" = "Spotify 內建的分頁都會回到 Spotify 原來的位置，你新增的分頁會被移除，也不再有分開的分頁。";
+"settings.tabbar.reset.alert.title" = "使用 Spotify 的分頁";
 "settings.tabbar.reset.title" = "使用 Spotify 的順序";
 "settings.tabbar.reset_alert.title" = "使用 Spotify 的分頁";
 "settings.tabbar.reset_backdrop" = "重設模糊和漸隱效果";
@@ -5703,6 +5821,7 @@
 "sponsorblock.contribute_note" = "在劇集的播放器 ⋯ 選單中新增 SponsorBlock，並在略過橫幅上新增投票按鈕。你提交的內容是公開的。";
 
 "sponsorblock.delete" = "刪除草稿";
+"sponsorblock.delete.action" = "刪除草稿";
 
 "sponsorblock.delete_confirm" = "刪除草稿？";
 
@@ -5730,7 +5849,7 @@
 
 "sponsorblock.invalid_action" = "該類別不允許此操作";
 
-"sponsorblock.load_error" = "無法載入片段。";
+"sponsorblock.load_error" = "無法載入片段。請檢查網路連線，然後重新開啟此頁面。";
 
 "sponsorblock.mark_end" = "請標記結束";
 
@@ -5753,6 +5872,7 @@
 "sponsorblock.other_note" = "你的私人 ID 屬於 %@。目前伺服器是 %@。該 ID 掌控你提交過的全部內容，請只傳送給你信任的伺服器。";
 
 "sponsorblock.paste" = "使用現有 ID";
+"sponsorblock.paste.alert_title" = "使用現有 ID";
 
 "sponsorblock.paste_note" = "貼上你的 SponsorBlock 私人使用者 ID。請妥善保密。\n伺服器：%@";
 
@@ -6245,4 +6365,142 @@
 "settings.artist.releases.only.subtitle" = "略過 Podcast、推廣內容、合輯以及在藝人頁面上隱藏的發行作品。";
 "settings.artist.releases.only.title" = "在「正在追蹤」中隱藏非發行項目";
 "settings.localfiles.import.open" = "開啟本機檔案";
+"common.share" = "分享";
+"player.audio_quality.menu.cellular" = "行動網路串流音質";
+"player.audio_quality.menu.data_saver" = "已開啟節省數據模式";
+"player.audio_quality.menu.higher_now" = "提高音質會立即生效，降低音質會從下一首歌曲開始生效。已下載的歌曲維持不變。";
+"player.audio_quality.menu.hint" = "開啟選單以進行變更";
+"player.audio_quality.menu.next" = "下一首：%@";
+"player.audio_quality.menu.next_only" = "從下一首歌曲開始生效，除非該歌曲已下載或以更高音質儲存";
+"player.audio_quality.menu.other_device" = "正在其他裝置上播放";
+"player.audio_quality.menu.settings" = "音質設定";
+"player.audio_quality.menu.wifi" = "Wi-Fi 串流音質";
+"player.audio_quality.setting.automatic" = "自動";
+"player.menu.go_to_album" = "前往專輯";
+"player.menu.repeat.context" = "播放清單或專輯";
+"player.menu.repeat.track" = "此歌曲";
+"player.skin.add_to_library" = "加入音樂庫";
+"player.skin.menu.tools" = "工具";
+"player.skin.menu.view" = "檢視";
+"player.skin.minimize" = "最小化";
+"player.skin.seek.back_10" = "倒轉 10 秒";
+"player.skin.seek.forward_10" = "快轉 10 秒";
+"player.skin.skin_chooser" = "外觀選擇器";
+"player.skin.streaming_quality" = "串流音質";
+"player.skin.vis.next" = "下一個視覺效果";
+"player.skin.vis.previous" = "上一個視覺效果";
+"player.skin.vis.ripples" = "漣漪";
+"player.skin.vis.sound_waves" = "聲波";
+"player.skin.vis.starburst" = "星爆";
+"player.skin.vis.whirlpool" = "漩渦";
+"settings.appearance.saved_mark.star" = "星形";
+"settings.player.cover.full_width" = "全寬";
+"settings.player.cover.full_width.note" = "填滿播放器頂部並自然淡入背景。僅適用於直向握持的 iPhone 上的歌曲。";
+"settings.player.cover.rounded.note" = "圓角卡片。";
+"settings.player.cover.square.note" = "直角卡片。";
+"settings.player.device_name.subtitle" = "顯示於裝置按鈕下方，適用於耳機、揚聲器或其他裝置。橫向模式一律顯示。";
+"settings.player.device_name.title" = "裝置名稱";
+"settings.player.queue.add" = "加入播放佇列";
+"settings.player.queue.add_failed" = "無法加入播放佇列";
+"settings.player.queue.added" = "已加入播放佇列";
+"settings.player.queue.autoplay.not_saved" = "未儲存自動播放設定";
+"settings.player.queue.autoplay.refused" = "無法變更自動播放";
+"settings.player.queue.autoplay.revert_detail" = "稍後可能會恢復原狀。";
+"settings.player.queue.clear_queue" = "清除播放佇列";
+"settings.player.queue.clear_queue.message" = "將會移除你手動加入的歌曲，原本的專輯或播放清單會繼續播放。";
+"settings.player.queue.clear_queue.title" = "要清除播放佇列嗎？";
+"settings.player.queue.go_album" = "前往專輯";
+"settings.player.queue.go_artist" = "前往藝人";
+"settings.player.queue.go_show" = "前往節目";
+"settings.player.queue.move_top" = "移至頂部";
+"settings.player.queue.remove" = "移除";
+"settings.player.style.amp" = "經典 Amp";
+"settings.player.style.media11" = "Media 11";
+"settings.player.style.media9" = "Media 9";
+"player.mixer.accompaniment" = "伴奏";
+"player.mixer.mute_format" = "靜音 %@";
+"player.mixer.open_karaoke_settings" = "卡拉 OK 設定";
+"player.mixer.solo_format" = "獨奏 %@";
+"player.mixer.tab.mixer" = "混音器";
+"player.mixer.title" = "混音器與舞台";
+"player.mixer.vocals" = "人聲";
+"player.mixer.voice_only_note" = "在卡拉 OK 設定中切換為樂器或組合模型，即可分別調整鼓、貝斯、吉他與鋼琴。";
+"player.stage.azimuth" = "方位角";
+"player.stage.radius" = "距離";
+"player.stage.spread" = "聲場寬度";
+"settings.karaoke.guitar" = "吉他";
+"settings.karaoke.piano" = "鋼琴";
+"settings.karaoke.saved.clear" = "清除已儲存的卡拉 OK";
+"settings.karaoke.saved.delete_one.message" = "下次演唱這首歌時，人聲模型會重新處理。";
+"settings.karaoke.saved.delete_one.title" = "刪除已儲存的歌曲？";
+"settings.karaoke.saved.limit.title" = "儲存空間上限";
+"settings.karaoke.saved.limit_footer" = "僅儲存人聲模型的遮罩，不儲存音訊。超過 %@ 時，會優先移除最久未演唱的歌曲。";
+"settings.karaoke.saved.limit_gb" = "%ld GB";
+"settings.karaoke.saved.limit_mb" = "%ld MB";
+"settings.karaoke.saved.save.subtitle" = "將分離的遮罩儲存在這台 iPhone 上，絕不儲存音訊。";
+"settings.karaoke.saved.save.title" = "儲存卡拉 OK 遮罩";
+"settings.karaoke.saved.tracks.header" = "已儲存的歌曲";
+"settings.karaoke.saved.use.subtitle" = "重複使用已儲存的遮罩，讓唱過的歌曲更快就緒。";
+"settings.karaoke.saved.use.title" = "使用已儲存的遮罩";
+"settings.stage.seat.balcony" = "樓座";
+"settings.stage.seat.center" = "中央";
+"settings.stage.seat.custom" = "自訂";
+"settings.stage.seat.front_row" = "前排";
+"settings.stage.seat.on_stage" = "舞台上";
+"settings.stage.seat.title" = "座位";
+"settings.stage.muted" = "已靜音";
+"settings.stage.preset.apply" = "套用";
+"settings.stage.preset.empty" = "空白";
+"settings.stage.preset.save" = "儲存目前配置";
+"settings.stage.slot" = "預設 %ld";
+"settings.stage.solo" = "獨奏";
+"party.ad" = "正在播放廣告";
+"party.cancel" = "取消";
+"party.capacity" = "成員上限";
+"party.close" = "關閉";
+"party.closed" = "你的工作階段已結束。";
+"party.code" = "房間代碼";
+"party.code_error" = "請輸入房間代碼的 8 位英文字母或數字。";
+"party.connected" = "已連線";
+"party.connecting" = "正在連線…";
+"party.copied" = "已複製";
+"party.copy" = "複製代碼";
+"party.create" = "建立房間";
+"party.drift" = "誤差：%.0f ms";
+"party.end" = "結束派對";
+"party.ended" = "房主已結束派對。";
+"party.endpoint_error" = "無效的中繼位址。";
+"party.expired" = "房間因無活動已關閉。";
+"party.failed" = "中繼無法處理此請求。";
+"party.full" = "此房間已滿。";
+"party.guest" = "訪客";
+"party.host" = "房主";
+"party.intro" = "使用各自的 Spotify 播放一起聽歌。訪客將跟隨房主的曲目、進度與播放控制。";
+"party.join" = "透過代碼加入";
+"party.join_action" = "加入房間";
+"party.keywords" = "一起聽 同步 房主 訪客 房間 代碼";
+"party.latency" = "中位數 RTT：%.0f ms";
+"party.leave" = "離開派對";
+"party.limit_error" = "請求過於頻繁，請稍後再試。";
+"party.live" = "即時同步狀態";
+"party.local" = "已排除本機檔案";
+"party.measuring" = "正在測量延遲…";
+"party.member_host" = "%@ · 房主";
+"party.members" = "成員：%lu / %lu";
+"party.name_error" = "請輸入簡短暱稱（最多 24 個字元且不超過 64 位元組）。";
+"party.name_hint" = "下次建立或加入房間時使用。";
+"party.nickname" = "暱稱";
+"party.not_found" = "找不到房間。請檢查代碼後再試。";
+"party.not_set" = "未設定";
+"party.off" = "未在房間中";
+"party.offline" = "無法連線。請檢查網路後再試。";
+"party.privacy" = "房間內的所有人都看得到你的暱稱。房主僅分享曲目資訊與播放時間，不會分享音訊或本機檔案。";
+"party.reconnecting" = "正在重新連線…";
+"party.reset_speed" = "設為 1.0×";
+"party.save" = "儲存";
+"party.speed" = "請將播放速度設為 1.0× 以獲得更佳的同步效果。";
+"party.status" = "狀態";
+"party.title" = "一起聽";
+"party.unavailable" = "曲目無法使用";
+"party.waiting" = "正在等待曲目";
 "settings.plan_label.preset.retrine.title" = "使用 Retrine";

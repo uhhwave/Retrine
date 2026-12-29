@@ -40,8 +40,8 @@ height hooks, cover changes in an open header and on a loaded tile, the image lo
 and the song and release counts of an artist's liked songs. The original short-header fixture keeps
 checking the heart badge when Spotify's height hook is unavailable.
 
-`rows-check.sh` runs `PlaylistRows.x`'s row pass on a 402x64 track row with its 48pt artwork, as a plain executable in a
-simulator of its own: the separator runs from 12pt after the artwork to 16pt short of the trailing edge, left to right
+`rows-check.sh` checks loading row pixels over tinted, black, and paper backgrounds in a window, then reuse as a track.
+On a 402x64 track row with 48pt artwork, the separator runs from 12pt after the artwork to 16pt short of the trailing edge, left to right
 76..386 and right to left, with the artwork on the right, 16..326.
 
 `veil` / `veil-off` check the scroll veil as on the album (`../album/README.md`, `../album/hero-veil-check.h`) instead

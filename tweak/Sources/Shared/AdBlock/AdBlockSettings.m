@@ -80,7 +80,7 @@ static UIViewController *statisticsPage(void) {
     })];
     __block __weak SGModPage *weakPage;
     [counts addObject:SGEraseRow(SGL(@"settings.privacy.reset_counters.action", @"Reset the counters"), nil, ^{
-        SGAskToErase(SGL(@"settings.privacy.reset.confirm", @"Reset the counters?"), SGL(@"settings.privacy.reset.note", @"They start again from 0."), SGL(@"common.reset", @"Reset"), ^{
+        SGAskToErase(SGL(@"settings.privacy.reset.confirm", @"Reset the Counters?"), SGL(@"settings.privacy.reset.note", @"They start again from 0."), SGL(@"common.reset", @"Reset"), ^{
             SGResetAdBlock();
             [weakPage tick];
         });

@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import "Shared/LocalFiles/LocalMusicPages.h"
 #import "Shared/LocalFiles/LocalMusicStore.h"
@@ -21,6 +22,25 @@ NSString *SGLocalMusicVerifiedURI(NSString *name, NSArray *identity) { return ni
 BOOL SGLocalMusicCanPlaySongs(NSArray *songs) { return NO; }
 void SGLocalMusicPlay(NSArray *songs, BOOL shuffle, void (^done)(NSError *)) { HARNESS_FAIL(@"Unverified fixture played"); }
 void SGLocalMusicQueue(SGLocalMusicSong *song, BOOL next, void (^done)(NSError *)) { HARNESS_FAIL(@"Unverified fixture queued"); }
+
+@interface CreditAsset : NSObject
+@end
+@implementation CreditAsset
+- (CMTime)duration { return kCMTimeZero; }
+- (NSArray *)availableMetadataFormats { return @[AVMetadataFormatID3Metadata]; }
+- (NSArray *)metadataForFormat:(NSString *)format {
+    AVMutableMetadataItem *band = [AVMutableMetadataItem metadataItem];
+    band.identifier = AVMetadataIdentifierID3MetadataBand;
+    band.value = @"Mira & The Coast";
+    AVMutableMetadataItem *lead = [AVMutableMetadataItem metadataItem];
+    lead.identifier = AVMetadataIdentifierID3MetadataLeadPerformer;
+    lead.value = @"Mira & The Coast\0June";
+    AVMutableMetadataItem *guest = [AVMutableMetadataItem metadataItem];
+    guest.identifier = AVMetadataIdentifierID3MetadataLeadPerformer;
+    guest.value = @"Luna";
+    return @[band, lead, guest, guest];
+}
+@end
 
 @interface PagesApp : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
@@ -68,8 +88,11 @@ static UICollectionView *albumCollection(UIView *view) {
     SGLocalMusicArtworkReference *art = [[SGLocalMusicArtworkReference alloc] initWithURL:coverURL
         identity:SGLocalMusicFileIdentity(coverURL) format:nil item:0 edited:NO];
     for (NSUInteger i = 0; i < titles.count; ++i) {
+        NSMutableDictionary *tags = [@{@"title": titles[i], @"album": @"Night Sessions", @"disc": @1, @"track": @(i + 1)} mutableCopy];
+        if (i == 0) [tags addEntriesFromDictionary:SGLocalMusicMetadata((id)[CreditAsset new])[@"tags"]];
+        else tags[@"artist"] = @"Mira & The Coast";
         [songs addObject:[[SGLocalMusicSong alloc] initWithName:[NSString stringWithFormat:@"Sessions/%@.flac", titles[i]]
-            metadataURI:nil tags:@{@"title": titles[i], @"artist": @"Mira & The Coast", @"album": @"Night Sessions", @"disc": @1, @"track": @(i + 1)}
+            metadataURI:nil tags:tags
             edit:@{} artwork:art]];
     }
     [songs addObject:[[SGLocalMusicSong alloc] initWithName:@"Untitled recording.wav" metadataURI:nil tags:@{} edit:@{} artwork:nil]];
@@ -114,12 +137,23 @@ static UICollectionView *albumCollection(UIView *view) {
             [albums.delegate collectionView:albums didSelectItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]];
             break;
         }
-        case 4:
+        case 4: {
             HARNESS_CHECK([page.title isEqual:@"Night Sessions"]);
             HARNESS_CHECK([page tableView:page.tableView numberOfRowsInSection:0] == 7);
-            HARNESS_CHECK([page tableView:page.tableView contextMenuConfigurationForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0] point:CGPointZero] != nil);
+            NSIndexPath *path = [NSIndexPath indexPathForRow:0 inSection:0];
+            [page.tableView layoutIfNeeded];
+            UITableViewCell *cell = [page.tableView cellForRowAtIndexPath:path];
+            UIListContentConfiguration *content = (id)cell.contentConfiguration;
+            HARNESS_CHECK([content.secondaryText isEqual:@"Mira & The Coast, June, Luna"]);
+            HARNESS_CHECK([page tableView:page.tableView contextMenuConfigurationForRowAtIndexPath:path point:CGPointZero] != nil);
+            UIImage *note = content.image;
+            HARNESS_CHECK(note != nil);
+            [page tableView:page.tableView didEndDisplayingCell:cell forRowAtIndexPath:path];
+            [page tableView:page.tableView willDisplayCell:cell forRowAtIndexPath:path];
+            HARNESS_CHECK([[(UIListContentConfiguration *)cell.contentConfiguration image] isEqual:note]);
             [self shot:@"Album"];
             break;
+        }
         case 5: {
             SGLocalMusicGroup *folder = self.index.folders.lastObject;
             [self.nav pushViewController:[[SGLocalMusicPage alloc] initWithIndex:self.index kind:@"folder" key:folder.key] animated:NO];

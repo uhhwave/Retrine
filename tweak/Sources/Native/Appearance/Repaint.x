@@ -1,12 +1,14 @@
 // Keeps the areas the native look's tweaks stripped transparent when Spotify repaints them.
 #import "Core/SGCore.h"
 #import "Repaint.h"
+#import "PlayerSurfaces.h"
 #import "Shared/AppBackground/SGAppBackground.h"
 
 __weak UIView *sg_lyricsCardRoot = nil;
 __weak UIView *sg_lyricsPageRoot = nil;
 __weak UIView *sg_homeRoot = nil;
 __weak UIView *sg_npvBackdropRoot = nil;
+char sg_npvPaintKey;
 
 %hook CALayer
 - (void)setBackgroundColor:(CGColorRef)color {
@@ -23,6 +25,8 @@ __weak UIView *sg_npvBackdropRoot = nil;
             for (UIView *v = view; v; v = v.superview) {
                 if ([v isKindOfClass:UIVisualEffectView.class]) break;
                 if (v == card || v == page || v == plane || v == home) {
+                    if (v == plane)
+                        [(SGCardPaint *)objc_getAssociatedObject(v, &sg_npvPaintKey) rememberColor:color forLayer:self];
                     color = NULL;
                     break;
                 }

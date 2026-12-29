@@ -13,7 +13,8 @@ static NSString *const kPlace = @"place";
 static NSString *const kKinds[] = {@"double", @"hold", @"swipeUp", @"swipeSide"};
 
 static BOOL known(NSInteger action) {
-    return (action > SGGestureNothing && action <= SGGestureLike) || action == SGTapSearch || action == SGTapQueue || action == SGTapLyrics;
+    return (action > SGGestureNothing && action <= SGGestureLike) || action == SGTapSearch || action == SGTapQueue ||
+           action == SGTapLyrics || action == SGTapMusicRecognition;
 }
 
 static BOOL isAction(id action) {
@@ -101,6 +102,7 @@ void SGSetTapAction(NSString *place, SGTapKind kind, NSInteger action) {
 NSArray<NSNumber *> *SGTapActionChoices(BOOL lyrics) {
     NSMutableArray<NSNumber *> *choices = [@[@(SGGestureNothing), @(SGTapSearch), @(SGTapQueue)] mutableCopy];
     if (lyrics) [choices addObject:@(SGTapLyrics)];
+    [choices addObject:@(SGTapMusicRecognition)];
     [choices addObjectsFromArray:@[@(SGGesturePlayPause), @(SGGestureNextTrack), @(SGGesturePreviousTrack), @(SGGestureLike),
                                    @(SGGestureShuffle), @(SGGestureRepeat), @(SGGestureSeekBack), @(SGGestureSeekForward)]];
     return choices;
@@ -111,6 +113,7 @@ NSString *SGTapActionName(NSInteger action) {
         case SGTapSearch: return SGL(@"settings.taps.action.search", @"Search with keyboard");
         case SGTapQueue: return SGL(@"settings.player.ipad.queue", @"Queue");
         case SGTapLyrics: return SGL(@"settings.main.lyrics.title", @"Lyrics");
+        case SGTapMusicRecognition: return SGL(@"settings.tabbar.preset.music_recognition", @"Music Recognition");
     }
     return SGGestureActionNames()[known(action) ? (NSUInteger)action : SGGestureNothing];
 }

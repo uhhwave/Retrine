@@ -44,8 +44,31 @@ static BOOL Store(NSData *data, NSURL *file) {
            [data isEqual:[NSData dataWithContentsOfURL:file]];
 }
 
+static BOOL ResourceHashes(NSData *data, NSProgress *progress, NSData *__strong *legacy, NSData *__strong *modern) {
+    CC_SHA1_CTX sha1;
+    CC_SHA256_CTX sha256;
+    CC_SHA1_Init(&sha1);
+    if (modern) CC_SHA256_Init(&sha256);
+    const uint8_t *bytes = data.bytes;
+    const NSUInteger chunkBytes = 64 << 10;
+    for (NSUInteger offset = 0; offset < data.length; offset += chunkBytes) {
+        if (progress.cancelled) return NO;
+        CC_LONG length = (CC_LONG)MIN(chunkBytes, data.length - offset);
+        CC_SHA1_Update(&sha1, bytes + offset, length);
+        if (modern) CC_SHA256_Update(&sha256, bytes + offset, length);
+    }
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA1_Final(digest, &sha1);
+    *legacy = [NSData dataWithBytes:digest length:CC_SHA1_DIGEST_LENGTH];
+    if (modern) {
+        CC_SHA256_Final(digest, &sha256);
+        *modern = [NSData dataWithBytes:digest length:CC_SHA256_DIGEST_LENGTH];
+    }
+    return !progress.cancelled;
+}
+
 // Zsign's GenerateCodeResources uses the iOS flat seal: parent bundles hash already signed nested files.
-static NSData *Resources(NSURL *base, NSString *executable) {
+static NSData *Resources(NSURL *base, NSString *executable, NSProgress *progress) {
     NSMutableDictionary *files = [NSMutableDictionary dictionary], *files2 = [NSMutableDictionary dictionary];
     __block BOOL failed = NO;
     NSDirectoryEnumerator *entries = [NSFileManager.defaultManager enumeratorAtURL:base includingPropertiesForKeys:@[]
@@ -53,7 +76,7 @@ static NSData *Resources(NSURL *base, NSString *executable) {
     if (!entries) return nil;
     for (NSURL *file in entries) @autoreleasepool {
         struct stat st;
-        if (lstat(file.fileSystemRepresentation, &st)) return nil;
+        if (progress.cancelled || lstat(file.fileSystemRepresentation, &st)) return nil;
         if (S_ISDIR(st.st_mode)) continue;
         if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size > UINT32_MAX) return nil;
         NSString *path = [file.path substringFromIndex:base.path.length + 1];
@@ -61,17 +84,17 @@ static NSData *Resources(NSURL *base, NSString *executable) {
             [path hasSuffix:@".lproj/locversion.plist"]) continue;
         NSData *data = [NSData dataWithContentsOfURL:file options:NSDataReadingMappedAlways error:nil];
         if (!data) return nil;
-        unsigned char sha1[CC_SHA1_DIGEST_LENGTH];
-        CC_SHA1(data.bytes, (CC_LONG)data.length, sha1);
-        NSData *legacy = [NSData dataWithBytes:sha1 length:sizeof(sha1)];
+        BOOL legacyOnly = [path isEqual:@"Info.plist"] || [path isEqual:@"PkgInfo"] || [path.lastPathComponent isEqual:@".DS_Store"];
+        NSData *legacy, *modern;
+        if (!ResourceHashes(data, progress, &legacy, legacyOnly ? NULL : &modern)) return nil;
         BOOL optional = [path containsString:@".lproj/"] && ![path hasPrefix:@"Base.lproj/"];
         files[path] = optional ? @{@"hash":legacy, @"optional":@YES} : (id)legacy;
-        if ([path isEqual:@"Info.plist"] || [path isEqual:@"PkgInfo"] || [path.lastPathComponent isEqual:@".DS_Store"]) continue;
-        NSMutableDictionary *record = [@{@"hash":legacy, @"hash2":SGZHash(data)} mutableCopy];
+        if (legacyOnly) continue;
+        NSMutableDictionary *record = [@{@"hash":legacy, @"hash2":modern} mutableCopy];
         if (optional) record[@"optional"] = @YES;
         files2[path] = record;
     }
-    if (failed) return nil;
+    if (failed || progress.cancelled) return nil;
     NSDictionary *rules = @{@"^.*":@YES, @"^.*\\.lproj/":@{@"optional":@YES, @"weight":@1000.0},
         @"^.*\\.lproj/locversion.plist$":@{@"omit":@YES, @"weight":@1100.0},
         @"^Base\\.lproj/":@{@"weight":@1010.0}, @"^version\\.plist$":@YES};
@@ -86,7 +109,8 @@ static NSData *Resources(NSURL *base, NSString *executable) {
 static NSString *const WidgetPath = @"PlugIns/WidgetExtension.appex";
 
 static BOOL SignBundle(NSURL *base, SGZSign *signer, NSData *profile, NSDictionary *grants, NSString *host,
-                       BOOL keepExtensions, BOOL shareWidgetData) {
+                       BOOL keepExtensions, BOOL shareWidgetData, NSProgress *progress) {
+    if (progress.cancelled) return NO;
     NSString *kind = base.pathExtension;
     BOOL isHost = [kind isEqual:@"app"], framework = [kind isEqual:@"framework"];
     NSURL *plist = [base URLByAppendingPathComponent:@"Info.plist"];
@@ -108,6 +132,7 @@ static BOOL SignBundle(NSURL *base, SGZSign *signer, NSData *profile, NSDictiona
     if (!entries) return NO;
     BOOL found = NO, extensions = NO, hasSealFolder = NO;
     for (NSURL *file in entries) @autoreleasepool {
+        if (progress.cancelled) return NO;
         NSString *path = [file.path substringFromIndex:base.path.length + 1];
         if (lstat(file.fileSystemRepresentation, &st)) return NO;
         if (S_ISDIR(st.st_mode)) {
@@ -121,7 +146,7 @@ static BOOL SignBundle(NSURL *base, SGZSign *signer, NSData *profile, NSDictiona
                 BOOL widget = [path isEqual:WidgetPath];
                 if (widget && !shareWidgetData) return NO;
                 [entries skipDescendants];
-                if (!SignBundle(file, signer, profile, grants, host, NO, widget)) return NO;
+                if (!SignBundle(file, signer, profile, grants, host, NO, widget, progress)) return NO;
             }
             continue;
         }
@@ -130,7 +155,7 @@ static BOOL SignBundle(NSURL *base, SGZSign *signer, NSData *profile, NSDictiona
             found = YES;
         } else if ([file.pathExtension isEqual:@"dylib"]) {
             if (![path.stringByDeletingLastPathComponent isEqual:@"Frameworks"] ||
-                !SGZSignMachO(signer, file, file.lastPathComponent, nil, nil, nil)) return NO;
+                !SGZSignMachO(signer, file, file.lastPathComponent, nil, nil, nil, progress)) return NO;
         } else if (st.st_size >= (off_t)sizeof(uint32_t)) {
             uint32_t magic;
             FILE *input = fopen(file.fileSystemRepresentation, "rb");
@@ -140,24 +165,25 @@ static BOOL SignBundle(NSURL *base, SGZSign *signer, NSData *profile, NSDictiona
             if (!read || magic == MH_MAGIC_64 || magic == MH_MAGIC || magic == FAT_CIGAM || magic == FAT_CIGAM_64) return NO;
         }
     }
-    if (failed || !found || keepExtensions != extensions) return NO;
+    if (failed || progress.cancelled || !found || keepExtensions != extensions) return NO;
     if (!framework) {
         if (shareWidgetData) entitlements[@"com.apple.security.application-groups"] = grants[@"com.apple.security.application-groups"];
         if (!Store(profile, [base URLByAppendingPathComponent:@"embedded.mobileprovision"])) return NO;
     }
-    NSData *resources = Resources(base, name);
+    NSData *resources = Resources(base, name, progress);
     NSURL *folder = [base URLByAppendingPathComponent:@"_CodeSignature" isDirectory:YES];
     NSURL *seal = [folder URLByAppendingPathComponent:@"CodeResources"];
-    if (!resources || (!hasSealFolder && mkdir(folder.fileSystemRepresentation, 0755)) ||
+    if (!resources || progress.cancelled || (!hasSealFolder && mkdir(folder.fileSystemRepresentation, 0755)) ||
         ![resources writeToURL:seal options:NSDataWritingAtomic error:nil] ||
         ![resources isEqual:[NSData dataWithContentsOfURL:seal]]) return NO;
-    return SGZSignMachO(signer, [base URLByAppendingPathComponent:name], identifier, info, resources, entitlements);
+    return SGZSignMachO(signer, [base URLByAppendingPathComponent:name], identifier, info, resources, entitlements, progress);
 }
 
-BOOL SGUpdaterSign(NSURL *app, NSData *p12, NSString *password, NSData *profile, NSString *bundleID, BOOL keepExtensions) {
+BOOL SGUpdaterSign(NSURL *app, NSData *p12, NSString *password, NSData *profile, NSString *bundleID, BOOL keepExtensions,
+                   NSProgress *progress) {
     @autoreleasepool {
         @try {
-            if (!app.isFileURL || !p12.length || !password || !profile.length || !ValidID(bundleID)) return NO;
+            if (progress.cancelled || !app.isFileURL || !p12.length || !password || !profile.length || !ValidID(bundleID)) return NO;
             NSURL *root = SGUpdaterWorkRoot();
             NSString *job = app.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.lastPathComponent;
             if (![[NSUUID alloc] initWithUUIDString:job]) return NO;
@@ -179,7 +205,7 @@ BOOL SGUpdaterSign(NSURL *app, NSData *p12, NSString *password, NSData *profile,
             if (!metadata || [metadata[@"kind"] isEqual:@"store"] || (keepExtensions && ![metadata[@"extensions"] boolValue])) return NO;
             BOOL widget = keepExtensions && [NSFileManager.defaultManager fileExistsAtPath:[root URLByAppendingPathComponent:WidgetPath].path];
             if (widget && ![metadata[@"widgets"] boolValue]) return NO;
-            return SignBundle(root, signer, profile, grants, bundleID, keepExtensions, widget);
+            return SignBundle(root, signer, profile, grants, bundleID, keepExtensions, widget, progress);
         } @catch (NSException *exception) {
             return NO;
         }

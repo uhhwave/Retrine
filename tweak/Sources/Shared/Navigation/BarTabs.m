@@ -1,4 +1,5 @@
 #import "BarTabs.h"
+#import "Shared/MusicRecognition/MusicRecognition.h"
 #import "StockNavbar.h"
 #import <objc/runtime.h>
 
@@ -38,7 +39,7 @@ NSString *SGBarTabID(UIView *item) {
 
 static BOOL hasPage(NSString *ident, NSString *uri) {
     if ([ident isEqualToString:@"tab:create"] || [ident isEqualToString:@"tab:upsell"]) return NO;
-    return ![uri hasPrefix:@"spotify:create-menu"] && ![uri hasPrefix:@"spotify:now-playing"];
+    return !SGIsMusicURI(uri) && ![uri hasPrefix:@"spotify:create-menu"] && ![uri hasPrefix:@"spotify:now-playing"];
 }
 
 BOOL SGBarTabHasPage(UIView *item) {

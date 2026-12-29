@@ -27,7 +27,7 @@
 #import "Shared/Navigation/StartPage.h"
 #import "Headers/SPTEncoreIconView.h"
 #import "Shared/Navigation/TabIcons.h"
-#import "BarGeometry.h"
+#import "CollapsedBar.h"
 #import "TabBarGeometry.h"
 #import "BarVisualState.h"
 #import "Shared/Player/PlayerEvents.h"
@@ -44,6 +44,7 @@
 
 static char kBarKey, kApartBarKey, kHostKey, kFadeKey, kItemIconKey;
 static char kItemPresentationKey;
+static char kSwipePlaceKey;
 // On a UITabBarItem: the keys of the icons its image and selectedImage were drawn from (glyphKeysOf, fillBar).
 static char kGlyphKeysKey;
 static const NSUInteger kMinimumMinimizedTabs = 2;
@@ -397,7 +398,7 @@ static NSString *swiftStockSymbol(UIView *live) {
 
 static NSString *stockSymbol(NSString *title, UIView *live) {
     if (!SGEnabled(SGRKeyNavbarSymbols)) return nil;
-    NSString *uri = SGRNavbarStockPage(title);
+    NSString *uri = SGStockNavbarPage(title);
     if (!uri) return swiftStockSymbol(live);
     if (SGRNavbarPageSymbols()[uri]) return SGRNavbarPageSymbols()[uri];
     if ([uri hasPrefix:@"spotify:upsell:"] || [uri hasPrefix:@"spotify:premium"]) return kPremiumSymbol;
@@ -421,7 +422,7 @@ static BOOL isSearch(UIView *item, SGRTabItemPass *pass) {
     NSString *uri = SGRTabPresentation(item)[SGRNavbarURI];
     if (!isOwnTab(item)) {
         NSString *title = sourceStockID(item, SGRTabViewsFor(item, pass).label);
-        uri = SGRNavbarStockPage(title);
+        uri = SGStockNavbarPage(title);
     }
     return [uri isEqualToString:kSearchURI] || [uri isEqualToString:kFindURI];
 }
@@ -726,33 +727,37 @@ static void syncBarSoon(UIView *stockBar, dispatch_block_t then) {
     return recognizer == self.swipeUp ? SGTapSwipeUp : SGTapSwipeSide;
 }
 
-- (BOOL)swipesAt:(CGPoint)point kind:(SGTapKind)kind {
-    UIView *source = [self sourceAt:point];
-    return SGTapActionOf(tapPlaceOf(source), kind) != SGGestureNothing;
-}
-
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
     if (recognizer == self.hold) return [self holdsAt:[touch locationInView:self]];
-    if ([self isSwipe:recognizer]) return [self swipesAt:[touch locationInView:self] kind:[self swipeKind:recognizer]];
+    if ([self isSwipe:recognizer]) {
+        if (recognizer.numberOfTouches) return NO;
+        NSString *place = tapPlaceOf([self sourceAt:[touch locationInView:self]]);
+        BOOL enabled = SGTapActionOf(place, [self swipeKind:recognizer]) != SGGestureNothing;
+        objc_setAssociatedObject(recognizer, &kSwipePlaceKey, enabled ? place : nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        return enabled;
+    }
     return YES;
 }
 
 // UIView asks itself this for its own recognizers too, so only our recognizers are answered here.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
     if (recognizer == self.hold) return [self holdsAt:[recognizer locationInView:self]];
-    if ([self isSwipe:recognizer]) return [self swipesAt:[recognizer locationInView:self] kind:[self swipeKind:recognizer]];
+    if ([self isSwipe:recognizer]) return SGTapActionOf(objc_getAssociatedObject(recognizer, &kSwipePlaceKey),
+                                                       [self swipeKind:recognizer]) != SGGestureNothing;
     return [super gestureRecognizerShouldBegin:recognizer];
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+    if (other == self.hold || [self isSwipe:other]) return NO;
     return (recognizer == self.hold || [self isSwipe:recognizer]) && [other.view isDescendantOfView:self];
 }
 
 - (void)swiped:(UISwipeGestureRecognizer *)swipe {
     if (swipe.state != UIGestureRecognizerStateEnded) return;
-    UIView *source = [self sourceAt:[swipe locationInView:self]];
+    NSString *place = objc_getAssociatedObject(swipe, &kSwipePlaceKey);
+    objc_setAssociatedObject(swipe, &kSwipePlaceKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
     [self restoreHeldSelection];
-    SGTapSwiped(tapPlaceOf(source), [self swipeKind:swipe]);
+    SGTapSwiped(place, [self swipeKind:swipe]);
 }
 
 - (void)held:(UILongPressGestureRecognizer *)hold {
@@ -1251,26 +1256,13 @@ static UIView *selectedSource(SGRSystemTabBar *bar) {
     return index < bar.sources.count ? bar.sources[index] : nil;
 }
 
-// Keep Spotify's Search ahead of a custom shortcut to the same destination when both are visible.
 static UIView *trailingTab(NSArray<UIView *> *sources, NSArray<UIView *> *apart, SGRTabItemPass *pass) {
-    if (!SGEnabled(SGRKeyNavbarCollapsedLink)) {
-        NSString *picked = [NSUserDefaults.standardUserDefaults stringForKey:SGRKeyNavbarCollapsedTrailing];
-        if (picked.length) {
-            for (UIView *source in sources) {
-                NSString *place = tapPlaceOf(source);
-                NSString *raw = SGRTabPresentation(source)[SGRNavbarID];
-                if ([place isEqualToString:picked] || [raw isEqualToString:picked]) return source;
-            }
-        }
-    }
-    if (apart.count) return apart.lastObject;
-    UIView *customSearch = nil;
-    for (UIView *source in sources) {
-        if (!isSearch(source, pass)) continue;
-        if (!isOwnTab(source)) return source;
-        if (!customSearch) customSearch = source;
-    }
-    return customSearch;
+    return SGRCollapsedTrailing(sources, apart, ^BOOL(UIView *source, NSString *picked) {
+        return [tapPlaceOf(source) isEqualToString:picked] || [SGRTabPresentation(source)[SGRNavbarID] isEqualToString:picked];
+    }, ^SGRCollapsedSearch(UIView *source) {
+        if (!isSearch(source, pass)) return SGRCollapsedNotSearch;
+        return isOwnTab(source) ? SGRCollapsedCustomSearch : SGRCollapsedStockSearch;
+    });
 }
 
 // Split tabs stand on a glass bar of their own at the trailing end, the way the Music app sets Search
@@ -1325,16 +1317,17 @@ static CGFloat inlineRowHeight(UIView *row) {
     return SGRSideways(row.window) ? row.bounds.size.height - SGRBarPlatterInsetPt : SGRBarApartItemWidthPt;
 }
 
-static CGRect inlineSlot(UIView *stockBar, UIView *row, BOOL trailing, CGFloat *diameter) {
+static CGRect inlineSlot(UIView *stockBar, UIView *row, BOOL trailing, SGRCollapsedFrames *frames) {
     UIWindow *window = stockBar.window;
     CGFloat height = SGRNowPlayingInlineHeight(window);
     if (height <= 0 || !row.window || row.window != window) return CGRectNull;
     CGFloat side = SGRNowPlayingCompactHeight(window, height) ?: SGRBarApartItemWidthPt;
-    if (diameter) *diameter = side;
-    CGFloat circle = side + SGRGrid;
-    CGFloat left = SGRBarPlatterInsetPt + circle;
-    CGFloat right = row.bounds.size.width - SGRBarPlatterInsetPt - (trailing ? circle : 0);
-    CGRect slot = CGRectMake(left, (inlineRowHeight(row) - height) / 2, right - left, height);
+    BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    SGRCollapsedFrames layout = SGRCollapsedBarFrames(row.bounds, rtl, trailing, side);
+    if (frames) *frames = layout;
+    CGRect slot = layout.slot;
+    slot.origin.y = (inlineRowHeight(row) - height) / 2;
+    slot.size.height = height;
     CGRect inWindow = [row convertRect:slot toView:window];
     BOOL visible = !stockBar.hidden && stockBar.alpha >= 0.01;
     return SGRBarValidSlot(sg_visual, inWindow, window.bounds, visible) ? inWindow : CGRectNull;
@@ -1342,7 +1335,7 @@ static CGRect inlineSlot(UIView *stockBar, UIView *row, BOOL trailing, CGFloat *
 
 // Keep UIKit's native item, glass and hit-testing coordinates. Scale about the platter's
 // center, not the bar's (the bar also contains the bottom safe area).
-static void placeBar(SGRSystemTabBar *bar, CGRect frame, CGFloat diameter, BOOL trailing) {
+static void placeBar(SGRSystemTabBar *bar, CGRect frame, CGFloat diameter) {
     bar.inlineDiameter = diameter;
     CGPoint center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
     CGAffineTransform scale = CGAffineTransformIdentity;
@@ -1350,7 +1343,6 @@ static void placeBar(SGRSystemTabBar *bar, CGRect frame, CGFloat diameter, BOOL 
         CGFloat row = inlineRowHeight(bar.superview);
         CGFloat nativeHeight = bar.legacy ? SGRBarApartItemWidthPt : row;
         scale = CGAffineTransformMakeScale(diameter / SGRBarApartItemWidthPt, diameter / nativeHeight);
-        center.x += (trailing ? 1 : -1) * (SGRBarApartItemWidthPt - diameter) / 2;
         center.y = row / 2 + (frame.size.height - nativeHeight) * scale.d / 2;
     }
     if (!CGSizeEqualToSize(bar.bounds.size, frame.size)) bar.bounds = (CGRect){bar.bounds.origin, frame.size};
@@ -1503,24 +1495,13 @@ static void syncBar(UIView *stockBar, SGRTabItemPass *pass) {
         }
         bar.wasSideways = SGRTabBarMinimized();
     }
-    CGFloat diameter = 0;
-    if (minimized && CGRectIsNull(inlineSlot(stockBar, host, trailing != nil, &diameter))) {
+    SGRCollapsedFrames frames = {};
+    if (minimized && CGRectIsNull(inlineSlot(stockBar, host, trailing != nil, &frames))) {
         detachCard();
         return;
     }
     if (minimized) {
-        [main removeObject:trailing];
-        UIView *leading = active && active != trailing ? active : main.firstObject;
-        if (!leading) {
-            for (UIView *source in apart) {
-                if (source != trailing) { leading = source; break; }
-            }
-        }
-        if (!leading) {
-            for (UIView *source in sources) {
-                if (source != trailing) { leading = source; break; }
-            }
-        }
+        UIView *leading = SGRCollapsedLeading(main, apart, active, trailing);
         main = leading ? [NSMutableArray arrayWithObject:leading] : [NSMutableArray array];
         apart = trailing ? [NSMutableArray arrayWithObject:trailing] : [NSMutableArray array];
         hideLabels = YES;
@@ -1537,16 +1518,9 @@ static void syncBar(UIView *stockBar, SGRTabItemPass *pass) {
     if (apartBar.hidden) apartBar.sources = nil;
 
     placeFade(stockBar, height);
-    CGRect mainFrame = host.bounds, apartFrame = CGRectZero;
-    if (minimized) {
-        CGFloat side = SGRBarApartItemWidthPt + 2 * SGRBarPlatterInsetPt;
-        mainFrame.size.width = side;
-        if (apart.count) apartFrame = CGRectMake(width - side, 0, side, height);
-    } else {
-        SGRExpandedBarFrames(host.bounds, apart.count, &mainFrame, &apartFrame);
-    }
-    placeBar(bar, mainFrame, diameter, NO);
-    if (apart.count) placeBar(apartBar, apartFrame, diameter, YES);
+    if (!minimized) SGRExpandedBarFrames(host.bounds, apart.count, &frames.leading, &frames.trailing);
+    placeBar(bar, frames.leading, frames.diameter);
+    if (apart.count) placeBar(apartBar, frames.trailing, frames.diameter);
 
     // The items go in once the bars are laid out at their frames. UIKit sizes an item's title by the platter it
     // is made in and never again when the bar grows, so items made while a bar was still a circle kept "…" for
@@ -1592,6 +1566,7 @@ static void syncBar(UIView *stockBar, SGRTabItemPass *pass) {
 // bars get their new items and are laid out where they are going at once; then every view of theirs goes back
 // to where it was and moves on one spring with the card (see "one move"); nothing fades a bar's glass.
 BOOL SGRTabBarMinimized(void) {
+    if (SGRUIKitTabBarOn()) return SGRUIKitTabBarMinimized();
     return SGRBarPlacement(sg_visual) == SGRBarInline;
 }
 
@@ -1607,6 +1582,7 @@ static void setMinimized(BOOL minimized, BOOL animated);
 static NSUInteger sg_request;
 
 void SGRSetTabBarMinimized(BOOL minimized, BOOL animated) {
+    if (SGRUIKitTabBarOn()) return;
     NSUInteger request = ++sg_request;
     if (!animated || SGRReduceMotion()) {
         [UIView performWithoutAnimation:^{ setMinimized(minimized, NO); }];
@@ -2194,23 +2170,24 @@ void SGRTabBarTurned(void) {
     }
 }
 
-static CGRect currentInlineSlot(CGFloat *diameter) {
+static CGRect currentInlineSlot(SGRCollapsedFrames *frames) {
     if (!SGRTabBarMinimized()) return CGRectNull;
     UIView *stockBar = sg_stockBar;
     UIView *row = objc_getAssociatedObject(stockBar, &kHostKey);
     UIView *apart = objc_getAssociatedObject(stockBar, &kApartBarKey);
-    return inlineSlot(stockBar, row, apart && !apart.hidden, diameter);
+    return inlineSlot(stockBar, row, apart && !apart.hidden, frames);
 }
 
 CGRect SGRTabBarInlineSlot(UIView *host, CGFloat height) {
-    CGFloat diameter = 0;
-    CGRect inWindow = currentInlineSlot(&diameter);
+    if (SGRUIKitTabBarOn()) return SGRUIKitTabBarMinimized() ? SGRUIKitAccessoryFrame(host) : CGRectNull;
+    SGRCollapsedFrames frames = {};
+    CGRect inWindow = currentInlineSlot(&frames);
     if (SGRTabBarMinimized() && CGRectIsNull(inWindow)) detachCard();
     UIWindow *window = sg_stockBar.window;
     if (CGRectIsNull(inWindow) || (host != window && host.window != window)) return CGRectNull;
     // A live card preference change enters through the card, without a stock bar layout.
     SGRSystemTabBar *main = objc_getAssociatedObject(sg_stockBar, &kBarKey);
-    if (main.inlineDiameter != diameter) syncBar(sg_stockBar, nil);
+    if (main.inlineDiameter != frames.diameter) syncBar(sg_stockBar, nil);
     CGRect slot = host == window ? inWindow : [host convertRect:inWindow fromView:window];
     slot.origin.y = CGRectGetMidY(slot) - height / 2;
     slot.size.height = height;
@@ -2241,6 +2218,7 @@ static void playerTransition(NSNotification *note) {
 #pragma mark - the glass row
 
 CGRect SGRTabBarGlassRow(UIView *view) {
+    if (SGRUIKitTabBarOn()) return SGRUIKitAccessoryFrame(view);
     UIView *stockBar = sg_stockBar;
     UIView *host = stockBar ? objc_getAssociatedObject(stockBar, &kHostKey) : nil;
     if (!view || !host.window || stockBar.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact) return CGRectNull;

@@ -8,6 +8,7 @@
 #import "Shared/Navigation/StartPage.h"
 #import "../shared/local-audio-open.m"
 #import "Shared/Haptics/Haptics.h"
+#import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/SGLastTrack.h"
 #import "Redesigned/Radio/RadioStream.h"
 #import "Redesigned/Radio/RadioDirectory.h"
@@ -16,7 +17,8 @@
 
 SGAppFont SGAppFontDrawn(void) { return SGAppFontSystem; }
 
-UIColor *SGRAccentColor(void) { return nil; }
+UIColor *sgHarnessAccent;
+UIColor *SGRAccentColor(void) { return sgHarnessAccent; }
 NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"harness.artwork";
 UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) { return nil; }
 BOOL SGAlbumCoverShowsSelection(UIImageView *host, NSString *owner, NSString *album) { return NO; }
@@ -75,6 +77,7 @@ void SGRRefreshTabBar(void) {
 // How often a hold opened Retrine Settings, for `symbols hold`.
 NSUInteger sgHarnessModSettingsOpens = 0;
 void SGOpenModSettings(UIView *source) { sgHarnessModSettingsOpens++; }
+void SGPresentMusicRecognition(BOOL identifyNow) {}
 
 // The double taps and holds (TapActions.x): only that they were performed.
 void SGTapPerform(NSString *place, SGTapKind kind) { SGLog(@"taps: %@ on %@", kind == SGTapDouble ? @"double tap" : @"hold", place); }
@@ -83,7 +86,9 @@ void SGTapHeld(NSString *place) {
     sgHarnessHeldPlace = [place copy];
     SGTapPerform(place, SGTapHold);
 }
+NSString *sgHarnessSideSwipePlace;
 void SGTapSwiped(NSString *place, SGTapKind kind) {
+    if (kind == SGTapSwipeSide) sgHarnessSideSwipePlace = [place copy];
     SGTapPerform(place, kind);
 }
 void SGTapSpeak(UIView *view, NSString *place) {}
@@ -114,7 +119,13 @@ void SGRRadioDiscover(NSString *country, void (^receive)(NSArray<SGRStation *> *
 }
 void SGRRadioDownload(NSURL *url, void (^receive)(NSData *)) { HARNESS_FAIL(@"unexpected radio network access"); }
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"SGRPlayerVisibilityDidChange";
-CGRect SGRSettledPlayerRect(UIWindow *window) { return CGRectNull; }
+static BOOL sgHarnessCovered;
+void SGHarnessSetCovered(BOOL covered) {
+    sgHarnessCovered = covered;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerVisibilityDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerTransitionEndedNotification object:nil];
+}
+CGRect SGRSettledPlayerRect(UIWindow *window) { return sgHarnessCovered ? window.bounds : CGRectNull; }
 BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
 @class SGRLook;
 SGRLook *SGRLookNow(void) { return nil; }
@@ -136,10 +147,36 @@ NSString *SGRShownTitle(NSString *trackID, NSString *title, NSString *artist, NS
     *shownArtist = artist;
     return title;
 }
-// Shared/Player/PlayerState.x, which NowPlayingBar.x reads titles from: no player has reported a state here, so the
-// card's text is split by its line alone.
+// Shared/Player/PlayerState.x, which NowPlayingBar.x reads titles and playback state from: nil unless
+// `marquee`/`under`/`marquee-turns` sets a state.
 @class SPTPlayerState;
-SPTPlayerState *SGPlayerState(void) { return nil; }
+@interface SGHarnessTabPlayerState : NSObject
+@property (nonatomic) BOOL isPaused;
+@property (nonatomic, strong) SGHarnessTabPlayerState *track;
+@property (nonatomic, readonly) NSArray *future, *reverse;
+@property (nonatomic, readonly) id options;
+@property (nonatomic, copy) NSString *URI;
+@end
+@implementation SGHarnessTabPlayerState
+@end
+static SGHarnessTabPlayerState *sgHarnessPlayerState;
+static NSHashTable *sgHarnessPlayerObservers;
+static NSString *sgHarnessSong = @"spotify:track:first";
+SPTPlayerState *SGPlayerState(void) { return (id)sgHarnessPlayerState; }
+void SGHarnessSetPaused(BOOL paused) {
+    sgHarnessPlayerState = [SGHarnessTabPlayerState new];
+    sgHarnessPlayerState.isPaused = paused;
+    sgHarnessPlayerState.track = [SGHarnessTabPlayerState new];
+    sgHarnessPlayerState.track.URI = sgHarnessSong;
+    for (id observer in sgHarnessPlayerObservers.allObjects) {
+        if ([observer respondsToSelector:@selector(playerStateDidChange:)])
+            [observer performSelector:@selector(playerStateDidChange:) withObject:sgHarnessPlayerState];
+    }
+}
+void SGHarnessSetSong(NSString *uri) {
+    sgHarnessSong = [uri copy];
+    SGHarnessSetPaused(sgHarnessPlayerState.isPaused);
+}
 void SGRBarMotionStop(void) {}
 BOOL SGRPageFullCover(NSString *key) { return NO; }
 id SGPublishedPlayer(void) { return nil; }
@@ -165,7 +202,10 @@ NSString *SGURIString(id uri) { return [uri description]; }
 id SGPlayer(void) { return nil; }
 // Shared/Player/PlayerState.x's observers and repeat, which NowPlayingBar.x reaches for: no player here, so nothing
 // reports and the card's repeat does nothing.
-void SGAddPlayerStateObserver(id observer) {}
+void SGAddPlayerStateObserver(id observer) {
+    if (!sgHarnessPlayerObservers) sgHarnessPlayerObservers = [NSHashTable weakObjectsHashTable];
+    if (observer) [sgHarnessPlayerObservers addObject:observer];
+}
 id SGPlayerAdvanceRepeat(id player, id options) { return nil; }
 // Redesigned/Kit's accent (SGRAccent.x), Spotify's green with no change of it, and the player's lyrics and queue
 // (Redesigned/Player), which the card's buttons open: nothing opened.
@@ -198,3 +238,6 @@ void SGPlayFeedback(SGFeedback feedback) {
 void SGPrepareFeedback(SGFeedback feedback) {}
 SGShownTrack *SGShownTrackUpcoming(SPTPlayerTrack *track) { return nil; }
 void SGShownTrackArtwork(SGShownTrack *track, void (^done)(UIImage *)) { done(nil); }
+BOOL sgHarnessAppleBar;
+BOOL SGRSystemTabBarAvailable(void) { return NO; }
+BOOL SGRUIKitTabBarOn(void) { return sgHarnessAppleBar; }

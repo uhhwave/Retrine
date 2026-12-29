@@ -152,31 +152,18 @@ static NSString *headingIn(UIView *cell) {
     return title ?: @"";
 }
 
-static BOOL collapsed(UICollectionViewCell *cell, NSIndexPath *path) {
-    if (!path || !sectionMask) return NO;
-    SGNativeListPage page;
-    BOOL nested;
-    UICollectionView *list = SGNativeOuterList(cell, &nested, &page);
-    if (!list || page != SGNativeAlbum) return NO;
-    NSString *section = SGNativeRecordHeading(list, page, path, headingIn(cell));
+static BOOL collapsed(UICollectionViewCell *cell, UICollectionView *list, NSIndexPath *path) {
+    if (!path) return NO;
+    NSString *section = SGNativeRecordHeading(list, SGNativeAlbum, path, headingIn(cell));
     return section && SGNativeSectionHidden(section, sections, kSections, sectionMask);
 }
-
-%hook _TtC12Element_List18CollectionViewCell
-- (UICollectionViewLayoutAttributes *)preferredLayoutAttributesFittingAttributes:(UICollectionViewLayoutAttributes *)attributes {
-    UICollectionViewLayoutAttributes *result = %orig;
-    if (!collapsed((UICollectionViewCell *)self, attributes.indexPath)) return result;
-    result.size = CGSizeMake(result.size.width, 0);
-    ((UIView *)self).clipsToBounds = YES;
-    return result;
-}
-%end
 
 %ctor {
     if (!SGNativeUI()) return;
     albumPages = [NSHashTable weakObjectsHashTable];
     SGObserveNativePreferences(^{
         sectionMask = SGNativeSectionMask(sections, kSections);
+        SGNativeAlbumFilter = sectionMask ? collapsed : NULL;
         buttonMask = SGNativeMarkerMask(buttons, sizeof(buttons) / sizeof(*buttons));
         BOOL move = SGFlag(SGKeyAlbumDownloadMenu, NO);
         if (move != downloadMenu) {
@@ -187,6 +174,5 @@ static BOOL collapsed(UICollectionViewCell *cell, NSIndexPath *path) {
     %init;
     SGRequireClasses(@[
         @"_TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView",
-        @"_TtC12Element_List18CollectionViewCell",
     ]);
 }

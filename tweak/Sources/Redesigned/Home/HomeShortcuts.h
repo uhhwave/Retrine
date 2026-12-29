@@ -14,14 +14,10 @@ NSString *SGRHomeShortcutDisplaySubtitle(NSDictionary<NSString *, NSString *> *s
 
 // Execution & Home strip UI (main thread).
 BOOL SGRHomeExecuteShortcut(NSDictionary<NSString *, NSString *> *shortcut, UIView *sourceView);
-UIView *SGRHomeCustomShortcutsStrip(void);
-CGFloat SGRHomeCustomShortcutsStripHeight(CGFloat width);
-void SGRHomeRefreshCustomShortcutsStrip(UIView *strip);
 
 // Runtime bridge for Home files compiled in standalone harnesses without HomeShortcuts.m.
 @interface SGRHomeShortcuts : NSObject
-+ (BOOL)shouldShowStrip;
-+ (UIView *)makeStrip;
-+ (CGFloat)stripHeightForWidth:(CGFloat)width;
-+ (void)refreshStrip:(UIView *)strip;
++ (UIView *)stripUpdating:(UIView *)strip width:(CGFloat)width;
 @end
+
+#define SGRHomeStripHeightChanged @"SGRHomeStripHeightChanged"

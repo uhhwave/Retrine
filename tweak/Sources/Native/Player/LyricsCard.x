@@ -64,7 +64,7 @@ static void applyCardGlass(UIView *card) {
     }
     objc_setAssociatedObject(cell, &kCardKey, card, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     sg_lyricsCardRoot = cell;
-    SGStripPlayerSurface(cell, paint);
+    SGStripPlayerSurface(cell, paint, nil);
     UIView *glass = SGGlassFor(cell, &kCardGlassKey);
     // Dark whatever the system is set to, as the player's header panes are (Player.x): light glass under
     // white lyrics otherwise, on a phone in light mode.

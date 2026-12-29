@@ -53,3 +53,11 @@ void SGAudioQualitySetRedesignedBackdrop(UIView *unitView, CGFloat lightness);
 CGFloat SGAudioQualityStandardInk(void);
 CGFloat SGAudioQualityStandardFill(void);
 UIView *SGAudioQualityShownBadge(UIView *unitView);
+// The playing tier as last reported (None when off, remote, or not a song).
+SGAudioTier SGAudioQualityCurrentTier(void);
+// Re-lays out open badges (e.g. when a pending "Next: …" pick changes).
+void SGAudioQualityRefresh(void);
+// Connects the redesigned badge to its quality menu, pending-next text, chorus-room check, and stack touch router.
+void SGAudioQualitySetRedesignedMenu(UIMenu *(*makeMenu)(void), NSString *(*nextText)(void),
+                                     BOOL (*fitsBeside)(UIView *unit, CGFloat width, CGFloat room),
+                                     void (*registerChip)(UIView *unit, UIControl *chip));

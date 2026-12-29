@@ -102,7 +102,7 @@ static void checkAIGaps(void) {
         NSString *track = [NSString stringWithFormat:@"gap-automatic-%@", provider];
         NSArray<SGKaraokeLine *> *lines = aiLines(@[@"First", @"Second", @"Third"]);
         gapReplies(service, @[@"L0001\t첫째\nL0002\t\nL0003\t", @"L0001\t둘째\nL0002\t셋째"]);
-        NSUInteger revision = SGRAutoTranslationClaim(track, @"ko");
+        NSUInteger revision = SGRAutoTranslationClaim(track, @"ko", lines);
         CHECK(revision);
         __block BOOL finished = NO;
         SGRTranslateLyrics(lines, track, @"ko", revision,

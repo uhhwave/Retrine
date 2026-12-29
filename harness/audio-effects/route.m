@@ -10,6 +10,38 @@
 #import "AudioEffects.h"
 #import "AudioEffectsApply.h"
 #import "AudioEffectsPresets.h"
+#import "Shared/Player/SpeedPitchSongs.h"
+#import "Shared/Player/SpeedPitch.h"
+#import "Reverb.inc"
+@class UIMenuElement;
+#import "TrackObserver.inc"
+
+@interface RouteTrack : NSObject
+@property (nonatomic, copy) NSString *URI, *trackTitle, *artistName;
+@property (nonatomic, copy) NSDictionary *metadata;
+@end
+@implementation RouteTrack
+@end
+@interface RouteReport : NSObject
+@property (nonatomic, strong) RouteTrack *track;
+@end
+@implementation RouteReport
+@end
+
+NSNotificationName const UIApplicationDidEnterBackgroundNotification = @"HarnessBackground";
+static RouteReport *report;
+static NSString *cachedGenre;
+NSString *SGDJCachedGenre(NSString *uri) { return cachedGenre; }
+NSString *SGURIString(id uri) { return uri; }
+SPTPlayerState *SGPlayerState(void) { return (id)report; }
+void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {}
+double SGPlayerSpeed(void) { return 1; }
+float SGPlayerPitch(void) { return 0; }
+BOOL SGPlayerPitchFollowsSpeed(void) { return YES; }
+BOOL SGTrySetPlayerSpeed(double value) { return YES; }
+BOOL SGTrySetPlayerPitch(float value) { return YES; }
+BOOL SGAcceptManualPlayerPitch(float value) { return YES; }
+BOOL SGSetPlayerPitchFollowsSpeed(BOOL value) { return YES; }
 
 static int failures;
 static NSString *suite;
@@ -49,17 +81,19 @@ static void check(BOOL ok, NSString *what) {
 // The engine is not here; what it is handed is counted by whether the output baseline was stored by then.
 // A process told to die at the Nth apply made with a baseline stored dies there, as a kill half-way through
 // handing a preset to the engine would: what is stored by then stays.
-static BOOL countApplies;
+static BOOL countApplies, requireAutomatic;
 static int appliesWithBaseline, appliesWithoutBaseline;
 static int dieAtApply, appliesToDeath;
 void SGDSPApply(NSString *effect) {
+    if (requireAutomatic && !SGDSPFollowingPreset()) check(NO, @"automatic change cannot retry a quarantined effect");
     if (!countApplies) return;
     if (tracingFactory) {
         NSString *stack = [NSThread.callStackSymbols componentsJoinedByString:@"\n"];
         sawApplyValues |= [stack containsString:@" SGDSPApplyValues +"];
         sawManualLoader |= [stack containsString:@" SGDSPLoadBuiltInPreset +"];
     }
-    if ([NSUserDefaults.standardUserDefaults objectForKey:SGKeyDSPOutputBaseline]) appliesWithBaseline++;
+    if ([NSUserDefaults.standardUserDefaults objectForKey:SGKeyDSPOutputBaseline] ||
+        [NSUserDefaults.standardUserDefaults objectForKey:SGKeyDSPTrackBaseline]) appliesWithBaseline++;
     else appliesWithoutBaseline++;
     if (dieAtApply && appliesWithBaseline && ++appliesToDeath == dieAtApply) {
         [NSUserDefaults.standardUserDefaults synchronize];
@@ -575,11 +609,221 @@ static int checkDeletionCollision(BOOL first) {
     return failures;
 }
 
+static NSString *const trackA = @"spotify:track:abcdefghijklmnopqrstuv";
+static NSString *const trackB = @"spotify:track:1234567890123456789012";
+
+static void playA(void) {
+    SGDSPTrackChanged(trackA, @"First", @"Player", @{@"artist_genres": @[@"Soul", @" Jazz "]}, nil);
+}
+
+static void playB(void) {
+    SGDSPTrackChanged(trackB, @"Second", @"Duo", nil, nil);
+}
+
+static void consecutiveTracks(void) {
+    clearDefaults();
+    userValues();
+    savePresets();
+    SGDSPSetTrackPreset(@{@"uri": trackA, @"title": @"First", @"artist": @"Player"}, bass());
+    SGDSPSetTrackPreset(@{@"uri": trackB, @"title": @"Second", @"artist": @"Duo"}, @"Wide");
+    NSString *trackC = @"spotify:track:abcdefghijklmnopqrstuC";
+    for (int edit = 0; edit <= 1; edit++) {
+        playA();
+        if (edit) SGDSPSetNumber(SGKeyDSPPostGain, -5);
+        playB();
+        check(SGDSPSwitch(SGKeyDSPStereoWide) && SGDSPNumber(SGKeyDSPPostGain) == 0, @"second track overrides first");
+        SGDSPTrackChanged(trackC, @"Third", nil, nil, nil);
+        if (edit) check(SGDSPSwitch(SGKeyDSPBass) && SGDSPNumber(SGKeyDSPPostGain) == -5, @"manual edit on A returns after mapped B");
+        else check(userValuesBack(), @"untouched A and B restore pre-A settings");
+    }
+}
+
+static void unrememberedHeadphone(void) {
+    clearDefaults();
+    userValues();
+    SGDSPSaveUserPresetValues(@"Plain", @{SGKeyDSPBass: @YES, SGKeyDSPGraphicEq: @NO, SGKeyDSPGraphicEqNodes: @""});
+    SGAutoEqApplyText(@"Plain pick", kLine);
+    SGDSPSetTrackPreset(@{@"uri": trackA, @"title": @"First", @"artist": @"Player"}, @"Plain");
+    playA();
+    check(!SGAutoEqOutputRemembered(SGAutoEqOutputUID()) && SGDSPSwitch(SGKeyDSP) && SGDSPSwitch(SGKeyDSPBass) &&
+          [playing() isEqual:@"Plain pick"] && [SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:kLine],
+          @"user preset without Graphic EQ retains an unremembered headphone correction");
+    SGDSPSaveUserPresetValues(@"Empty", @{SGKeyDSPGraphicEq: @YES, SGKeyDSPGraphicEqNodes: @""});
+    SGDSPSetGenrePreset(@"Jazz", @"Empty");
+    SGDSPSetTrackPreset(SGDSPPlayingTrack(), nil);
+    check([playing() isEqual:@"Plain pick"] && [SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:kLine],
+          @"an empty genre preset curve keeps the active correction");
+    playB();
+    check(userValuesBack() && [playing() isEqual:@"Plain pick"] && [SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:kLine],
+          @"unremembered correction remains after leaving the track");
+}
+
+static void keptReverb(void) {
+    clearDefaults();
+    userValues();
+    SGPlayerSetReverb(22);
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSDictionary *kept = @{trackA: @{@"speed": @1, @"pitch": @0, @"follows": @YES, @"reverb": @0, @"timestamp": @1}};
+    [store setObject:kept forKey:SGKeySpeedPitchSongs];
+    SGDSPSetTrackPreset(@{@"uri": trackA, @"title": @"First", @"artist": @"Player"}, @{@"factory": @"concert_hall"});
+    SGSpeedPitchSongs *songs = [[SGSpeedPitchSongs alloc] initWithDefaults:store];
+    SGDSPTrackObserver *observer = [SGDSPTrackObserver new];
+    report = [RouteReport new];
+    report.track = [RouteTrack new];
+    report.track.URI = trackA;
+    [songs playerStateDidReport:SGPlayerState()];
+    [observer playerStateDidChange:SGPlayerState()];
+    check(SGPlayerReverb() == 40 && SGDSPSwitch(SGKeyDSPStereoWide), @"Concert hall overrides kept zero reverb");
+    report.track.URI = trackB;
+    [songs playerStateDidReport:SGPlayerState()];
+    [observer playerStateDidChange:SGPlayerState()];
+    check([[store dictionaryForKey:SGKeySpeedPitchSongs] isEqual:kept], @"kept reverb record unchanged by automatic DSP");
+    check(userValuesBack() && SGPlayerReverb() == 22 && !SGDSPSwitch(SGKeyDSPStereoWide) &&
+          ![store objectForKey:SGKeyDSPTrackBaseline], @"leaving kept song restores reverb and the original DSP baseline");
+
+    for (NSNumber *clear in @[@NO, @YES]) {
+        [store setObject:kept forKey:SGKeySpeedPitchSongs];
+        songs = [[SGSpeedPitchSongs alloc] initWithDefaults:store];
+        report.track.URI = trackA;
+        [songs playerStateDidReport:SGPlayerState()];
+        [observer playerStateDidChange:SGPlayerState()];
+        [songs setKept:NO];
+        check(!songs.kept && SGPlayerReverb() == 40, @"turning off Keep leaves Concert hall audible");
+        if (clear.boolValue) {
+            SGDSPSetTrackPreset(SGDSPPlayingTrack(), nil);
+            check(SGPlayerReverb() == 22 && userValuesBack(), @"clearing the preset after unkeep restores 22% on the same track");
+        } else {
+            report.track.URI = trackB;
+            [songs playerStateDidReport:SGPlayerState()];
+            [observer playerStateDidChange:SGPlayerState()];
+            check(SGPlayerReverb() == 22 && userValuesBack(), @"advancing after unkeep restores 22% on the unmapped track");
+        }
+    }
+}
+
+static void lateGenre(void) {
+    clearDefaults();
+    userValues();
+    SGDSPSetGenrePreset(@"rock", bass());
+    SGDSPSetGenrePreset(@"jazz", @{@"factory": @"concert_hall"});
+    SGDSPTrackObserver *observer = [SGDSPTrackObserver new];
+    report = [RouteReport new];
+    report.track = [RouteTrack new];
+    report.track.URI = trackA;
+    [observer playerStateDidChange:SGPlayerState()];
+    __block int changes = 0;
+    id token = [NSNotificationCenter.defaultCenter addObserverForName:SGDSPTrackPresetsChangedNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { changes++; }];
+    report.track.metadata = @{@"genre": @"Rock"};
+    [observer playerStateDidReport:SGPlayerState()];
+    check(changes == 1 && SGDSPSwitch(SGKeyDSPBass), @"late genre on a same-URI report applies and refreshes UI");
+    SGDSPSetNumber(SGKeyDSPPostGain, 5);
+    [observer playerStateDidReport:SGPlayerState()];
+    check(changes == 1 && SGDSPNumber(SGKeyDSPPostGain) == 5, @"position-only report leaves edits and UI unchanged");
+    report.track.URI = trackB;
+    report.track.metadata = nil;
+    [observer playerStateDidChange:SGPlayerState()];
+    cachedGenre = @"Jazz";
+    [NSNotificationCenter.defaultCenter postNotificationName:SGDJCachedGenreDidChange object:trackB];
+    check(changes == 3 && SGPlayerReverb() == 40, @"cached genre arrival reevaluates the playing track without a report");
+    [NSNotificationCenter.defaultCenter removeObserver:token];
+    cachedGenre = nil;
+}
+
+static int trackRestart(NSString *phase) {
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    if ([phase isEqual:@"track-apply"] || [phase isEqual:@"track-edit"]) {
+        clearDefaults();
+        userValues();
+        route(kMappedA, @"Headphones");
+        playA();
+        if ([phase isEqual:@"track-apply"]) {
+            countApplies = YES;
+            dieAtApply = 2;
+        }
+        SGDSPSetTrackPreset(SGDSPPlayingTrack(), bass());
+        check(!dieAtApply, @"interrupted track apply should exit in the setter");
+        SGDSPSetNumber(SGKeyDSPPostGain, 5);
+        [store synchronize];
+        return failures;
+    }
+    BOOL edited = [phase isEqual:@"track-retain"];
+    check([[store dictionaryForKey:SGKeyDSPTrackBaseline][@"pending"] boolValue] == !edited,
+          @"interrupted writes persist the track's pending marker, completed writes do not");
+    route(kMappedA, @"Headphones");
+    if ([phase isEqual:@"track-recover"]) {
+        playB();
+        check(userValuesBack() && ![store objectForKey:SGKeyDSPTrackBaseline], @"restore interrupted in the setter finishes at relaunch");
+    } else {
+        playA();
+        check(SGDSPSwitch(SGKeyDSPBass) && SGDSPNumber(SGKeyDSPBassGain) == 8, @"same track completes an interrupted apply");
+        if (edited) {
+            check(SGDSPNumber(SGKeyDSPPostGain) == 5, @"same track at relaunch retains manual edits");
+            playB();
+            check(SGDSPNumber(SGKeyDSPPostGain) == 5 && ![store objectForKey:SGKeyDSPTrackBaseline],
+                  @"unmapped track keeps manual edits instead of restoring");
+        } else {
+            countApplies = YES;
+            dieAtApply = 2;
+            playB();
+            check(NO, @"interrupted track restore should exit in the setter");
+        }
+    }
+    return failures;
+}
+
+static void trackPresets(void) {
+    clearDefaults();
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    userValues();
+    savePresets();
+    route(kAirPods, @"AirPods");
+    SGAutoEqApplyText(@"Pods", kLine);
+    SGAutoEqRememberOutput(YES);
+    SGAutoEqSetOutputPreset(@"Wide");
+    SGDSPSetSwitch(SGKeyDSP, NO);
+    requireAutomatic = YES;
+    SGDSPSetGenrePreset(@"  JAZZ", @"Night");
+    playA();
+    check(nightApplied() && [playing() isEqual:@"Pods"], @"normalized artist genre beats output while keeping its correction");
+    SGDSPSetTrackPreset(SGDSPPlayingTrack(), bass());
+    check(SGDSPNumber(SGKeyDSPBassGain) == 8 && [playing() isEqual:@"Pods"], @"track beats genre and factory keeps headphones");
+    SGDSPSetAutoSwitch(NO);
+    check(SGDSPSwitch(SGKeyDSPStereoWide) && [playing() isEqual:@"Pods"], @"turning off restores the output");
+    SGDSPSetAutoSwitch(YES);
+    check(SGDSPSwitch(SGKeyDSPBass) && !SGDSPSwitch(SGKeyDSP), @"turning on evaluates now without enabling master");
+    route(kSpeaker, @"Speaker");
+    check(SGDSPSwitch(SGKeyDSPBass) && [playing() isEqual:@"off"] && !baseline(), @"moving to plain output under track removes only route effects");
+    route(kAirPods, @"Pods");
+    check(SGDSPSwitch(SGKeyDSPBass) && [playing() isEqual:@"Pods"], @"moving back reapplies correction under track");
+    SGDSPTrackChanged(trackB, @"Second", @"Duo", nil, @{@"genre": @"Jazz"});
+    check(nightApplied(), @"context genre follows track preset");
+    playB();
+    check(SGDSPSwitch(SGKeyDSPStereoWide) && [playing() isEqual:@"Pods"], @"unmapped track restores original lower layer");
+    route(kSpeaker, @"Speaker");
+    check(userValuesBack() && !baseline(), @"leaving output restores original user values");
+    playA();
+    SGDSPSetTrackPreset(SGDSPPlayingTrack(), @"Night");
+    SGDSPSetGenrePreset(@"podcast", @"Night");
+    playB();
+    SGDSPSetTrackPreset(SGDSPPlayingTrack(), @"Night");
+    SGDSPDeleteUserPreset(@"Night");
+    check(![store dictionaryForKey:SGKeyDSPTrackPresets].count && ![store dictionaryForKey:SGKeyDSPGenrePresets].count &&
+          userValuesBack(), @"deleting active user preset settles playback and detaches all tracks and genres");
+    SGDSPSetGenrePreset(@"podcast", bass());
+    SGDSPTrackChanged(@"spotify:episode:abcdefghijklmnopqrstuv", @"Show", nil, nil, nil);
+    check(SGDSPSwitch(SGKeyDSPBass), @"episode matches podcast rule");
+    SGDSPTrackChanged(nil, nil, nil, nil, nil);
+    check(userValuesBack() && !SGDSPSwitch(SGKeyDSP), @"empty playback restores user values without enabling master");
+    requireAutomatic = NO;
+}
+
 int main(int argc, char **argv) {
     suite = argc > 2 ? @(argv[2]) : [@"dev.retrine.route." stringByAppendingString:NSUUID.UUID.UUIDString];
     RouteDefaults *defaults = [[RouteDefaults alloc] initWithSuiteName:suite];
     method_setImplementation(class_getClassMethod(NSUserDefaults.class, @selector(standardUserDefaults)),
                              imp_implementationWithBlock(^NSUserDefaults *(id cls) { return defaults; }));
+    if (argc > 1 && [@(argv[1]) hasPrefix:@"track-"]) return trackRestart(@(argv[1]));
     if (argc > 1 && !strcmp(argv[1], "correction-relaunch")) {
         SGAutoEqOutputChanged(kAirPods, @"AirPods");
         check(!SGDSPSwitch(SGKeyDSPGraphicEq) && [SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:kLine],
@@ -745,6 +989,16 @@ int main(int argc, char **argv) {
         SGDSPSetSwitch(SGKeyDSPGraphicEq, NO);
         [defaults synchronize];
         relaunchPhase(@"correction-relaunch");
+        trackPresets();
+        consecutiveTracks();
+        unrememberedHeadphone();
+        keptReverb();
+        lateGenre();
+        relaunchPhase(@"track-apply");
+        relaunchPhase(@"track-restore");
+        relaunchPhase(@"track-recover");
+        relaunchPhase(@"track-edit");
+        relaunchPhase(@"track-retain");
         clearDefaults();
         [defaults removePersistentDomainForName:suite];
         printf("%d failed\n", failures);

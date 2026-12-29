@@ -202,8 +202,13 @@ static void dressButton(UIView *button) {
     if (button.alpha < 0.01) showAt(button, 0);
 }
 
+UIView *SGRPlaylistChipGlass(UIView *chip) {
+    return objc_getAssociatedObject(chip, &kPaneKey);
+}
+
 static void glassCapsule(UIView *chip) {
     if (!chip.window || chip.bounds.size.width <= 1 || !SGRPlaylistPageOf(chip)) return;
+    if (SGRPlaylistSelectHost(chip)) return;
     UIView *pane = SGRGlassCapsuleInside(chip, &kPaneKey, chip.bounds.size, NO);
     for (UIView *part in chip.subviews) {
         if (part == pane) continue;
@@ -368,9 +373,14 @@ static CGFloat buttonX(UIView *button, CGFloat x) {
     sRowClass = NSClassFromString(@"_TtCE15Encore_ChipsKitO16EncoreFoundation6Encore15NestedChipsView");
     if (sChipClass && sPillClass && sItemClass && sButtonClass && sRowClass) {
         %init(PlaylistGenres);
-        SGRPassView(NSClassFromString(@"_TtC28CollectionSongs_PlaylistImpl24HorizontalEdgeFadingView"), ^(UIView *fade) {
-            if (fade.layer.mask && SGRPlaylistPageOf(fade)) fade.layer.mask = nil;
-        });
+        // The readable container owns the scroll insets, not NestedChipsView's cut-out mask.
+        for (NSString *name in @[@"_TtC28CollectionSongs_PlaylistImpl24HorizontalEdgeFadingView",
+                                 @"_TtC28CollectionSongs_PlaylistImplP33_894BD2856A50CDA1F47031F23BF98EB226ReadableChipsContainerView"]) {
+            SGRPassView(NSClassFromString(name), ^(UIView *container) {
+                if ([container.layer.mask isKindOfClass:CAGradientLayer.class] && SGRPlaylistPageOf(container))
+                    container.layer.mask = nil;
+            });
+        }
     }
     if (SGEnabled(SGRKeyPlaylistHideCuration)) return;
     SGRPassView(NSClassFromString(@"Toolbar_ChipKit.ToolbarChipControl"), ^(UIView *chip) { glassCapsule(chip); });

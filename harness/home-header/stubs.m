@@ -10,6 +10,7 @@
 #import "../album/motion-player-double.h"
 
 UIView *SGBarTab(NSString *ident) { return nil; }
+NSString *const SGPlayerTransitionEndedNotification = @"spotifyglass.playerTransitionEnded";
 
 // The hooks install: this is the redesign.
 BOOL SGRedesignedUI(void) { return YES; }

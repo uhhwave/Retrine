@@ -153,7 +153,7 @@ static void startPage(NSString *way) {
     [added addTarget:added action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
     [row addSubview:added];
     NSString *link = [way isEqual:@"queue"] ? @"spotify:now-playing:queue" : [way isEqual:@"create"] ? @"spotify:create-menu"
-        : @"spotify:collection:tracks";
+        : [way isEqual:@"recognition"] ? @"retrine:music-recognition" : @"spotify:collection:tracks";
     void (^pass)(void) = ^{
         place(@"홈", homeItem);
         place(@"검색하기", searchItem);
@@ -193,7 +193,7 @@ static void startPage(NSString *way) {
         [[SPTLinkDispatcherImplementation new] setMainUILoaded:YES];
         settle(0.05);
         HARNESS_CHECK(added.taps == 1 && !SGStartPagePending);
-    } else if ([way isEqual:@"touched-before-links"] || [way isEqual:@"queue"] || [way isEqual:@"create"]) {
+    } else if ([way isEqual:@"touched-before-links"] || [way isEqual:@"queue"] || [way isEqual:@"create"] || [way isEqual:@"recognition"]) {
         pass();
         if ([way hasPrefix:@"touched"]) touch(UITouchPhaseBegan);
         HARNESS_CHECK(!SGStartPagePending);
@@ -258,7 +258,8 @@ static void tabs(void) {
     HARNESS_CHECK(!SGBarTab(@"tab:search") && !SGBarTab(@"never"));
 
     NSArray *pages = SGBarTabsWithPage(@[@{@"id": @"tab:home"}, @{@"id": @"tab:create"}, @{@"id": @"tab:upsell"},
-        @{@"id": @"own", @"uri": @"spotify:collection:tracks"}, @{@"id": @"queue", @"uri": @"spotify:now-playing:queue"}]);
+        @{@"id": @"own", @"uri": @"spotify:collection:tracks"}, @{@"id": @"queue", @"uri": @"spotify:now-playing:queue"},
+        @{@"id": @"recognition", @"uri": @"spotify:retrine:music-recognition"}]);
     HARNESS_CHECK([[pages valueForKey:@"id"] isEqual:(@[@"tab:home", @"own"])]);
 }
 
@@ -300,6 +301,10 @@ static void waits(void) {
     HARNESS_CHECK(SGTapActionOf(@"own", SGTapDouble) == SGTapLyrics);
     redesigned = NO;
     HARNESS_CHECK(!SGTapWaits(@"own", single, nil) && SGTapPickedOf(@"own", SGTapDouble) == SGTapLyrics);
+    SGSetTapAction(@"own", SGTapDouble, 104);
+    HARNESS_CHECK([SGTapActionChoices(NO) containsObject:@104] && [SGTapActionChoices(YES) containsObject:@104]);
+    SGTapPerform(@"own", SGTapDouble);
+    HARNESS_CHECK([opened isEqual:@"retrine:music-recognition"]);
     redesigned = YES;
     SGSetTapAction(@"own", SGTapDouble, SGGestureNothing);
     SGSetTapAction(@"tab:search", SGTapDouble, SGGestureNothing);

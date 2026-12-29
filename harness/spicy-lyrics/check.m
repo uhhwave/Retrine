@@ -3,6 +3,7 @@
 // the words are filler. Exits non-zero on the first wrong answer.
 #import <UIKit/UIKit.h>
 #import "Shared/LyricsSources/LyricsSources.h"
+#import "Shared/LyricsSources/LyricsCache.h"
 #import <Security/Security.h>
 // Credential invalidation is real; the harness never touches the user's Keychain.
 static NSString *sg_testKey;
@@ -16,18 +17,23 @@ static OSStatus readTestKey(CFDictionaryRef query, CFTypeRef *data) {
     *data = CFBridgingRetain([sg_testKey dataUsingEncoding:NSUTF8StringEncoding]);
     return errSecSuccess;
 }
+static BOOL sg_cacheOnMain;
+#define SGLyricsCachePut(...) (sg_cacheOnMain = NSThread.isMainThread, SGLyricsCachePut(__VA_ARGS__))
 #define SecItemDelete ignoreKeyDelete
 #define SecItemCopyMatching readTestKey
 #import "Shared/LyricsSources/SpicyLyrics.m"
 #undef SecItemDelete
 #undef SecItemCopyMatching
+#undef SGLyricsCachePut
 
 // What SpicyLyrics.m reaches outside the parser for; none of it but the result class is used here.
 @implementation SGLyricsResult
 @end
 @implementation SGLyricsLink
 @end
+static BOOL sg_pageOnWorker;
 void SGLyricsPageLines(NSArray<SGKaraokeLine *> *lines, NSArray<NSNumber *> **starts, NSArray<NSString *> **texts) {
+    sg_pageOnWorker = !NSThread.isMainThread;
     *starts = [lines valueForKey:@"start"];
     *texts = @[];
 }
@@ -76,14 +82,31 @@ static NSHTTPURLResponse *reply(NSInteger status, NSDictionary *headers) {
     return [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://api.spicylyrics.org/"] statusCode:status HTTPVersion:@"HTTP/1.1" headerFields:headers];
 }
 
-// Asks for a track and says what came back: the result, or nil, at once since the stub answers at once.
+static void awaitCompletion(BOOL (^completed)(void)) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (!completed() && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    CHECK(completed());
+}
+
+static SGLyricsResult *askQuery(SGLyricsQuery *query, NSString *key) {
+    __block SGLyricsResult *answer;
+    __block BOOL completed = NO;
+    void (^done)(SGLyricsResult *) = ^(SGLyricsResult *result) {
+        CHECK(NSThread.isMainThread && !completed);
+        answer = result;
+        completed = YES;
+    };
+    if (key) SGSpicyLyricsAskWith(key, query, done);
+    else SGSpicyLyricsAsk(query, done);
+    awaitCompletion(^BOOL { return completed; });
+    return answer;
+}
+
 static SGLyricsResult *ask(NSString *trackID) {
     SGLyricsQuery *query = [SGLyricsQuery new];
     query.trackID = trackID;
-    __block SGLyricsResult *answer = (id)@"unanswered";
-    SGSpicyLyricsAskWith(@"sl_pk_harness_key", query, ^(SGLyricsResult *result) { answer = result; });
-    CHECK(![(id)answer isEqual:@"unanswered"]);
-    return answer;
+    return askQuery(query, @"sl_pk_harness_key");
 }
 
 static SGLyricsResult *parse(NSString *json) {
@@ -117,8 +140,7 @@ static void checkCredentialGeneration(void) {
     CHECK(completed == 1);
     sg_reply = reply(200, @{});
     sg_body = @{@"Body": @{@"Type": @"Static", @"Lines": @[@{@"Text": @"New credential"}]}};
-    __block SGLyricsResult *answer;
-    SGSpicyLyricsAskWith(@"sl_pk_new_harness", query, ^(SGLyricsResult *result) { answer = result; });
+    SGLyricsResult *answer = askQuery(query, @"sl_pk_new_harness");
     CHECK([SGKaraokeLineText(answer.karaokeLines.firstObject) isEqual:@"New credential"]);
     // A stale success must not seed the new credential's cache or rate-limit clock either.
     SGSpicyLyricsForgetKey();
@@ -129,10 +151,33 @@ static void checkCredentialGeneration(void) {
     sg_delayedReply(@{@"Body": @{@"Type": @"Static", @"Lines": @[@{@"Text": @"Old credential"}]}},
                     reply(200, @{@"RateLimit-Remaining": @"0", @"RateLimit-Reset": @"60"}));
     sg_delayedReply = nil;
-    answer = nil;
-    SGSpicyLyricsAskWith(@"sl_pk_new_harness", query, ^(SGLyricsResult *result) { answer = result; });
+    answer = askQuery(query, @"sl_pk_new_harness");
     CHECK([SGKaraokeLineText(answer.karaokeLines.firstObject) isEqual:@"New credential"]);
     puts("credentials: stale refusal, answer and rate limit discarded with completion");
+}
+
+static void checkSheetWorker(void) {
+    SGSpicyLyricsForgetKey();
+    SGLyricsQuery *query = SGLyricsQuery.new;
+    query.trackID = @"0123456789abcdefghijkW";
+    sg_reply = reply(200, @{});
+    sg_body = @{@"Body": @{@"Type": @"Line", @"Content": @[@{@"Text": @"Worker line", @"StartTime": @1}]}};
+    sg_pageOnWorker = NO;
+    sg_replyFailure = nil;
+    __block BOOL retired = NO;
+    SGSpicyLyricsAskWith(@"sl_pk_old_harness", query, ^(SGLyricsResult *result) {
+        CHECK(NSThread.isMainThread && !result);
+        retired = YES;
+    });
+    // Transport already replied, but the worker cannot publish until main yields.
+    SGSpicyLyricsForgetKey();
+    awaitCompletion(^BOOL { return retired; });
+    CHECK(sg_pageOnWorker && sg_replyFailure.code == NSURLErrorCancelled);
+    NSUInteger sent = sg_sent;
+    sg_cacheOnMain = NO;
+    SGLyricsResult *fresh = askQuery(query, @"sl_pk_new_harness");
+    CHECK(sg_cacheOnMain && [SGKaraokeLineText(fresh.karaokeLines.firstObject) isEqual:@"Worker line"] && sg_sent == sent + 1);
+    CHECK(askQuery(query, nil) == fresh && sg_sent == sent + 1);
 }
 
 static void checkKeychainCache(void) {
@@ -141,9 +186,8 @@ static void checkKeychainCache(void) {
     query.trackID = @"0123456789abcdefghijkK";
     sg_reply = reply(200, @{});
     sg_body = @{@"Body": @{@"Type": @"Static", @"Lines": @[@{@"Text": @"Cached answer"}]}};
-    SGSpicyLyricsAskWith(@"sl_pk_explicit_key", query, ^(SGLyricsResult *result) { CHECK(result); });
-    __block SGLyricsResult *answer;
-    SGSpicyLyricsAsk(query, ^(SGLyricsResult *result) { answer = result; });
+    CHECK(askQuery(query, @"sl_pk_explicit_key"));
+    SGLyricsResult *answer = askQuery(query, nil);
     CHECK([SGKaraokeLineText(answer.karaokeLines.firstObject) isEqual:@"Cached answer"] && sg_keyReads == 0);
     SGSpicyLyricsForgetKey();
     for (NSUInteger i = 0; i < 10; i++)
@@ -153,7 +197,7 @@ static void checkKeychainCache(void) {
     SGSpicyLyricsForgetKey();
     sg_testKey = @"sl_pk_new_stored_key";
     sg_body = @{@"Body": @{@"Type": @"Static", @"Lines": @[@{@"Text": @"Stored credential"}]}};
-    SGSpicyLyricsAsk(query, ^(SGLyricsResult *result) { answer = result; });
+    answer = askQuery(query, nil);
     CHECK([SGKaraokeLineText(answer.karaokeLines.firstObject) isEqual:@"Stored credential"]);
     CHECK([sg_headers[@"Authorization"] isEqual:@"Bearer sl_pk_new_stored_key"]);
     for (NSUInteger i = 0; i < 10; i++) CHECK(SGSpicyLyricsKeySet());
@@ -169,8 +213,7 @@ static void checkKeychainCache(void) {
           sg_replyFailure.code == errSecInteractionNotAllowed);
     // Unlocking needs neither a save/remove nor a restart to recover.
     sg_keyReadStatus = errSecSuccess;
-    answer = nil;
-    SGSpicyLyricsAsk(query, ^(SGLyricsResult *result) { answer = result; });
+    answer = askQuery(query, nil);
     CHECK([SGKaraokeLineText(answer.karaokeLines.firstObject) isEqual:@"Stored credential"]);
     CHECK([sg_headers[@"Authorization"] isEqual:@"Bearer sl_pk_unlocked_key"] && sg_keyReads == 5);
     CHECK(SGSpicyLyricsKeySet() && sg_keyReads == 5);
@@ -312,10 +355,10 @@ int main(void) {
         CHECK(!ask(@"0123456789abcdefghijkB") && !ask(@"0123456789abcdefghijkB") && sg_sent == 2);
 
         // A 429 is waited out, each skip counted as lost; then asked again.
-        sg_reply = reply(429, @{@"Retry-After": @"1"});
+        sg_reply = reply(429, @{@"Retry-After": @"90"});
         CHECK(!ask(@"0123456789abcdefghijkC") && sg_sent == 3);
         CHECK(!ask(@"0123456789abcdefghijkC") && sg_sent == 3 && sg_lost == 1);
-        [NSThread sleepForTimeInterval:1.1];
+        sg_waitUntil = uptime() - 1;
         sg_reply = reply(404, @{});
         CHECK(!ask(@"0123456789abcdefghijkC") && sg_sent == 4);
 
@@ -329,6 +372,7 @@ int main(void) {
         SGSpicyLyricsForget(nil);
         CHECK(!ask(@"0123456789abcdefghijkA"));
         checkCredentialGeneration();
+        checkSheetWorker();
         checkKeychainCache();
         puts("spicy lyrics: all checks passed");
     }

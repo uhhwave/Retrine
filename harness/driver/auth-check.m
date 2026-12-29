@@ -96,6 +96,8 @@ int main(int argc, const char *argv[]) {
         HARNESS_CHECK([SGRedactDiagnostics(@"before\ndriver: tailnet listener on phone:8085, token old-fixture\nafter", @{}) isEqualToString:@"before\n[redacted]\nafter"]);
         HARNESS_CHECK([SGRedactDiagnostics(@"prefix secret\nline suffix", @{@"spotifyglass.motion.token": @"secret\nline"}) isEqualToString:@"prefix [redacted] suffix"]);
         HARNESS_CHECK([SGRedactDiagnostics(@"ordinary", @{@"spotifyglass.title": @"ordinary"}) isEqualToString:@"ordinary"]);
+        HARNESS_CHECK([SGRedactDiagnostics(@"api_token=fixture\nAudD: fixture\nspotifyglass.musicRecognition.history=[title]\nkeep",
+                                           @{}) isEqual:@"[redacted]\n[redacted]\n[redacted]\nkeep"]);
         HARNESS_CHECK([SGRedactDiagnostics(@"spotifyglass.lyrics.openai.baseURL=https://example.test/v1",
             @{@"spotifyglass.lyrics.openai.baseURL":@"https://example.test/v1"}) isEqual:@"[redacted]=[redacted]"]);
         HARNESS_CHECK([SGRedactDiagnostics(@"Bearer fixture.123 sl_pk_fixture sk-fixture AIzafixture", @{})

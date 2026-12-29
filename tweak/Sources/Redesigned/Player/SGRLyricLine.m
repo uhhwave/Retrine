@@ -250,6 +250,7 @@ static UILabel *wordsLabel(NSString *text, UIFont *font, CGRect frame, CGFloat a
     SGKaraokeLine *line = moment.line < 0 ? nil : _lines[(NSUInteger)moment.line];
     BOOL rests = !line && moment.restTo - moment.restFrom >= SGLyricsPageBreakMs;
     if (_run.line != line || (_dots != nil) != rests || (rests && _dotsTo != moment.restTo)) {
+        SGRLyricRun *oldRun = _run;
         UIView *old = _run ?: (UIView *)_dots;
         _run = nil;
         _dots = nil;
@@ -269,13 +270,20 @@ static UILabel *wordsLabel(NSString *text, UIFont *font, CGRect frame, CGFloat a
             }
             [_dots playFrom:moment.restFrom to:_dotsTo];
         }
-        if (old) [UIView animateWithDuration:kOut animations:^{ old.alpha = 0; } completion:^(BOOL finished) { [old removeFromSuperview]; }];
-        UIView *fresh = _run ?: (UIView *)_dots;
-        if (fresh) {
-            fresh.alpha = 0;
-            [self addSubview:fresh];
-            [UIView animateWithDuration:kIn delay:old ? kOut : 0 options:UIViewAnimationOptionAllowUserInteraction
-                             animations:^{ fresh.alpha = 1; } completion:nil];
+        // Better lines of the song came, and the one sung says the same in them: nothing to see but its timing.
+        if (oldRun && _run && [_lines indexOfObjectIdenticalTo:oldRun.line] == NSNotFound &&
+            [SGKaraokeLineText(oldRun.line) isEqualToString:SGKaraokeLineText(line)]) {
+            [old removeFromSuperview];
+            [self addSubview:_run];
+        } else {
+            if (old) [UIView animateWithDuration:kOut animations:^{ old.alpha = 0; } completion:^(BOOL finished) { [old removeFromSuperview]; }];
+            UIView *fresh = _run ?: (UIView *)_dots;
+            if (fresh) {
+                fresh.alpha = 0;
+                [self addSubview:fresh];
+                [UIView animateWithDuration:kIn delay:old ? kOut : 0 options:UIViewAnimationOptionAllowUserInteraction
+                                 animations:^{ fresh.alpha = 1; } completion:nil];
+            }
         }
     }
     [_run showMs:position speed:speed];

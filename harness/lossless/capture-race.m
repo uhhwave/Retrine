@@ -3,6 +3,7 @@
 // included whole so its static capture state can be set up exactly; run under AddressSanitizer by capture-race.sh.
 #ifndef ONLY_GUARD
 #import <AudioToolbox/AudioToolbox.h>
+#import <Accelerate/Accelerate.h>
 #import <UIKit/UIKit.h>
 #import "../harness-fail.h"
 static int captureClock(useconds_t delay);
@@ -12,6 +13,8 @@ static OSStatus testRead(ExtAudioFileRef file, UInt32 *frames, AudioBufferList *
 static long testPark(dispatch_semaphore_t wake, dispatch_time_t delay);
 static void testAsync(dispatch_queue_t q, dispatch_block_t b);
 static void interleaveSkip(void);
+static dispatch_block_t afterBatch;
+#define vDSP_conv(...) do { vDSP_conv(__VA_ARGS__); if (afterBatch) afterBatch(); } while (0)
 #define SG_RING_READ_INTERLEAVE interleaveSkip
 #define usleep captureClock
 #define ExtAudioFileOpenURL testOpen
@@ -26,6 +29,7 @@ static void interleaveSkip(void);
 #undef ExtAudioFileOpenURL
 #undef ExtAudioFileSeek
 #undef ExtAudioFileRead
+#undef vDSP_conv
 #undef dispatch_time
 #undef dispatch_semaphore_wait
 #undef dispatch_async

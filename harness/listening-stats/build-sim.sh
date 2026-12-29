@@ -14,10 +14,11 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Shared/ListeningStats/ListeningStatsPage.m "$SRC"/Shared/ListeningStats/SGPlayLog.m \
     "$SRC"/Shared/ListeningStats/SGTopCharts.m "$SRC"/Shared/ListeningStats/SGRecap.m \
     "$SRC"/Shared/ListeningStats/TopChartPage.m "$SRC"/Shared/ListeningStats/RecapStory.m \
-    "$SRC"/Shared/ListeningStats/StatsPages.m "$SRC"/Shared/ListeningStats/SGTimes.m \
+    "$SRC"/Shared/ListeningStats/StatsPages.m "$SRC"/Shared/ListeningStats/SGTimes.m "$SRC"/Shared/ListeningStats/SGRecentPage.m \
     "$SRC"/Shared/ListeningStats/OtherDevices.m "$SRC"/Shared/ListeningStats/SGOtherPlays.m "$SRC"/Shared/AdBlock/Protobuf.m \
+    "$SRC"/Shared/SpotifyMetadata/SGShowCover.m "$SRC"/Shared/SpotifyMetadata/SGSongCovers.m "$SRC"/Shared/Player/SGPlace.m \
     "$SRC"/Settings/SGPage.m "$SRC/Settings/SGRestartBar.m" "$SRC"/Settings/SGPageStyle.m "$SRC"/Settings/SGModPage.m "$SRC/Settings/SGPictureCell.m" "$SRC"/Settings/SGSettingsSearch.m "$SRC"/Settings/SGSettingsIndex.m "$SRC"/Settings/SGGlowSwitch.m \
-    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGLocalize.m \
+    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGBackdropLuma.m "$SRC"/Core/SGLocalize.m \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework UniformTypeIdentifiers \
     "$SRC/Core/SGDataRoot.m" -o "$OUT/ListeningStatsHarness.app/ListeningStatsHarness"

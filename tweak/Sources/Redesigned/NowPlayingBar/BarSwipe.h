@@ -2,6 +2,7 @@
 
 @class SPTPlayerTrack;
 void SGRBarMotionStop(void);
+void SGRBarRestoreArtworkShape(UIView *artwork);
 static inline CGFloat SGRBarDisplayedRadius(UIView *artwork) {
     return artwork.layer.cornerRadius * fabs(artwork.transform.a);
 }
@@ -28,6 +29,7 @@ typedef NS_ENUM(NSInteger, SGRBarCoverOwnership) {
     SGRBarCoverMismatch,
     SGRBarCoverOwned,
     SGRBarCoverAwaitingKeys,
+    SGRBarCoverAwaitingImage,
 };
 
 @interface SGRBarSwipe (NativeArtwork)

@@ -84,7 +84,11 @@ void SGRRadioDownload(NSURL *url, void (^receive)(NSData *)) {
             [bytes appendData:data];
             next();
         };
-        request.done = ^(BOOL success) { receive(success ? bytes : nil); };
+        request.done = ^(BOOL success) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                receive(success ? bytes : nil);
+            });
+        };
         [request start:url media:NO range:nil];
     });
 }

@@ -79,6 +79,8 @@ static void checkCard(NSInteger style) {
     SGRThemeStyle = paint;
     HARNESS_CHECK(SGRHomeStyleLargeCard(card));
     SGRLargeCardParts *parts = objc_getAssociatedObject(card, &kPartsKey);
+    UIImageView *zoom = SGRHomeLargeCardCover(card);
+    HARNESS_CHECK(zoom.image && zoom.superview == card && !zoom.hidden && zoom.alpha > 0);
     HARNESS_CHECK([parts.title.text isEqual:@"Mix"] && title.alpha == 0 && holder.alpha == 0);
     HARNESS_CHECK([parts.surface.backgroundColor isEqual:UIColor.whiteColor]);
     HARNESS_CHECK(parts.surface.hidden == (style == 3));
@@ -109,6 +111,7 @@ static void checkCard(NSInteger style) {
     HARNESS_CHECK([parts.detail.textColor isEqual:(style == 5 || style == 2) ? UIColor.whiteColor : SGRStockSecondary()]);
     objc_setAssociatedObject(shelf.collectionViewLayout, &kLargeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     HARNESS_CHECK(!SGRHomeStyleLargeCard(card) && title.alpha == 1 && detail.alpha == 1 && holder.alpha == 1);
+    HARNESS_CHECK(!SGRHomeLargeCardCover(card));
     HARNESS_CHECK(!parts.back.superlayer && !parts.middle.superlayer && !parts.surface.superview && !parts.cover.superview);
     HARNESS_CHECK(card.subviews.count == 3 && !card.layer.masksToBounds && !card.layer.cornerRadius);
 }

@@ -28,7 +28,6 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMotion/CoreMotion.h>
 #import "Core/SGCore.h"
-#import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/PlayerState.h"
 #import "HeadGestures.h"
 
@@ -223,9 +222,9 @@ BOOL SGLikePlayingTrack(void) {
 // Whether it was sent: the player answers later, if at all.
 static BOOL perform(SGHeadAction action) {
     if (action == SGHeadActionLike) return SGLikePlayingTrack();
-    id<SPTPlayer> player = SGKaraokePlayer();
-    SPTPlayerState *state = [player respondsToSelector:@selector(state)] ? player.state : nil;
-    if (!state) {
+    id<SPTPlayer> player = SGPlayer();
+    SPTPlayerState *state = SGPlayerState();
+    if (!player || !state) {
         SGLog(@"head gestures: no player for action %ld", (long)action);
         return NO;
     }
@@ -570,10 +569,10 @@ SGHeadTeachingResults SGHeadGesturesFinishTeaching(NSArray<NSData *> *nods, NSAr
 @end
 
 %ctor {
-    if (class_getInstanceMethod(objc_getClass("SPTCollectionPlatformImplementation"), @selector(stateProvider))) {
+    if (class_getInstanceMethod(SGFindClass(@"SPTCollectionPlatformImplementation"), @selector(stateProvider))) {
         %init(LegacyPlatform);
     }
-    if (class_getInstanceMethod(objc_getClass("_TtC23Collection_PlatformImpl27CollectionPlatformMigration"), @selector(stateProvider))) {
+    if (class_getInstanceMethod(SGFindClass(@"_TtC23Collection_PlatformImpl27CollectionPlatformMigration"), @selector(stateProvider))) {
         %init(MigrationPlatform);
     }
     %init;

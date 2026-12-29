@@ -83,8 +83,8 @@ SGModRow *SGSingModelRow(NSString *instrumentsLine, dispatch_block_t changed) {
 
 - (NSString *)downloadTitle {
     BOOL update = self.update;
-    return (self.store.pausedBytes ? (update ? SGL(@"settings.karaoke.model.resume.update.title", @"Carry on with the update?") : SGL(@"settings.karaoke.model.resume.download.title", @"Carry on with the download?"))
-                                      : (update ? SGL(@"settings.karaoke.model.start.update.title", @"Download the update?") : SGL(@"settings.karaoke.model.start.download.title", @"Download the voice model?")));
+    return (self.store.pausedBytes ? (update ? SGL(@"settings.karaoke.model.resume.update.title", @"Carry On with the Update?") : SGL(@"settings.karaoke.model.resume.download.title", @"Carry On with the Download?"))
+                                      : (update ? SGL(@"settings.karaoke.model.start.update.title", @"Download the Update?") : SGL(@"settings.karaoke.model.start.download.title", @"Download the Voice Model?")));
 }
 
 - (NSString *)downloadMessageAfter:(NSString *)failure {
@@ -99,7 +99,7 @@ SGModRow *SGSingModelRow(NSString *instrumentsLine, dispatch_block_t changed) {
 
 - (NSString *)switchMessage { return (SGL(@"settings.karaoke.model.switch.stop.message", @"The voice model coming in stops, and what has come in is kept for when you choose it again.")); }
 - (NSString *)removeName { return (SGL(@"settings.karaoke.model.action.remove", @"Remove voice model")); }
-- (NSString *)removeTitle { return (SGL(@"settings.karaoke.model.remove.alert.title", @"Remove the voice model?")); }
+- (NSString *)removeTitle { return (SGL(@"settings.karaoke.model.remove.alert.title", @"Remove the Voice Model?")); }
 - (NSString *)removeMessage {
     if (self.store.chosen == SGSingModelCombined) {
         return [NSString stringWithFormat:SGL(@"settings.karaoke.model.remove_combined", @"It removes both Best quality and Instruments and frees %@. Karaoke needs them again for Combined."), SGSingModelInUseSizeText()];
@@ -107,7 +107,7 @@ SGModRow *SGSingModelRow(NSString *instrumentsLine, dispatch_block_t changed) {
     return [NSString stringWithFormat:SGL(@"settings.karaoke.model.remove.alert.message", @"It frees %@. Karaoke needs it again to turn the vocals down."), SGSingModelInUseSizeText()];
 }
 - (NSString *)othersName { return (SGL(@"settings.karaoke.model.others", @"Remove the other models")); }
-- (NSString *)othersTitle { return (SGL(@"settings.karaoke.model.others_title", @"Remove the other models?")); }
+- (NSString *)othersTitle { return (SGL(@"settings.karaoke.model.others_title", @"Remove the Other Models?")); }
 - (NSString *)othersMessage {
     return [NSString stringWithFormat:SGL(@"settings.karaoke.model.others_note", @"Karaoke uses only the chosen model. Removing the others frees %@, and choosing one again downloads it again."),
             SGModelBytes(self.store.otherBytes)];

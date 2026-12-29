@@ -170,7 +170,7 @@ static OSStatus readAt(Reader *reader, uint64_t at, UInt32 count, float *l, floa
 }
 
 // Mono of file frames [from, from + count), silence outside the file. The caller frees it.
-static float *readMono(Reader *reader, int64_t from, uint32_t count) {
+static float *readMono(Reader *reader, int64_t from, uint32_t count, uint64_t token, uint64_t epoch) {
     float *mono = calloc(count, sizeof(float)), *l = malloc(kChunk * sizeof(float)), *r = malloc(kChunk * sizeof(float));
     if (!mono || !l || !r) { free(mono); free(l); free(r); return NULL; }
     int64_t at = MAX(from, 0);
@@ -178,7 +178,7 @@ static float *readMono(Reader *reader, int64_t from, uint32_t count) {
     while (at < from + count && (uint64_t)at < reader->frames) {
         UInt32 want = (UInt32)MIN((int64_t)kChunk, from + count - at);
         UInt32 got;
-        if (readAt(reader, at, want, l, r, seek, &got)) { free(mono); mono = NULL; break; }
+        if (!SGLosslessCurrent(token, epoch) || readAt(reader, at, want, l, r, seek, &got)) { free(mono); mono = NULL; break; }
         if (!got) break;
         seek = NO;
         for (UInt32 i = 0; i < got; i++) mono[at - from + i] = 0.5f * (l[i] + r[i]);
@@ -288,7 +288,8 @@ static void drop(void) {
     sg_fileGeneration = nil;
 }
 
-static BOOL load(NSString *path, double rate, NSString **error) {
+static BOOL load(NSString *path, double rate, uint64_t token, uint64_t epoch, NSString **error) {
+    if (!SGLosslessCurrent(token, epoch)) { *error = @"attempt replaced"; return NO; }
     NSArray *generation = SGLosslessFileGeneration(path);
     if (sg_coarse && [sg_path isEqualToString:path] && sg_reader.rate == rate && [generation isEqual:sg_fileGeneration]) return YES;
     drop();
@@ -303,8 +304,10 @@ static BOOL load(NSString *path, double rate, NSString **error) {
     float sum = 0;
     uint64_t at = 0;
     BOOL seek = YES;
-    OSStatus status;
-    for (UInt32 got; !(status = readAt(&sg_reader, at, kChunk, l, r, seek, &got)) && got; at += got) {
+    OSStatus status = noErr;
+    for (UInt32 got; SGLosslessCurrent(token, epoch); at += got) {
+        status = readAt(&sg_reader, at, kChunk, l, r, seek, &got);
+        if (status || !got) break;
         seek = NO;
         for (UInt32 i = 0; i < got; i++) {
             uint64_t f = at + i;
@@ -316,6 +319,7 @@ static BOOL load(NSString *path, double rate, NSString **error) {
         }
     }
     free(l); free(r);
+    if (!SGLosslessCurrent(token, epoch)) { *error = @"attempt replaced"; drop(); return NO; }
     if (status) { *error = @"could not decode the search copy"; drop(); return NO; }
     sg_path = path;
     sg_fileGeneration = generation;
@@ -338,16 +342,17 @@ static float match(const float *capture, float ss, const float *window, vDSP_Len
 }
 
 // The file frame within [from, to] whose following frames best match the capture, read at full rate.
-static uint64_t refine(int64_t from, int64_t to, float *score, float *gain) {
+static uint64_t refine(int64_t from, int64_t to, float *score, float *gain, uint64_t token, uint64_t epoch) {
     from = MAX(from, 0);
     to = MAX(from, MIN(to, (int64_t)sg_reader.frames - (int64_t)sg_capLength));
     uint32_t span = (uint32_t)(to - from) + sg_capLength;
-    float *window = readMono(&sg_reader, from, span);
+    float *window = readMono(&sg_reader, from, span, token, epoch);
     uint64_t best = from;
     *score = -2;
     if (!window) return best;
     float ss = dot(sg_cap, sg_cap, sg_capLength);
     for (int64_t lag = from; lag <= to; lag++) {
+        if (!SGLosslessCurrent(token, epoch)) { free(window); *score = -2; return 0; }
         float s = match(sg_cap, ss, window + (lag - from), sg_capLength, NULL);
         if (s > *score) { *score = s; best = lag; }
     }
@@ -357,7 +362,7 @@ static uint64_t refine(int64_t from, int64_t to, float *score, float *gain) {
 }
 
 // Coarse search of file frames [from, to), then exact around the winner.
-static uint64_t search(uint64_t from, uint64_t to, float *score, float *gain) {
+static uint64_t search(uint64_t from, uint64_t to, float *score, float *gain, uint64_t token, uint64_t epoch) {
     uint64_t lo = from / kCoarse, hi = MIN(to / kCoarse, sg_coarseCount);
     vDSP_Length capN = sg_capLength / kCoarse;
     if (hi <= lo || hi - lo <= capN) { *score = -2; return 0; }
@@ -374,14 +379,17 @@ static uint64_t search(uint64_t from, uint64_t to, float *score, float *gain) {
     float best = -INFINITY;
     for (vDSP_Length i = 0; i < lags; i++) {
         vDSP_Length slot = i % batch;
-        if (!slot) vDSP_conv(file + i, 1, cap, 1, corr, 1, MIN(batch, lags - i), capN);
+        if (!slot) {
+            if (!SGLosslessCurrent(token, epoch)) { free(cap); free(corr); *score = -2; return 0; }
+            vDSP_conv(file + i, 1, cap, 1, corr, 1, MIN(batch, lags - i), capN);
+        }
         float s = running > 1e-9 ? corr[slot] / sqrtf((float)running) : 0;
         if (s > best) { best = s; coarse = i; }
         if (i + capN < fileN) running += (double)file[i + capN] * file[i + capN] - (double)file[i] * file[i];
     }
     free(cap); free(corr);
     int64_t center = (int64_t)(lo + coarse) * kCoarse;
-    return refine(center - 2 * kCoarse, center + 2 * kCoarse, score, gain);
+    return refine(center - 2 * kCoarse, center + 2 * kCoarse, score, gain, token, epoch);
 }
 
 // Records `seconds` of Spotify's sound in one unbroken run; NO after the timeout.
@@ -534,7 +542,7 @@ static NSDictionary *anchor(uint64_t token, uint64_t epoch, NSString *path, doub
     if (!SGLosslessCurrent(token, epoch)) { *error = @"attempt replaced"; return nil; }
     if (!record(kAnchorSeconds, token, epoch, error)) return nil;
     double rate = sg_capRate;
-    if (!load(path, rate, error)) return nil;
+    if (!load(path, rate, token, epoch, error)) return nil;
     if (sg_reader.frames <= sg_capLength) { *error = @"the file is shorter than the capture"; return nil; }
 
     CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
@@ -545,7 +553,7 @@ static NSDictionary *anchor(uint64_t token, uint64_t epoch, NSString *path, doub
         if (from + sg_capLength >= sg_reader.frames) { *error = @"Spotify plays past the end of the file"; return nil; }
     }
     float score, gain = 0;
-    uint64_t lag = search(from, to, &score, &gain);
+    uint64_t lag = search(from, to, &score, &gain, token, epoch);
     double took = CFAbsoluteTimeGetCurrent() - start;
     SGLog(@"lossless: match %.4f at file %.3f s (hint %.1f s), gain %.3f, search %.2f s", score, lag / rate, hint, gain, took);
     if (sg_capEpoch != epoch || !SGLosslessCurrent(token, epoch)) { *error = @"the source changed while matching"; return nil; }
@@ -612,7 +620,8 @@ static NSDictionary *check(NSString **error) {
     if (!sg_reader.file || !epoch) { *error = @"nothing anchored"; return nil; }
     NSMutableDictionary *result = [@{@"replaced_s" : @(atomic_load(&sg_replaced) / sg_reader.rate),
                                      @"epoch_current" : @(epoch == SGPlayerSourceEpoch())} mutableCopy];
-    if (!record(kCheckSeconds, sg_generation, epoch, error)) return nil;
+    uint64_t token = sg_generation;
+    if (!record(kCheckSeconds, token, epoch, error)) return nil;
     if (sg_capUnit != sg_playUnit || sg_capEpoch != epoch || sg_capRate != sg_playRate) {
         result[@"note"] = @"the source changed since the anchor: Spotify plays its own sound again";
         return result;
@@ -623,7 +632,7 @@ static NSDictionary *check(NSString **error) {
         return result;
     }
     float score;
-    uint64_t found = refine(expected - 2048, expected + 2048, &score, NULL);
+    uint64_t found = refine(expected - 2048, expected + 2048, &score, NULL, token, epoch);
     if (score == -2) { *error = @"could not read the check window"; return nil; }
     result[@"offset_frames"] = @((int64_t)found - expected);
     result[@"match"] = @(score);

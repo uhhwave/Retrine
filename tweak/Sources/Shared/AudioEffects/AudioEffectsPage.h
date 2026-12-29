@@ -33,3 +33,5 @@ void SGDSPAfterImportDialog(UIViewController *page, UIViewController *dialog, di
 UIViewController *SGDSPPresetsPage(void);
 UIViewController *SGDSPHeadphonesPage(void);
 NSString *SGDSPHeadphoneSummary(void);
+UIViewController *SGDSPTrackPresetsPage(void);
+NSString *SGDSPTrackPresetSummary(void);

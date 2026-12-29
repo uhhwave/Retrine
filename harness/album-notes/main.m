@@ -21,6 +21,8 @@ UIColor *SGRSecondary(void) { return UIColor.grayColor; }
 UIColor *SGRPageSecondary(void) { return UIColor.grayColor; }
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGEnabled(NSString *key) { return ![key isEqual:SGRKeyAlbumHideConcerts]; }
+BOOL SGHidden(NSString *key) { return SGFlag(key, NO); }
+void SGPrefsChanged(void) {} // Fixture preferences are read directly, without a cache.
 BOOL SGClassNamed(Class cls, NSString *name) { return [NSStringFromClass(cls) containsString:name]; }
 BOOL SGClassIs(Class cls, NSString *name) { return [NSStringFromClass(cls) isEqualToString:name]; }
 void SGRHoldContent(UICollectionViewCell *cell, CGRect frame) { cell.contentView.frame = frame; }
@@ -56,11 +58,18 @@ UIView *SGRAlbumPageOf(UIView *view) {
     while (view.superview) view = view.superview;
     return view;
 }
-UIView *SGRFindByIdentifier(UIView *view, NSString *identifier, const void *key) {
-    if (rowProbe && rowProbe == view) searchVisits++;
-    if ([view.accessibilityIdentifier isEqual:identifier]) return view;
-    for (UIView *sub in view.subviews) { UIView *found = SGRFindByIdentifier(sub, identifier, NULL); if (found) return found; }
+UIView *SGFirstView(UIView *view, BOOL (^match)(UIView *)) {
+    if (!view) return nil;
+    if (rowProbe == view) searchVisits++;
+    if (match(view)) return view;
+    for (UIView *sub in view.subviews) {
+        UIView *found = SGFirstView(sub, match);
+        if (found) return found;
+    }
     return nil;
+}
+UIView *SGRFindByIdentifier(UIView *view, NSString *identifier, const void *key) {
+    return SGFirstView(view, ^BOOL(UIView *v) { return [v.accessibilityIdentifier isEqual:identifier]; });
 }
 
 // Spotify supplies each live cell's index path. The same eight cells can carry

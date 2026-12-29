@@ -11,6 +11,8 @@
 #include <stdatomic.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGROrientation.h"
+#import "Redesigned/Theme/PlayerSkin.h"
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Player.h"
 #import "PlayerConnectVolume.h"
@@ -122,6 +124,8 @@ static void runVolumeOnMain(dispatch_block_t work) {
     CFTimeInterval _lockSince;          // when the row was first found without a slider of its own, 0 while it has one
     UIColor *_paintedFill, *_paintedTrack;  // the colors the tracks' images were last drawn in
     UIColor *_ink, *_empty, *_glyphInk;
+    CGFloat _barHeight;   // a style's picture bar (setBar:full:empty:); 0 for the pill
+    UIImage *_barFull, *_barEmpty, *_knobImage;
 }
 
 + (void)load {
@@ -205,6 +209,8 @@ static UIImageView *glyph(NSString *symbol) {
     [self addGestureRecognizer:_pan];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshVolume)
         name:SGRConnectVolumeChangedNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(syncIndicator)
+        name:SGRPlayerVisibilityDidChangeNotification object:nil];
     [sg_liveVolumeRows addObject:self];
     [self refreshVolume];
     return self;
@@ -299,7 +305,8 @@ static UIImageView *glyph(NSString *symbol) {
     _remote.hidden = !remote && !locked;
     _remote.enabled = !locked;
     // Locked, MPVolumeView may show the route's name where its slider was: it goes, and its layout still runs.
-    _volume.hidden = remote || locked;
+    // Out of sight, hide it too so iOS shows the system volume indicator (#716).
+    _volume.hidden = remote || locked || ![self indicatorSeen];
     BOOL echo = remote && _panSlider == _remote && [self panOwnsLevel:value];
     if (locked) _remote.value = _remote.minimumValue;
     else if (remote && !_remote.tracking && !echo) _remote.value = value;
@@ -415,6 +422,13 @@ static UIImageView *glyph(NSString *symbol) {
     UIColor *ink = _glyphInk ?: SGRThemeForPage(@"player").primary ?: SGRInkPlainColor(self, kGlyphInkAlpha, kGlyphInkAdd);
     if (![_quiet.tintColor isEqual:ink]) _quiet.tintColor = ink;
     if (![_loud.tintColor isEqual:ink]) _loud.tintColor = ink;
+    if (_barFull && _barEmpty) {
+        [_volume setMinimumVolumeSliderImage:_barFull forState:UIControlStateNormal];
+        [_volume setMaximumVolumeSliderImage:_barEmpty forState:UIControlStateNormal];
+        [_remote setMinimumTrackImage:_barFull forState:UIControlStateNormal];
+        [_remote setMaximumTrackImage:_barEmpty forState:UIControlStateNormal];
+        return;
+    }
     // A reading that leaves the colors as they were draws no image (a drifting field reports several a second).
     if ([fillColor isEqual:_paintedFill] && [trackColor isEqual:_paintedTrack]) return;
     _paintedFill = fillColor;
@@ -424,7 +438,6 @@ static UIImageView *glyph(NSString *symbol) {
     [_volume setMaximumVolumeSliderImage:track forState:UIControlStateNormal];
     [_remote setMinimumTrackImage:fill forState:UIControlStateNormal];
     [_remote setMaximumTrackImage:track forState:UIControlStateNormal];
-    // A rail over a slider (a drag, or one shrinking back) in the new colors, the new images under it hidden.
     for (UISlider *slider in [self railSliders]) SGRPlayerRepaintHeldVolumeBar(slider);
 }
 
@@ -473,6 +486,7 @@ static UIImageView *glyph(NSString *symbol) {
         // Out of the window no drag goes on (UIKit cancels its touches): no rail is left behind, shrinking or not.
         for (UISlider *slider in [self railSliders]) SGRPlayerDropVolumeBar(slider);
         [_railed removeAllObjects];
+        [self syncIndicator];
         return;
     }
     if (!_inkObserved) {
@@ -484,7 +498,35 @@ static UIImageView *glyph(NSString *symbol) {
             [weak paint];
         });
     }
+    [self syncIndicator];
     [self paint];
+}
+
+// iOS shows no volume indicator of its own while a volume view is in sight, and asks again only as one is hidden, shown or
+// moved to a window. So the hidden one goes with the row: faded with the controls, under the landscape player, or under
+// a player style, which has a row of its own or none.
+- (BOOL)indicatorSeen {
+    UIWindow *window = self.window;
+    BOOL landscape = SGRIsLandscapePlayer(window), styled = SGRPlayerSkinShowing() && !landscape;
+    BOOL clear = landscape && (window.alpha < 0.01 || window.rootViewController.viewIfLoaded.alpha < 0.01);
+    return window && !clear && !self.hidden && self.alpha > 0.01 && !SGRPlayerLandscapeCovers(window) && styled == (_ink != nil && _glyphInk == nil);
+}
+
+- (void)syncIndicator {
+    if (!_volume) return;
+    BOOL shouldHide = !_remote.hidden || ![self indicatorSeen];
+    if (_volume.hidden == shouldHide) return;
+    _volume.hidden = shouldHide;
+}
+
+- (void)setAlpha:(CGFloat)alpha {
+    [super setAlpha:alpha];
+    [self syncIndicator];
+}
+
+- (void)setHidden:(BOOL)hidden {
+    [super setHidden:hidden];
+    [self syncIndicator];
 }
 
 - (void)volumeThemeChanged:(NSNotification *)note { [self paint]; }
@@ -538,13 +580,38 @@ static UIImageView *glyph(NSString *symbol) {
     _loud.frame = CGRectMake(CGRectGetMaxX(bounds) - side / 2 - kGlyphSize, glyphs - side / 2, side / 2 + kGlyphSize, side);
 }
 
+- (void)setBar:(CGFloat)height full:(UIImage *)full empty:(UIImage *)empty {
+    _barHeight = height;
+    _barFull = full;
+    _barEmpty = empty;
+    _paintedFill = nil;
+    _paintedTrack = nil;
+    if (full && empty) {
+        [_volume setMinimumVolumeSliderImage:full forState:UIControlStateNormal];
+        [_volume setMaximumVolumeSliderImage:empty forState:UIControlStateNormal];
+        [_remote setMinimumTrackImage:full forState:UIControlStateNormal];
+        [_remote setMaximumTrackImage:empty forState:UIControlStateNormal];
+    }
+    [self setNeedsLayout];
+}
+
+- (void)setKnob:(UIImage *)picture {
+    if (!picture) return;
+    _knobImage = picture;
+    [_volume setVolumeThumbImage:picture forState:UIControlStateNormal];
+    [_remote setThumbImage:picture forState:UIControlStateNormal];
+}
+
 - (void)setInk:(UIColor *)ink empty:(UIColor *)empty {
     _ink = ink;
     _empty = empty;
     [_quiet removeFromSuperview];
     [_loud removeFromSuperview];
-    [_volume setVolumeThumbImage:nil forState:UIControlStateNormal];
-    [_remote setThumbImage:nil forState:UIControlStateNormal];
+    [_volume setVolumeThumbImage:_knobImage forState:UIControlStateNormal];
+    [_remote setThumbImage:_knobImage forState:UIControlStateNormal];
+    self.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;   // a style is drawn from left to right in every language
+    _volume.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+    _remote.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
 }
 
 - (void)setInk:(UIColor *)ink empty:(UIColor *)empty glyphs:(UIColor *)glyphs {
@@ -564,6 +631,14 @@ UIView *SGRPlayerVolumeRowInked(UIColor *ink, UIColor *empty) {
     SGRVolumeRow *row = [SGRVolumeRow new];
     [row setInk:ink empty:empty];
     return row;
+}
+
+void SGRPlayerVolumeRowKnob(UIView *row, UIImage *picture) {
+    if ([row isKindOfClass:SGRVolumeRow.class]) [(SGRVolumeRow *)row setKnob:picture];
+}
+
+void SGRPlayerVolumeRowBar(UIView *row, CGFloat height, UIImage *full, UIImage *empty) {
+    if ([row isKindOfClass:SGRVolumeRow.class]) [(SGRVolumeRow *)row setBar:height full:full empty:empty];
 }
 
 void SGRPlayerInkVolumeRow(UIView *row, UIColor *ink, UIColor *empty, UIColor *glyphs) {

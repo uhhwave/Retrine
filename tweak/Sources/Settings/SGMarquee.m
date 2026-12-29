@@ -1,9 +1,16 @@
 #import "SGMarquee.h"
 #import "Core/SGPowerMode.h"
+#import "SGMotion.h"
 
 static const CGFloat kSpeed = 30, kFade = 16, kGap = 40;
 static const CFTimeInterval kRest = 3, kStartFade = 0.25;
+// A line that moves keeps the screen drawing, so it goes round this often and then rests at its start.
+static const int kTurns = 2;
 static NSString *const kScroll = @"sg.marquee";
+
+static BOOL endlessMarquee(void) {
+    return SGFlag(SGKeyMotionTitles, NO);
+}
 
 BOOL SGPlayerMarqueeLoops(void) {
     return SGFlag(SGKeyPlayerMarqueeLoop, NO);
@@ -92,6 +99,9 @@ static void ensureMarqueeActivityObserver(void) {
     BOOL _rightToLeft;
     CGFloat _scrolled;   // how far, and which way, the running animation travels; 0 while still, NAN to start over
     BOOL _layerPaused;
+    BOOL _endless, _stills;
+    int _turns;          // given since it last started again
+    CFTimeInterval _begins, _ends;   // the turn that was given last, in CACurrentMediaTime
 }
 
 + (instancetype)playerLabel {
@@ -131,11 +141,24 @@ static void ensureMarqueeActivityObserver(void) {
     _fade.startPoint = CGPointMake(0, 0.5);
     _fade.endPoint = CGPointMake(1, 0.5);
     [self applyPauseState];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(setNeedsLayout)
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(scrollAgain)
                                                name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(setNeedsLayout)
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(scrollAgain)
+                                               name:UIApplicationWillEnterForegroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(scrollAgain)
                                                name:SGOptimizedModeDidChange object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(scrollAgainSoon)
+                                               name:NSProcessInfoPowerStateDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(motionChanged)
+                                               name:SGMotionChangedNotification object:nil];
+    _endless = endlessMarquee();
+    _stills = SGLowPowerStills();
     return self;
+}
+
+// The power state is reported off the main thread.
+- (void)scrollAgainSoon {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self scrollAgain]; });
 }
 
 - (void)dealloc {
@@ -177,11 +200,62 @@ static void ensureMarqueeActivityObserver(void) {
     }
 }
 
-- (void)startOver {
+- (void)motionChanged {
+    BOOL on = endlessMarquee(), stills = SGLowPowerStills();
+    if (on == _endless && stills == _stills) return;
+    _endless = on;
+    _stills = stills;
+    [self startOver];
+}
+
+- (void)scrollAgain {
+    _stills = SGLowPowerStills();
+    if (_endless) {
+        [self setNeedsLayout];
+        return;
+    }
+    [self startOver];
+}
+
+// Back to its start, with a whole rest before it moves.
+- (void)rewind {
     _scrolled = NAN;
+    _begins = _ends = 0;
+    _turns = 0;
     [_strip.layer removeAnimationForKey:kScroll];
     [_fade removeAnimationForKey:kScroll];
     [self setNeedsLayout];
+}
+
+- (void)startOver {
+    [self rewind];
+    [self.partner rewind];
+}
+
+- (BOOL)rests {
+    return _held || (!_endless && (_paused || _turns >= kTurns));
+}
+
+- (void)updateHold:(BOOL)held {
+    if (held && _begins > CACurrentMediaTime()) {   // a turn that has not begun is a new one
+        [_strip.layer removeAnimationForKey:kScroll];
+        [_fade removeAnimationForKey:kScroll];
+        _begins = _ends = 0;
+        if (_turns > 0) _turns--;
+    }
+    [self setNeedsLayout];
+}
+
+- (void)setHeld:(BOOL)held {
+    if (held == _held) return;
+    _held = held;
+    [self updateHold:held];
+}
+
+- (void)setPaused:(BOOL)paused {
+    if (paused == _paused) return;
+    _paused = paused;
+    if (!_endless) [self updateHold:paused];
 }
 
 - (void)setText:(NSString *)text {
@@ -227,7 +301,7 @@ static void ensureMarqueeActivityObserver(void) {
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     // A view out of its window loses its animations; back in one, it scrolls again.
-    [self startOver];
+    [self rewind];
     [self applyPauseState];
 }
 
@@ -239,7 +313,8 @@ static void ensureMarqueeActivityObserver(void) {
         _measuredWidth = ceil([_label sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)].width);
         _rightToLeft = readsRightToLeft(_label.text);
     }
-    BOOL scrolls = size.width > 0 && _measuredWidth - size.width > 0.5 && !UIAccessibilityIsReduceMotionEnabled() && self.window && !SGOptimizedModeActive();
+    BOOL powerStill = SGLowPowerStills() || (NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateFair && SGEnabled(SGKeyOptimizeLowPower));
+    BOOL scrolls = size.width > 0 && _measuredWidth - size.width > 0.5 && !UIAccessibilityIsReduceMotionEnabled() && self.window && !powerStill;
     NSLineBreakMode breaks = scrolls ? NSLineBreakByClipping : NSLineBreakByTruncatingTail;
     if (_label.lineBreakMode != breaks) _label.lineBreakMode = _copy.lineBreakMode = breaks;
     CGFloat width = scrolls ? _measuredWidth : size.width;
@@ -254,11 +329,13 @@ static void ensureMarqueeActivityObserver(void) {
     CALayer *mask = scrolls ? _fade : nil;
     if (self.layer.mask != mask) self.layer.mask = mask;
     CALayer *layer = _strip.layer;
-    if (travel == _scrolled && (!scrolls || (CGRectEqualToRect(_fade.frame, self.bounds) &&
+    if (travel == _scrolled && (!scrolls || [self rests] || (CGRectEqualToRect(_fade.frame, self.bounds) &&
         [layer animationForKey:kScroll] && [_fade animationForKey:kScroll]))) return;
 
+    if (_begins > CACurrentMediaTime() && _turns > 0) _turns--;   // never seen
     [layer removeAnimationForKey:kScroll];
     [_fade removeAnimationForKey:kScroll];
+    _begins = _ends = 0;
     _scrolled = scrolls && _layerPaused ? NAN : travel;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -277,14 +354,16 @@ static void ensureMarqueeActivityObserver(void) {
     NSArray *away = @[@0, @(edge), @(1 - edge), @1];
     _fade.locations = atStart;
     [CATransaction commit];
-    if (_layerPaused) return;
+    if (_layerPaused || [self rests]) return;
+    _turns++;
 
-    CFTimeInterval glide = fabs(travel) / kSpeed;
+    CFTimeInterval rest = _rest > 0 ? _rest : kRest;
+    CFTimeInterval glide = fabs(travel) / (_speed > 0 ? _speed : kSpeed);
     CAAnimation *scroll;
     CAKeyframeAnimation *start = [CAKeyframeAnimation animationWithKeyPath:@"locations"];
     CFTimeInterval duration = glide;
     if (_bounces) {
-        duration = 2 * glide + kRest;
+        duration = 2 * glide + rest;
         CGFloat end = glide / duration, fade = MIN(kStartFade, glide / 3) / duration;
         CAKeyframeAnimation *bounce = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
         bounce.values = @[@0, @(travel), @(travel), @0];
@@ -306,9 +385,16 @@ static void ensureMarqueeActivityObserver(void) {
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
         SGMarqueeLabel *title = weakSelf;
-        if (title.window && ![title effectivelyPaused]) [title setNeedsLayout];
+        if (title.window && ![title effectivelyPaused] && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground) [title setNeedsLayout];
     }];
-    CFTimeInterval begin = [layer convertTime:CACurrentMediaTime() fromLayer:nil] + kRest;
+    // The rest begins once the partner is back at its start too, so nothing is drawn until both leave again. One faded out counts for nothing.
+    CFTimeInterval now = CACurrentMediaTime();
+    SGMarqueeLabel *partner = self.partner;
+    CFTimeInterval partnerRests = partner && partner.alpha > 0 && !partner.hidden
+        ? (partner->_begins > now ? partner->_begins - (partner.rest > 0 ? partner.rest : kRest) : partner->_ends) : 0;
+    _begins = MAX(now, partnerRests) + rest;
+    _ends = _begins + duration;
+    CFTimeInterval begin = [layer convertTime:_begins fromLayer:nil];
     for (CAAnimation *animation in @[scroll, start]) {
         animation.beginTime = begin;
         animation.duration = duration;

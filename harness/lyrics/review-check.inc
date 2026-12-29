@@ -8,6 +8,7 @@ extern void (^SGHarnessAIRequested)(NSString *kind, NSString *track);
 static atomic_bool reviewReadOffMain;
 
 @interface SGRKaraokeView (PublicationHarness)
+- (void)followSong;
 - (void)placeLinesWithBudget:(NSTimeInterval)budget;
 - (NSNumber *)browseAnchorAt:(CGFloat *)viewportY;
 @end

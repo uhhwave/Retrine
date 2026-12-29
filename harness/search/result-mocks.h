@@ -10,6 +10,12 @@
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Shared/AppBackground/SGAppBackgroundStore.h"
+#import "Redesigned/Kit/SGRAccent.h"
+#import "Redesigned/Kit/SGRActionRow.h"
+#import "Redesigned/Kit/SGRGlass.h"
+#import "Shared/ArtistProfile/SGArtistFollow.h"
+#import "Shared/Player/PlayerState.h"
+#import "Shared/Player/SGPlace.h"
 NSNotificationName const SGAppBackgroundChanged = @"SGAppBackgroundChanged";
 static SGBackgroundMode backgroundMode;
 SGBackgroundMode SGBackgroundEffectiveMode(void) { return backgroundMode; }
@@ -53,6 +59,32 @@ static BOOL mockIncreaseContrast, mockReduceMotion;
 const NSTimeInterval SGRCrossfade = 0.35;
 const CGFloat SGRRadiusThumb = 6, SGRRadiusCard = 16;
 UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
+const CGFloat SGRActionHeight = 44, SGRRadiusHeaderCover = 10;
+void SGRPlainCheckOnGlass(UIButton *button, BOOL on) {}
+UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side) {
+    UIView *glass = objc_getAssociatedObject(control, key);
+    if (!glass) {
+        glass = [[UIView alloc] initWithFrame:CGRectMake(0, 0, side, side)];
+        objc_setAssociatedObject(control, key, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [control insertSubview:glass atIndex:0];
+    }
+    return glass;
+}
+void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {}
+SPTPlayerState *SGPlayerState(void) { return nil; }
+id SGPlayer(void) { return nil; }
+BOOL SGPlayContext(NSString *context) { return NO; }
+BOOL SGArtistFollowing(UIView *owner, NSString *identity, BOOL *following, dispatch_block_t changed) { return NO; }
+NSString *SGURIString(id uri) { return [uri isKindOfClass:NSString.class] ? uri : [uri isKindOfClass:NSURL.class] ? [(NSURL *)uri absoluteString] : nil; }
+@implementation SGRMirrorButton {
+    __weak UIView *_source;
+}
+- (UIView *)source { return _source; }
+- (void)setFlat:(BOOL)flat {}
+- (void)refreshSymbolTint {}
+- (void)showSymbol:(NSString *)symbol label:(NSString *)label action:(dispatch_block_t)action {}
+- (void)feedFrom:(UIView *)source { _source = source; }
+@end
 UIColor *SGRSecondary(void) { return [UIColor colorWithWhite:1 alpha:mockIncreaseContrast ? 0.80 : 0.65]; }
 UIColor *SGRHairline(void) { return [UIColor colorWithWhite:1 alpha:mockIncreaseContrast ? 0.20 : 0.12]; }
 UIColor *SGRNeutralField(void) { return [UIColor colorWithRed:0x12 / 255.0 green:0x12 / 255.0 blue:0x12 / 255.0 alpha:1]; }
@@ -144,6 +176,7 @@ static UIImage *picture(void) {
 @property(nonatomic) BOOL splitSections;
 @property(nonatomic) BOOL emptyFirstSection;
 @property(nonatomic, strong) UICollectionViewCell *banner;
+@property(nonatomic) BOOL bannerUnmaterialized;
 @property(nonatomic, strong) UICollectionViewCell *first;
 @property(nonatomic, strong) UICollectionViewCell *suggestion;
 // How often the list was asked how many sections or items it has.
@@ -189,6 +222,7 @@ static UIImage *picture(void) {
 }
 - (UICollectionViewCell *)cellForItemAtIndexPath:(NSIndexPath *)path {
     if (_splitSections) return !path.section || _suggestionsOnly ? _suggestion : path.item == 0 ? _first : nil;
+    if (_bannerUnmaterialized && path.item == 0) return nil;
     NSMutableArray<UICollectionViewCell *> *order = [NSMutableArray array];
     for (UICollectionViewCell *cell in @[_banner ?: NSNull.null, _suggestion ?: NSNull.null, _first ?: NSNull.null])
         if ((id)cell != NSNull.null) [order addObject:cell];

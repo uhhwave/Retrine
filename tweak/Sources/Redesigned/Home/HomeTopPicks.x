@@ -109,7 +109,7 @@ static UICollectionViewCompositionalLayoutSectionProvider wrapped(UICollectionVi
         if (sg_enlarging && made && !sg_showHeading) headingAside(made, layout);
         if (sg_enlarging && sg_cardWidth > 0 && cardStyle() != SGRHomeTopPicksStyleClassic) {
             CGFloat height = targetSize().height;
-            objc_setAssociatedObject(layout, &kMinimumKey, @(height + (sg_showHeading ? kHeading : 0)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(layout, &kMinimumKey, @(height), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(layout, &kGrowKey, @(sg_cardGrow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         } else if (layout && sg_cardGrow > 0) objc_setAssociatedObject(layout, &kGrowKey, @(sg_cardGrow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         sg_enlarging = was;
@@ -461,16 +461,20 @@ CGFloat SGRHomeTopPicksHeight(UICollectionViewLayout *layout, id receipt, NSInte
     return sg_topLayout == layout && sg_receipt == receipt && sg_topIndex / 10000 == section ? sg_topHeight : 0;
 }
 
-static CGFloat resolvedRowEnd(UICollectionViewLayout *layout) {
+static CGFloat resolvedRowEnd(UICollectionViewLayout *layout, CGFloat cardHeight) {
     UICollectionView *shelf = layout.collectionView;
     if (shelf.numberOfSections != 1) return 0;
     NSInteger count = [shelf numberOfItemsInSection:0];
     if (!count) return 0;
-    UICollectionViewLayoutAttributes *first = [layout layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]];
-    UICollectionViewLayoutAttributes *last = [layout layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:count - 1 inSection:0]];
-    if (!first || !last || fabs(CGRectGetMinY(first.frame) - CGRectGetMinY(last.frame)) > 0.5 ||
-        fabs(first.size.height - last.size.height) > 0.5) return 0;
-    return MAX(CGRectGetMaxY(first.frame), CGRectGetMaxY(last.frame));
+    CGFloat top = 0, bottom = 0;
+    for (NSInteger i = 0; i < count; i++) {
+        UICollectionViewLayoutAttributes *card = [layout layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:i inSection:0]];
+        if (!card || fabs(card.size.height - cardHeight) > 0.5) return 0;
+        if (!i) top = CGRectGetMinY(card.frame);
+        else if (fabs(CGRectGetMinY(card.frame) - top) > 0.5) return 0;
+        bottom = MAX(bottom, CGRectGetMaxY(card.frame));
+    }
+    return bottom;
 }
 
 %hook _TtC12Element_List18CollectionViewCell
@@ -584,9 +588,14 @@ static CGFloat resolvedRowEnd(UICollectionViewLayout *layout) {
     // Never shorter than what the shelf lays out: Spotify's height can be taken before its tallest card sized
     // itself (a title on 4 lines), and the shelf then scrolls inside its cell. The shelf's height comes from its
     // cards, not from the cell, so taking it does not feed back.
-    if (natural && large && grow) result.size = CGSizeMake(result.size.width,
-        SGRHomeShelfHeight(natural.doubleValue + grow.doubleValue - offset, layout.collectionViewContentSize.height,
-            minimum, minimum ? resolvedRowEnd(layout) : 0));
+    if (natural && large && grow) {
+        CGFloat measured = layout.collectionViewContentSize.height;
+        CGFloat rowEnd = minimum ? resolvedRowEnd(layout, minimum) : 0;
+        // A resolved row already includes Spotify's actual heading band (39pt on 9.2.10).
+        if (!rowEnd && minimum && sg_showHeading) minimum += kHeading;
+        result.size = CGSizeMake(result.size.width, SGRHomeShelfHeight(natural.doubleValue + grow.doubleValue - offset,
+            measured, minimum, rowEnd));
+    }
     else if (natural && was) result.size = CGSizeMake(result.size.width, natural.doubleValue);
     // The feed's fitting hook can run inside %orig, before the cards have grown.
     if (large) {

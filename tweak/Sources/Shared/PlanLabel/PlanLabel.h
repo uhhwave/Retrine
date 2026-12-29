@@ -1,5 +1,4 @@
-// Cosmetic customization of Spotify's "Your plan" plan label (e.g. "Spotify Free") in Account settings
-// and optional Side Drawer badge. Applies in both Redesigned and Native looks without touching entitlements.
+// Account plan label and side drawer plan row in both Redesigned and Native looks.
 #import <UIKit/UIKit.h>
 
 @class SGModRow;
@@ -8,6 +7,7 @@
 #define SGKeyPlanLabelText @"spotifyglass.planLabel.text"
 #define SGKeyPlanLabelColor @"spotifyglass.planLabel.color"
 #define SGKeyPlanLabelBackgroundColor @"spotifyglass.planLabel.backgroundColor"
+#define SGKeyPlanLabelDisableTap @"spotifyglass.planLabel.disableTap"
 static NSString *const kSideDrawerBadgeID = @"Components.UI.SideDrawer.BadgeLabel";
 
 typedef NS_ENUM(NSInteger, SGPlanLabelMode) {

@@ -2,6 +2,7 @@
 #import "SGPageTheme.h"
 #import "SGRestartBar.h"
 #import <CoreText/SFNTLayoutTypes.h>
+#import "Core/SGBackdropLuma.h"
 #import "Core/SGCore.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -13,7 +14,7 @@ void SGOfferRestart(NSString *message) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.redesign.restart.alert.title", @"Restart Spotify")
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.later", @"Later") style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.redesign.action.restart_now", @"Restart now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { SGRestartSpotify(); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.redesign.action.restart_now", @"Restart Now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { SGRestartSpotify(); }]];
     SGPresentDark(alert);
     [SGTopController() presentViewController:alert animated:YES completion:nil];
 }
@@ -292,6 +293,7 @@ static NSArray<UIView *> *barsIn(UIWindow *window, UITableView *table) {
 
 CGFloat (^SGPlayerBarDrop)(void);
 CGRect (^SGPlayerBarRow)(UIView *host);
+CGRect (^SGPageAccessoryRow)(UIView *host);
 NSNotificationName const SGPlayerBarMovedNotification = @"SGPlayerBarMoved";
 
 void SGPlayerBarMoved(void) {
@@ -318,7 +320,9 @@ CGFloat SGBarBottomInsetForView(UIView *view, CGFloat *floating) {
         // the tab row. The page itself can end above the window bottom at the offline banner.
         CGFloat foot = SGPlayerBarDrop && !oneRow && top < height ? CGRectGetMaxY(SGFrameIn(view, window)) : height;
         CGFloat covered = foot - moved;
-        *floating = (moved > top ? covered : MAX(safe, covered)) - safe;
+        CGRect row = SGPageAccessoryRow && !oneRow && window ? SGPageAccessoryRow(window) : CGRectNull;
+        if (!CGRectIsNull(row)) *floating = CGRectGetMaxY(SGFrameIn(view, window)) - CGRectGetMinY(row) - safe;
+        else *floating = (moved > top ? covered : MAX(safe, covered)) - safe;
     }
     return MAX(0, height - top - safe);
 }
@@ -380,7 +384,14 @@ static CGFloat foldEnd(UIView *view) {
 
 BOOL SGPageBarSpan(UIView *host, UITableView *table, CGFloat widest, CGFloat *x, CGFloat *width) {
     static const CGFloat kLeastBar = 200;
-    if (!roomy(table) && !oneSided(table)) return NO;
+    if (!roomy(table) && !oneSided(table)) {
+        CGRect row = SGPageAccessoryRow && host.traitCollection.verticalSizeClass != UIUserInterfaceSizeClassCompact
+            ? SGPageAccessoryRow(host) : CGRectNull;
+        if (CGRectIsNull(row)) return NO;
+        *width = MIN(row.size.width, widest);
+        *x = CGRectGetMidX(row) - *width / 2;
+        return YES;
+    }
     UIEdgeInsets margins = table.layoutMargins;
     CGFloat left = margins.left, right = host.bounds.size.width - margins.right, fold = foldEnd(host);
     if (fold > left && right - fold >= kLeastBar) left = fold;
@@ -529,6 +540,11 @@ UIView *SGReadingPair(UIView *first, UIView *second, CGFloat gap) {
 
 static const CGFloat kValueMaxWidth = 170;
 
+BOOL SGValueTooWide(NSString *value, BOOL besideInfo) {
+    CGFloat room = kValueMaxWidth - (besideInfo ? 50 : 0);   // the ⓘ and its gap
+    return ceil([value sizeWithAttributes:@{NSFontAttributeName: SGTitleFont()}].width) > room;
+}
+
 UILabel *SGValueLabel(NSString *value) {
     UILabel *label = [UILabel new];
     label.font = SGTitleFont();
@@ -558,16 +574,17 @@ void SGEndWithValue(UITableViewCell *cell, NSString *value) {
     cell.accessoryView = SGChevronView();
 }
 
-UIButton *SGMenuButton(NSString *title, NSString *value, NSArray<UIMenuElement *> *items) {
+UIButton *SGMenuButton(NSString *title, NSString *value, BOOL besideInfo, NSArray<UIMenuElement *> *items) {
     UIButtonConfiguration *look = [UIButtonConfiguration plainButtonConfiguration];
-    NSString *shown = SGAccessibilityTextSize() ? nil : value;
+    NSString *shown = SGAccessibilityTextSize() || SGValueTooWide(value, besideInfo) ? nil : value;   // under the title instead
     look.attributedTitle = shown ? [[NSAttributedString alloc] initWithString:shown attributes:@{NSFontAttributeName: SGTitleFont()}] : nil;
     look.titleLineBreakMode = NSLineBreakByTruncatingTail;
     look.image = [UIImage systemImageNamed:@"chevron.up.chevron.down" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightSemibold]];
     look.imagePlacement = NSDirectionalRectEdgeTrailing;
     look.imagePadding = 5;
     look.baseForegroundColor = SGGrey();
-    look.contentInsets = NSDirectionalEdgeInsetsMake(14, 12, 14, 0);
+    // With the value under the title the arrows are all there is to touch, so they keep about 44pt of width.
+    look.contentInsets = NSDirectionalEdgeInsetsMake(14, shown ? 12 : 32, 14, 0);
     UIButton *button = [UIButton buttonWithConfiguration:look primaryAction:nil];
     button.menu = [UIMenu menuWithChildren:items];
     button.showsMenuAsPrimaryAction = YES;
@@ -581,9 +598,9 @@ UIButton *SGMenuButton(NSString *title, NSString *value, NSArray<UIMenuElement *
 
 void SGEndWithMenu(UITableViewCell *cell, UIView *end, NSString *value) {
     cell.accessoryView = end;
-    if (!SGAccessibilityTextSize()) return;
+    if (!SGAccessibilityTextSize() && !SGValueTooWide(value, end != SGEndWithoutInfo(end))) return;
     UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
-    content.secondaryText = value;
+    content.secondaryText = content.secondaryText.length ? [NSString stringWithFormat:@"%@\n%@", value, content.secondaryText] : value;
     cell.contentConfiguration = content;
 }
 
@@ -664,29 +681,42 @@ void SGSeparatorFrom(UITableViewCell *cell, CGFloat start) {
     cell.separatorInset = UIEdgeInsetsMake(0, start, 0, end);
 }
 
-static UIFont *segmentFont(NSArray<NSString *> *titles, CGFloat width) {
+// The type the titles are drawn in. Equal parts, while each word fits one in type no smaller than 11 pt; where the
+// longest does not ("Meilleure qualité" among four), `byWords` is set and each part is as wide as its word.
+static UIFont *segmentFont(NSArray<NSString *> *titles, CGFloat width, BOOL *byWords) {
     static const CGFloat kSmallest = 11, kPadding = 12;
     UIFont *font = SGTitleFont();
-    CGFloat widest = 0, room = width / MAX((CGFloat)1, titles.count) - kPadding;
-    for (NSString *title in titles) widest = MAX(widest, [title sizeWithAttributes:@{NSFontAttributeName: font}].width);
+    CGFloat widest = 0, all = 0, room = width / MAX((CGFloat)1, titles.count) - kPadding;
+    for (NSString *title in titles) {
+        CGFloat word = [title sizeWithAttributes:@{NSFontAttributeName: font}].width;
+        widest = MAX(widest, word);
+        all += word;
+    }
+    if (byWords) *byWords = NO;
     if (room <= 0 || widest <= room) return font;
-    return [font fontWithSize:MAX(kSmallest, floor(font.pointSize * room / widest))];
+    CGFloat equal = floor(font.pointSize * room / widest);
+    if (equal >= kSmallest) return [font fontWithSize:equal];
+    if (byWords) *byWords = YES;
+    CGFloat space = width - kPadding * titles.count;
+    return all <= space ? font : [font fontWithSize:MAX(kSmallest, floor(font.pointSize * space / all))];
 }
 
 static CGFloat segmentHeight(UIFont *font) { return MAX(32, ceil(font.lineHeight) + 14); }
 
 CGFloat SGSegmentsHeight(NSArray<NSString *> *titles, CGFloat width) {
-    return segmentHeight(segmentFont(titles, width));
+    return segmentHeight(segmentFont(titles, width, NULL));
 }
 
 CGFloat SGFitSegments(UISegmentedControl *control, CGFloat width) {
     NSMutableArray<NSString *> *titles = [NSMutableArray array];
     for (NSUInteger i = 0; i < control.numberOfSegments; i++) [titles addObject:[control titleForSegmentAtIndex:i] ?: @""];
-    UIFont *font = segmentFont(titles, width);
+    BOOL byWords;
+    UIFont *font = segmentFont(titles, width, &byWords);
+    // Called from layout, and setting the same font or widths again would ask for another.
+    if (control.apportionsSegmentWidthsByContent != byWords) control.apportionsSegmentWidthsByContent = byWords;
     NSDictionary *attributes = @{NSFontAttributeName: font, NSForegroundColorAttributeName: SGPagePrimary()};
     NSDictionary *current = [control titleTextAttributesForState:UIControlStateNormal];
     if (![current[NSFontAttributeName] isEqual:font] || ![current[NSForegroundColorAttributeName] isEqual:SGPagePrimary()]) {
-        control.apportionsSegmentWidthsByContent = NO;
         [control setTitleTextAttributes:attributes forState:UIControlStateNormal];
     }
     return segmentHeight(font);
@@ -835,32 +865,206 @@ void SGPresentPopover(UIViewController *panel, UIView *from) {
     popover.sourceRect = from.bounds;
     // A phone on its side has room for a panel beside the button, not over or under it.
     BOOL sideways = from.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact;
+    // Nothing fits beside a whole row.
+    sideways = sideways && from.bounds.size.width < from.window.bounds.size.width / 2;
     popover.permittedArrowDirections = sideways ? UIPopoverArrowDirectionLeft | UIPopoverArrowDirectionRight
                                                 : UIPopoverArrowDirectionUp | UIPopoverArrowDirectionDown;
     popover.delegate = style;
     SGPresentAfterMenu(panel);
 }
 
+// Runs `then` with the top controller once no menu or file picker is still going away.
+static void whenSettled(void (^then)(UIViewController *top)) {
+    __block int tries = 0;
+    __block void (^again)(void);
+    again = ^{
+        UIViewController *top = SGTopController();
+        // A file picker calls its delegate before it starts to close, and takes what is presented over it along.
+        BOOL picker = [top isKindOfClass:UIDocumentPickerViewController.class];
+        if ((picker || top.isBeingDismissed || top.isBeingPresented || top.transitionCoordinator) && ++tries < (picker ? 100 : 20)) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), again);
+            return;
+        }
+        again = nil;
+        then(top);
+    };
+    dispatch_async(dispatch_get_main_queue(), again);
+}
+
 void SGPresentAfterMenu(UIViewController *panel) {
     SGPresentDark(panel);
     UIView *from = panel.modalPresentationStyle == UIModalPresentationPopover ? panel.popoverPresentationController.sourceView : nil;
-    __block int tries = 0;
-    __block void (^present)(void);
-    present = ^{
-        UIViewController *top = SGTopController();
-        if (from && (!from.window || from.window != top.viewIfLoaded.window)) {
-            present = nil;
-            return;
-        }
-        BOOL picker = [top isKindOfClass:UIDocumentPickerViewController.class];
-        if ((picker || top.isBeingDismissed || top.isBeingPresented || top.transitionCoordinator) && ++tries < (picker ? 100 : 20)) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), present);
-            return;
-        }
-        present = nil;
+    whenSettled(^(UIViewController *top) {
+        if (from && (!from.window || from.window != top.viewIfLoaded.window)) return;
         [top presentViewController:panel animated:YES completion:nil];
-    };
-    dispatch_async(dispatch_get_main_queue(), present);
+    });
+}
+
+#pragma mark - notes that only inform
+
+@interface SGInfoPanel : UIViewController
+- (instancetype)initWithTitle:(NSString *)title message:(NSString *)message width:(CGFloat)width;
+@end
+
+@implementation SGInfoPanel {
+    UILabel *_heading;
+    UIScrollView *_scroll;
+}
+
+static const CGFloat kInfoPad = 16, kInfoGap = 8;
+
+- (instancetype)initWithTitle:(NSString *)title message:(NSString *)message width:(CGFloat)width {
+    if (!(self = [super initWithNibName:nil bundle:nil])) return nil;
+    _heading = [UILabel new];
+    _heading.font = SGBoldTitleFont();
+    _heading.textColor = UIColor.whiteColor;
+    _heading.numberOfLines = 0;
+    _heading.text = title;
+    _heading.accessibilityTraits = UIAccessibilityTraitHeader;
+    UILabel *body = [UILabel new];
+    body.font = SGTitleFont();
+    body.textColor = [UIColor colorWithWhite:1 alpha:0.85];
+    body.numberOfLines = 0;
+    body.text = message;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_heading, body]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = kInfoGap;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    _scroll = [UIScrollView new];
+    _scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [_scroll addSubview:stack];
+    [self.view addSubview:_scroll];
+    UILayoutGuide *room = self.view.safeAreaLayoutGuide;   // leaves out the arrow
+    UILayoutGuide *content = _scroll.contentLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [_scroll.topAnchor constraintEqualToAnchor:room.topAnchor], [_scroll.bottomAnchor constraintEqualToAnchor:room.bottomAnchor],
+        [_scroll.leadingAnchor constraintEqualToAnchor:room.leadingAnchor], [_scroll.trailingAnchor constraintEqualToAnchor:room.trailingAnchor],
+        [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:kInfoPad],
+        [stack.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-kInfoPad],
+        [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:kInfoPad],
+        [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-kInfoPad],
+        [stack.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor constant:-2 * kInfoPad],
+    ]];
+    CGFloat text = width - 2 * kInfoPad;
+    self.preferredContentSize = CGSizeMake(width, SGTextHeight(title, _heading.font, text) + kInfoGap
+                                                      + SGTextHeight(message, body.font, text) + 2 * kInfoPad);
+    return self;
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [_scroll flashScrollIndicators];
+    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, _heading);
+}
+
+- (BOOL)accessibilityPerformEscape {
+    [self.presentingViewController dismissViewControllerAnimated:YES completion:nil];
+    return YES;
+}
+
+@end
+
+void SGShowInfo(NSString *title, NSString *message, UIView *from) {
+    if (!from.window) return;
+    CGFloat width = MIN(SGAccessibilityTextSize() ? 420 : 320, from.window.bounds.size.width - 32);
+    SGPresentPopover([[SGInfoPanel alloc] initWithTitle:title message:message width:width], from);
+}
+
+UIView *SGWithInfoText(UIView *end, NSString *title, NSString *message) {
+    __block __weak UIView *weakBox;
+    UIView *box = SGWithInfo(end, ^{ SGShowInfo(title, message, weakBox.subviews.firstObject); });   // the ⓘ
+    weakBox = box;
+    return box;
+}
+
+// A plain view around the glass: UIKit puts a depth of its own on an effect view, and the tracker under the note goes by
+// the note's (SGBrightBehind).
+@interface SGToast : UIView
+@property (nonatomic, strong) UIVisualEffectView *glass;
+@end
+
+@implementation SGToast
+
+- (void)willMoveToSuperview:(UIView *)superview {
+    [super willMoveToSuperview:superview];
+    if (!superview) SGStopBehind(self);
+}
+
+- (void)dismiss {
+    [UIView animateWithDuration:0.25 animations:^{ self.alpha = 0; } completion:^(BOOL finished) { [self removeFromSuperview]; }];
+}
+
+- (BOOL)accessibilityActivate {
+    [self dismiss];
+    return YES;
+}
+
+@end
+
+static __weak SGToast *sg_toast;
+
+void SGShowToast(NSString *title, NSString *message) {
+    whenSettled(^(UIViewController *top) {
+        UIWindow *window = top.view.window;
+        if (!window) return;
+        [sg_toast removeFromSuperview];
+        SGToast *toast = [SGToast new];
+        sg_toast = toast;
+        toast.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:SGGlassEffect()];
+        glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        SGShapeGlass(glass, 22, NO);
+        toast.glass = glass;
+        [toast addSubview:glass];
+        NSMutableArray<UILabel *> *lines = [NSMutableArray array];
+        for (NSString *text in message.length ? @[title, message] : @[title]) {
+            UILabel *label = [UILabel new];
+            BOOL first = !lines.count;
+            label.font = SGCappedFont(first ? SGBoldTitleFont() : SGSubtitleFont(), first ? 28 : 24);
+            label.textColor = first ? UIColor.whiteColor : [UIColor colorWithWhite:1 alpha:0.85];
+            label.textAlignment = NSTextAlignmentCenter;
+            label.numberOfLines = 0;
+            label.text = text;
+            [lines addObject:label];
+        }
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:lines];
+        stack.axis = UILayoutConstraintAxisVertical;
+        stack.spacing = 4;
+        stack.translatesAutoresizingMaskIntoConstraints = NO;
+        [glass.contentView addSubview:stack];
+        NSString *spoken = message.length ? [NSString stringWithFormat:@"%@. %@", title, message] : title;
+        toast.isAccessibilityElement = YES;
+        toast.accessibilityLabel = spoken;
+        [toast addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:toast action:@selector(dismiss)]];
+        toast.translatesAutoresizingMaskIntoConstraints = NO;
+        // Over its siblings by depth too, so the tracker under it measures what they draw.
+        toast.layer.zPosition = 1;
+        [window addSubview:toast];
+        UILayoutGuide *room = window.safeAreaLayoutGuide;
+        NSLayoutConstraint *fill = [toast.widthAnchor constraintEqualToAnchor:room.widthAnchor constant:-32];
+        fill.priority = UILayoutPriorityDefaultHigh;
+        [NSLayoutConstraint activateConstraints:@[
+            fill, [toast.widthAnchor constraintLessThanOrEqualToConstant:420],
+            [toast.centerXAnchor constraintEqualToAnchor:room.centerXAnchor],
+            [toast.topAnchor constraintEqualToAnchor:room.topAnchor constant:8],
+            [stack.topAnchor constraintEqualToAnchor:toast.topAnchor constant:12],
+            [stack.bottomAnchor constraintEqualToAnchor:toast.bottomAnchor constant:-12],
+            [stack.leadingAnchor constraintEqualToAnchor:toast.leadingAnchor constant:18],
+            [stack.trailingAnchor constraintEqualToAnchor:toast.trailingAnchor constant:-18],
+        ]];
+        // Dimmed as the tab bar is, when what is behind is bright.
+        [window layoutIfNeeded];
+        SGKeepGlassReadable(toast, glass);
+        SGMeasureBehind(toast, toast.bounds);
+        toast.alpha = 0;
+        [UIView animateWithDuration:0.25 animations:^{ toast.alpha = 1; }];
+        // Queued, so that what VoiceOver says of the screen coming back does not cut it off.
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,
+            [[NSAttributedString alloc] initWithString:spoken attributes:@{UIAccessibilitySpeechAttributeQueueAnnouncement: @YES}]);
+        NSTimeInterval shown = MIN(10, MAX(3, spoken.length * 0.065));
+        __weak SGToast *weakToast = toast;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(shown * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakToast dismiss]; });
+    });
 }
 
 // The fork's repo. Its links stay hidden while this is nil.

@@ -629,7 +629,7 @@ static NSArray<NSString *> *Kinds(void) { return @[SGWGKindWireGuard, SGWGKindHT
         if (!_profileLoaded) return;
         NSInteger action = indexPath.row - (NSInteger)self.profileRows.count;
         if (action == 0) [self pickFile];
-        else if (action == 1) [self importText:UIPasteboard.generalPasteboard.string fromPasteboard:YES];
+        else if (action == 1) [self importText:nil fromPasteboard:UIPasteboard.generalPasteboard];
         else if (action == 2) [self confirmDelete];
     } else if (indexPath.section == WGSectionChecks) {
         if (indexPath.row == WGCheckCopy) [self copyDiagnostics];
@@ -799,14 +799,15 @@ static void connectionWillChange(void) {
             message:SGL(@"settings.wireguard.import_encoding", @"The file is not valid UTF-8 text. Export a plain text WireGuard .conf file.")];
         return;
     }
-    [self importText:text fromPasteboard:NO];
+    [self importText:text fromPasteboard:nil];
 }
 
-- (void)importText:(NSString *)text fromPasteboard:(BOOL)fromPasteboard {
-    if (fromPasteboard) UIPasteboard.generalPasteboard.items = @[];
+- (void)importText:(NSString *)text fromPasteboard:(UIPasteboard *)pasteboard {
+    NSInteger changeCount = pasteboard.changeCount;
+    if (pasteboard) text = pasteboard.string;
     if (!text.length) {
         [self alert:SGL(@"settings.wireguard.import_failed", @"Could not import")
-            message:fromPasteboard
+            message:pasteboard
                 ? SGL(@"settings.wireguard.import_clipboard_empty", @"The clipboard is empty. Copy a WireGuard .conf file first.")
                 : SGL(@"settings.wireguard.import_hint", @"Choose a standard WireGuard .conf file (64 KB or smaller).")];
         return;
@@ -828,6 +829,8 @@ static void connectionWillChange(void) {
         [self alert:SGL(@"settings.wireguard.import_failed", @"Could not import") message:message];
         return;
     }
+    if (pasteboard.numberOfItems == 1 && pasteboard.changeCount == changeCount)
+        pasteboard.items = @[];
     connectionIdentity = nil;
     BOOL savedAsWireGuard = [SGWGSettingKind() isEqualToString:SGWGKindWireGuard];
     [self reloadStateKeepingSelectedKind:YES];

@@ -45,21 +45,30 @@ int main(void) {
         HARNESS_CHECK([SGPinOrderMoved(w(@"a X b"), w(@"a n b"), @"n") isEqual:w(@"a n X b")]);
         HARNESS_CHECK([SGPinOrderMoved(@[], w(@"b c a"), @"a") isEqual:w(@"b c a")]);
         NSArray<SGPin *> *pins;
-        BOOL whole;
+        NSArray<NSString *> *complete;
+        SGPinHidden noneHidden = {0}, hideLiked = {.liked = YES};
         for (uint32_t field = 2; field <= 3; field++) {
             NSData *original = answer(w(@"a b c"), 3, NO, field);
-            NSData *changed = SGPinOrderAnswer(original, w(@"c a b"), &pins, &whole);
+            NSData *changed = SGPinOrderAnswer(original, w(@"c a b"), noneHidden, &pins, &complete);
             HARNESS_CHECK([changed isEqual:answer(w(@"c a b"), 3, NO, field)]);
-            HARNESS_CHECK(whole && [[pins valueForKey:@"uri"] isEqual:w(@"c a b")] && [pins[0].name isEqualToString:@"C name"]);
-            HARNESS_CHECK(!SGPinOrderAnswer(original, w(@"a b c"), &pins, &whole) && pins.count == 3 && whole);
+            HARNESS_CHECK(complete && [[pins valueForKey:@"uri"] isEqual:w(@"c a b")] && [pins[0].name isEqualToString:@"C name"]);
+            HARNESS_CHECK(!SGPinOrderAnswer(original, w(@"a b c"), noneHidden, &pins, &complete) && pins.count == 3 && complete);
+
+            NSData *raw = answer(w(@"spotify:collection:tracks a b"), 3, NO, field);
+            SGPinOrderAnswer(raw, w(@"b spotify:collection:tracks a"), hideLiked, &pins, &complete);
+            HARNESS_CHECK([[pins valueForKey:@"uri"] isEqual:w(@"b a")]);
+            HARNESS_CHECK([complete isEqual:w(@"b spotify:collection:tracks a")]);
+            NSArray *saved = complete;
+            SGPinOrderAnswer(raw, saved, noneHidden, &pins, &complete);
+            HARNESS_CHECK([[pins valueForKey:@"uri"] isEqual:w(@"b spotify:collection:tracks a")]);
         }
-        SGPinOrderAnswer(answer(w(@"a b"), 3, NO, 2), nil, &pins, &whole);
-        HARNESS_CHECK(!whole);
-        SGPinOrderAnswer(answer(w(@"a b"), 2, YES, 2), nil, &pins, &whole);
-        HARNESS_CHECK(!whole);
-        HARNESS_CHECK(!SGPinOrderAnswer(answer(@[], 0, NO, 2), w(@"q p"), &pins, &whole) && !pins.count);
-        HARNESS_CHECK(!SGPinOrderAnswer(answer(w(@"a a"), 2, NO, 3), w(@"a b"), &pins, &whole) && !pins.count);
-        HARNESS_CHECK(!SGPinOrderAnswer([NSData dataWithBytes:"\xff\xff\xff" length:3], w(@"a"), &pins, &whole) && !whole);
+        SGPinOrderAnswer(answer(w(@"a b"), 3, NO, 2), nil, noneHidden, &pins, &complete);
+        HARNESS_CHECK(!complete);
+        SGPinOrderAnswer(answer(w(@"a b"), 2, YES, 2), nil, noneHidden, &pins, &complete);
+        HARNESS_CHECK(!complete);
+        HARNESS_CHECK(!SGPinOrderAnswer(answer(@[], 0, NO, 2), w(@"q p"), noneHidden, &pins, &complete) && !pins.count);
+        HARNESS_CHECK(!SGPinOrderAnswer(answer(w(@"a a"), 2, NO, 3), w(@"a b"), noneHidden, &pins, &complete) && !pins.count);
+        HARNESS_CHECK(!SGPinOrderAnswer([NSData dataWithBytes:"\xff\xff\xff" length:3], w(@"a"), noneHidden, &pins, &complete) && !complete);
         puts("PASS library pin order, filtered moves and complete response integrity");
     }
     return 0;

@@ -70,7 +70,6 @@ static void shareAction(UIView *image, Class nativeShare) {
     Class share = NSClassFromString(@"Share_MenuImpl.NativeShareMenuViewController");
     if (share) SGRPassView(NSClassFromString(@"SwiftUI._UIGraphicsView"), ^(UIView *image) { shareAction(image, share); });
     for (NSString *name in @[@"Share_MenuImpl.NativeShareMenuViewController",
-                              @"PlaylistCuration_AddToPlaylistImpl.ATPContainerViewController",
                               @"Campfire_ChatEntityPickerPageImpl.ChatEntityPickerViewController",
                               @"Campfire_ChatContentPickerPageImpl.ChatContentPickerViewController",
                               @"Campfire_ChatDisclaimerImpl.ChatDisclaimerSheetViewController",

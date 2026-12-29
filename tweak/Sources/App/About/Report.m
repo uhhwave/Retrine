@@ -57,6 +57,13 @@ static NSString *dateText(id iso) {
     return [formatter stringFromDate:date];
 }
 
+static dispatch_queue_t reportQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("app.retrine.report.storage", DISPATCH_QUEUE_SERIAL); });
+    return queue;
+}
+
 static NSDictionary *readMeta(NSURL *folder) {
     NSData *data = [NSData dataWithContentsOfURL:[folder URLByAppendingPathComponent:kReportFile]];
     id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
@@ -74,14 +81,14 @@ static NSArray<NSString *> *recordingsIn(NSDictionary *meta) {
     return [names isKindOfClass:NSArray.class] ? names : @[];
 }
 
-static void appendRecording(NSString *identifier, NSString *name) {
+static BOOL appendRecording(NSString *identifier, NSString *name) {
     NSURL *folder = reportFolder(identifier);
     NSMutableDictionary *meta = [readMeta(folder) mutableCopy];
-    if (!meta) return;
+    if (!meta) return NO;
     NSMutableArray<NSString *> *recordings = [recordingsIn(meta) mutableCopy];
     if (![recordings containsObject:name]) [recordings addObject:name];
     meta[@"recordings"] = recordings;
-    writeMeta(folder, meta);
+    return writeMeta(folder, meta);
 }
 
 static void removeRecording(NSString *identifier, NSString *name) {
@@ -162,6 +169,7 @@ static NSDate *sg_recordingStartedAt;
 // nil opens a new report; an identifier opens one kept before, to add to it or send it again.
 - (instancetype)initWithReport:(NSString *)identifier;
 - (void)recordingSaved:(NSString *)name;
+- (void)recordingNotAttached;
 - (void)recordingFailed:(NSString *)message;
 - (void)presentTrimForRecording:(NSString *)name;
 - (void)deleteRecordingNamed:(NSString *)name;
@@ -343,18 +351,22 @@ static void returnToReportPage(SGReportPage *page) {
 
 static void finishRecording(NSString *identifier, NSString *name, NSURL *url, NSError *error) {
     SGReportPage *page = sg_recordingPage;
-    clearRecording();
     if (error) {
+        clearRecording();
         [NSFileManager.defaultManager removeItemAtURL:url error:nil];
         [page recordingFailed:error.localizedDescription];
-    } else {
-        appendRecording(identifier, name);
-        [page recordingSaved:name];
+        returnToReportPage(page);
+        return;
     }
-    returnToReportPage(page);
-    if (!error && page && page.viewIfLoaded.window && SGBugTrimVideoDuration(url) > SGBugTrimMinDuration) {
-        [page presentTrimForRecording:name];
-    }
+    dispatch_async(reportQueue(), ^{
+        BOOL saved = [NSFileManager.defaultManager fileExistsAtPath:url.path] && appendRecording(identifier, name);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            clearRecording();
+            returnToReportPage(page);
+            if (saved) [page recordingSaved:name];
+            else [page recordingNotAttached];
+        });
+    });
 }
 
 static void stopReportRecording(void) {
@@ -440,7 +452,13 @@ enum {
 
 @implementation SGReportPage {
     NSString *_identifier;                 // nil until this report is first written to disk
-    NSMutableDictionary *_meta;
+    NSDictionary *_meta;
+    NSUInteger _listGeneration;
+    NSUInteger _trimRequest;
+    NSArray<NSString *> *_recordingNames;
+    NSDictionary<NSURL *, NSNumber *> *_durations;
+    NSString *_pendingText;
+    NSUInteger _saveGeneration;
     UITextView *_text;
     UILabel *_hint;
     NSString *_recordingStatus;            // the sentence under Record, until the page is left
@@ -454,9 +472,6 @@ enum {
 - (instancetype)initWithReport:(NSString *)identifier {
     if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
     _identifier = [identifier copy];
-    if (identifier) _meta = [readMeta(reportFolder(identifier)) mutableCopy];
-    if (!_meta) _meta = [NSMutableDictionary dictionary];
-    _reports = allReports();
     self.title = SGL(@"settings.report.title", @"Report a problem");
     return self;
 }
@@ -482,15 +497,16 @@ enum {
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    _trimRequest++;
     if (!self.isMovingFromParentViewController && !self.isBeingDismissed) return;
-    [self saveText];
+    [self saveText:nil];
 }
 
 // The report is made on disk the first time it has something to keep: its own text, a recording, or
 // a send. Its identifier is a uuid, its created date the moment it was.
 - (NSString *)ensureReport {
     if (_deleted) return nil;
-    if (_identifier) return readMeta(reportFolder(_identifier)) ? _identifier : nil;
+    if (_identifier) return _identifier;
     NSURL *folder = SGCreateReportFolder(reportRoot());
     if (!folder) return nil;
     NSMutableDictionary *initial = [NSMutableDictionary dictionary];
@@ -510,50 +526,86 @@ enum {
 }
 
 - (BOOL)hasTextEdits {
-    return _text && ![(_text.text ?: @"") isEqualToString:_meta[@"text"] ?: @""];
+    return _text && ![(_text.text ?: @"") isEqualToString:_pendingText ?: _meta[@"text"] ?: @""];
 }
 
-- (BOOL)updateMeta:(NSDictionary *)changes {
-    if (_deleted || !_identifier) return NO;
-    NSURL *folder = reportFolder(_identifier);
-    NSMutableDictionary *current = [readMeta(folder) mutableCopy];
-    if (!current) return NO;
-    if (changes.count) {
-        [current addEntriesFromDictionary:changes];
-        if (!writeMeta(folder, current)) return NO;
-    }
-    if (_text && ![self hasTextEdits] && ![_text.text isEqualToString:current[@"text"] ?: @""]) {
+- (void)applyMeta:(NSDictionary *)current {
+    if (_text && !_pendingText && ![self hasTextEdits] && ![_text.text isEqualToString:current[@"text"] ?: @""]) {
         _text.text = current[@"text"] ?: @"";
         _hint.hidden = _text.text.length > 0;
     }
     _meta = current;
-    return YES;
 }
 
-- (BOOL)saveText {
-    if (_deleted) return NO;
-    // A page whose text card was never drawn has nothing to write over what the file holds.
-    if (!_text) return YES;
+- (void)updateMeta:(NSDictionary *)changes completion:(void (^)(BOOL))completion {
+    NSString *identifier = _identifier;
+    dispatch_async(reportQueue(), ^{
+        NSURL *folder = reportFolder(identifier);
+        NSMutableDictionary *current = [readMeta(folder) mutableCopy];
+        if (current && changes.count) {
+            [current addEntriesFromDictionary:changes];
+            if (!writeMeta(folder, current)) current = nil;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BOOL valid = current && !self->_deleted && [identifier isEqual:self->_identifier];
+            if (valid) [self applyMeta:current];
+            completion(valid);
+        });
+    });
+}
+
+- (void)saveText:(void (^)(BOOL))completion {
     NSString *trimmed = [_text.text ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    // Empty text on a report with nothing on disk makes no report: Back from a blank page leaves no folder.
-    if (!_identifier && !trimmed.length) return YES;
-    if (!_identifier && ![self ensureReport]) return NO;
-    return [self updateMeta:[self hasTextEdits] ? @{@"text": _text.text ?: @""} : nil];
+    if (_deleted || (!_identifier && !trimmed.length)) {
+        if (completion) completion(!_deleted);
+        return;
+    }
+    if (![self ensureReport]) {
+        if (completion) completion(NO);
+        return;
+    }
+    if ([self hasTextEdits]) _pendingText = [_text.text copy] ?: @"";
+    NSUInteger generation = ++_saveGeneration;
+    [self updateMeta:_pendingText ? @{@"text": _pendingText} : nil completion:^(BOOL saved) {
+        if (generation == self->_saveGeneration) self->_pendingText = nil;
+        if (completion) completion(saved);
+    }];
+}
+
+- (void)recordingNotAttached {
+    _createdForRecording = NO;
+    _recordingStatus = SGL(@"settings.pixie.probe.report_save_failed", @"Could not save the report.");
+    [self reloadList];
+    if (SGDiagnosticsCanPresentFrom(self)) reportAlert(self.title, _recordingStatus);
 }
 
 - (void)recordingSaved:(NSString *)name {
     if (_deleted) return;
     _createdForRecording = NO;
     _recordingStatus = SGL(@"settings.report.recording.saved", @"Recording saved to this report.");
-    [self updateMeta:nil];
     [self reloadList];
+    if (self.viewIfLoaded.window) [self requestTrim:name minimum:SGBugTrimMinDuration];
 }
 
 - (void)presentTrimForRecording:(NSString *)name {
+    [self requestTrim:name minimum:0];
+}
+
+- (void)requestTrim:(NSString *)name minimum:(NSTimeInterval)minimum {
     if (_deleted || !_identifier || !name.length) return;
     NSURL *url = [reportFolder(_identifier) URLByAppendingPathComponent:name];
-    if (SGBugTrimVideoDuration(url) <= 0.0) return;
-    if (!SGDiagnosticsCanPresentFrom(self)) return;
+    NSUInteger request = ++_trimRequest;
+    SGBugTrimLoadDurations(@[url], ^(NSDictionary<NSURL *, NSNumber *> *durations) {
+        if (self->_deleted || request != self->_trimRequest || SGReportRecordingActive() || !SGDiagnosticsCanPresentFrom(self)) return;
+        if (durations[url].doubleValue > minimum) [self showTrim:url];
+        else if (!minimum) {
+            [self reloadList];
+            reportAlert(self.title, SGL(@"settings.report.trim.error.invalid", @"Could not read this recording."));
+        }
+    });
+}
+
+- (void)showTrim:(NSURL *)url {
     __weak SGReportPage *weakSelf = self;
     [SGBugTrimPage presentFrom:self recordingURL:url onComplete:^(BOOL didTrim) {
         if (!didTrim) return;
@@ -566,8 +618,9 @@ enum {
 
 - (void)deleteRecordingNamed:(NSString *)name {
     if (_deleted || !_identifier || !name.length) return;
-    removeRecording(_identifier, name);
-    [self updateMeta:nil];
+    _trimRequest++;
+    NSString *identifier = _identifier;
+    dispatch_async(reportQueue(), ^{ removeRecording(identifier, name); });
     [self reloadList];
 }
 
@@ -575,23 +628,56 @@ enum {
     if (_deleted) return;
     if (_createdForRecording && !SGReportRecordingActive()) {
         _createdForRecording = NO;
-        NSURL *folder = reportFolder(_identifier);
-        NSDictionary *meta = readMeta(folder);
-        if (meta && !firstLine(meta[@"text"]) && !recordingsIn(meta).count &&
-            [NSFileManager.defaultManager removeItemAtURL:folder error:nil]) {
-            _identifier = nil;
-            [_meta removeAllObjects];
-        }
+        NSString *identifier = _identifier;
+        NSUInteger generation = _saveGeneration;
+        [self updateMeta:nil completion:^(BOOL valid) {
+            if (!valid || generation != self->_saveGeneration || [sg_recordingReport isEqual:identifier] ||
+                firstLine(self->_meta[@"text"]) || recordingsIn(self->_meta).count) return;
+            if ([NSFileManager.defaultManager removeItemAtURL:reportFolder(identifier) error:nil]) {
+                self->_identifier = nil;
+                self->_meta = nil;
+                [self reloadList];
+            }
+        }];
     }
     if (message.length) reportAlert(SGL(@"settings.report.recording.failed.title", @"Could not record the screen"), message);
     [self reloadList];
 }
 
 - (void)reloadList {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        self->_reports = allReports();
-        [self.tableView reloadData];
-        UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
+    NSUInteger generation = ++_listGeneration;
+    NSString *identifier = _identifier;
+    dispatch_async(reportQueue(), ^{
+        NSArray *reports = allReports();
+        NSDictionary *current = nil;
+        for (NSDictionary *entry in reports) {
+            if ([entry[@"id"] isEqual:identifier]) {
+                current = entry[@"meta"];
+                break;
+            }
+        }
+        NSMutableArray *urls = [NSMutableArray array];
+        for (NSString *name in recordingsIn(current)) {
+            [urls addObject:[reportFolder(identifier) URLByAppendingPathComponent:name]];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_deleted || generation != self->_listGeneration || self->_identifier != identifier) return;
+            self->_reports = reports;
+            if (current) [self applyMeta:current];
+            self->_recordingNames = recordingsIn(current);
+            self->_durations = nil;
+            [self.tableView reloadData];
+            UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
+            if (!urls.count) return;
+            SGBugTrimLoadDurations(urls, ^(NSDictionary<NSURL *, NSNumber *> *durations) {
+                if (self->_deleted || generation != self->_listGeneration || self->_identifier != identifier) return;
+                self->_durations = durations;
+                NSMutableArray *names = [NSMutableArray array];
+                for (NSURL *url in urls) if (durations[url]) [names addObject:url.lastPathComponent];
+                self->_recordingNames = names;
+                [self.tableView reloadData];
+            });
+        });
     });
 }
 
@@ -599,42 +685,57 @@ enum {
 
 - (void)record {
     if (_deleted) return;
-    RPScreenRecorder *recorder = readyRecorder(self);
-    if (!recorder || ![self saveText]) return;
-    BOOL newReport = !_identifier;
-    NSString *identifier = [self ensureReport];
-    if (!identifier) return;
-    _createdForRecording = newReport;
-    [self reloadList];
-    startReportRecording(recorder, identifier, self);
+    NSUInteger request = ++_trimRequest;
+    [self saveText:^(BOOL saved) {
+        if (!saved || self->_deleted || request != self->_trimRequest || self.isBeingDismissed) return;
+        RPScreenRecorder *recorder = readyRecorder(self);
+        if (!recorder) return;
+        BOOL newReport = !self->_identifier;
+        NSString *identifier = [self ensureReport];
+        if (!identifier) return;
+        self->_createdForRecording = newReport;
+        [self reloadList];
+        startReportRecording(recorder, identifier, self);
+    }];
 }
 
 - (void)send {
     if (_deleted || _sending || !SGDiagnosticsCanPresentFrom(self)) return;
-    if (![self saveText]) return;
+    _sending = YES;
+    [self saveText:^(BOOL saved) {
+        if (!saved || !SGDiagnosticsCanPresentFrom(self)) {
+            self->_sending = NO;
+            return;
+        }
+        [self exportReport];
+    }];
+}
+
+- (void)exportReport {
     [self reloadList];
     // Nothing written and nothing recorded: there is no report to make on disk just to say so.
     if (!_identifier) {
+        _sending = NO;
         reportAlert(SGL(@"settings.report.share.empty.title", @"Nothing to send yet"),
                     SGL(@"settings.report.share.empty.message", @"Write what went wrong, record the screen, or both."));
         return;
     }
     NSURL *folder = reportFolder(_identifier);
-    _sending = YES;
     SGExportDiagnosticsToURL([folder URLByAppendingPathComponent:kDiagnosticsFile], ^(NSError *error) {
-        // The flag owns the export only. A skipped or refused presentation must never latch Send.
-        self->_sending = NO;
-        if (self->_deleted || !SGDiagnosticsCanPresentFrom(self)) return;
-        if (error) {
-            reportAlert(SGL(@"settings.mod.share_diagnostics.title", @"Share diagnostics"), error.localizedDescription);
+        if (self->_deleted || !self->_identifier || !SGDiagnosticsCanPresentFrom(self) || error) {
+            self->_sending = NO;
+            if (error && !self->_deleted && SGDiagnosticsCanPresentFrom(self))
+                reportAlert(SGL(@"settings.mod.share_diagnostics.title", @"Share diagnostics"), error.localizedDescription);
             return;
         }
-        [self shareFolder:folder];
+        [self updateMeta:nil completion:^(BOOL valid) {
+            self->_sending = NO;
+            if (valid && SGDiagnosticsCanPresentFrom(self)) [self shareFolder:folder];
+        }];
     });
 }
 
 - (void)shareFolder:(NSURL *)folder {
-    if (![self updateMeta:nil]) return;
     NSString *text = _meta[@"text"] ?: @"";
     BOOL hasText = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
     NSMutableArray *items = [NSMutableArray array];
@@ -662,7 +763,10 @@ enum {
         if (!completed) return;
         dispatch_async(dispatch_get_main_queue(), ^{
             SGReportPage *page = weakSelf;
-            if ([page updateMeta:@{@"shared": isoNow()}]) [page reloadList];
+            if (!page || page->_deleted || !page->_identifier) return;
+            [page updateMeta:@{@"shared": isoNow()} completion:^(BOOL saved) {
+                if (saved) [page reloadList];
+            }];
         });
     };
     SGPresentDark(sheet);
@@ -707,9 +811,10 @@ enum {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)openReport:(NSString *)identifier {
+- (void)openReport:(NSDictionary *)entry {
+    NSString *identifier = entry[@"id"];
     if ([identifier isEqualToString:_identifier]) return;
-    [self saveText];
+    [self saveText:nil];
     for (UIViewController *controller in self.navigationController.viewControllers) {
         if (![controller isKindOfClass:SGReportPage.class]) continue;
         SGReportPage *page = (SGReportPage *)controller;
@@ -717,13 +822,15 @@ enum {
         if (!page->_deleted) [self.navigationController popToViewController:page animated:YES];
         return;
     }
-    [self.navigationController pushViewController:[[SGReportPage alloc] initWithReport:identifier] animated:YES];
+    SGReportPage *page = [[SGReportPage alloc] initWithReport:identifier];
+    [page applyMeta:entry[@"meta"]];
+    [self.navigationController pushViewController:page animated:YES];
 }
 
 // ---- the table ----
 
 - (NSArray<NSString *> *)currentRecordings {
-    return _identifier ? recordingsIn(_meta) : @[];
+    return _recordingNames ?: @[];
 }
 
 - (NSDictionary *)metaForRow:(NSInteger)row {
@@ -837,7 +944,7 @@ enum {
     if (path.row < 0 || path.row >= (NSInteger)recs.count) return cell;
     NSString *name = recs[(NSUInteger)path.row];
     NSURL *url = [reportFolder(_identifier) URLByAppendingPathComponent:name];
-    NSTimeInterval duration = SGBugTrimVideoDuration(url);
+    NSTimeInterval duration = _durations[url].doubleValue;
     NSString *title = [NSString stringWithFormat:SGL(@"settings.report.recordings.row_format", @"Recording %lu"),
                        (unsigned long)(path.row + 1)];
     NSString *subtitle = duration > 0.0
@@ -893,8 +1000,8 @@ enum {
             break;
         }
         case SGReportSectionList: {
-            NSString *identifier = [self metaForRow:path.row][@"id"];
-            if (identifier) [self openReport:identifier];
+            NSDictionary *entry = [self metaForRow:path.row];
+            if (entry) [self openReport:entry];
             break;
         }
         case SGReportSectionDelete:
@@ -922,7 +1029,7 @@ enum {
 }
 
 - (void)textViewDidEndEditing:(UITextView *)textView {
-    [self saveText];
+    [self saveText:nil];
     [self reloadList];
 }
 

@@ -21,6 +21,7 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
+#import "Shared/Sing/Sing.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Shared/ContextMenu/MenuLayout.h"
@@ -148,6 +149,13 @@ double SGPlayerSpeed(void) { return 1.0; }
 BOOL SGPlayerSpeedAllowed(void) { return YES; }
 void SGSetPlayerSpeed(double speed) {}
 void SGPlayerShowSpeedPitchPanel(UIView *from) {}
+NSString *const SGDJMark = @"spotify:internal:vitrine-dj:";
+id SGPlayer(void) { return nil; }
+BOOL SGSingMenuOffered(void) { return NO; }
+BOOL SGSingOn(void) { return NO; }
+SGSingState SGSingCurrentState(void) { return SGSingStateOff; }
+NSString *SGSingStatusText(void) { return @"Off"; }
+UIViewController *SGKaraokePanelController(void) { return [UIViewController new]; }
 float SGPlayerPitch(void) { return 0; }
 void SGSetPlayerPitch(float semitones) {}
 BOOL SGPlayerPitchAvailable(void) { return NO; }
@@ -214,6 +222,9 @@ NSArray *SGRVisualiserStyleIDs(void) { return @[]; }
 NSArray *SGRVisualiserStyleNames(void) { return @[]; }
 NSString *SGRVisualiserStyle(void) { return @""; }
 dispatch_block_t SGRPlayerBackgroundPresentation(UIView *anchor, BOOL (^current)(UIView *)) { return ^{}; }
+BOOL SGSingOSSupported(void) { return NO; }
+dispatch_block_t SGRPlayerSingStagePresentation(UIView *anchor, BOOL (^current)(UIView *)) { return ^{}; }
+NSString *SGRPlayerSingStageMenuSubtitle(void) { return @"Off"; }
 NSString *SGDSPSummary(void) { return nil; }
 void SGDSPShowSettingsSheet(UIView *from) {}
 UIAction *SGRLyricsSearchAction(NSString *trackID) { return nil; }
@@ -236,13 +247,29 @@ void SGRGlassGroupMenuOpened(UIView *source, id<UIContextMenuInteractionAnimatin
 void SGRGlassGroupDropdownOpened(UIView *source, void (*hold)(UIView *, BOOL)) {}
 void SGRHideDropdownPeer(UIView *peer, BOOL hide) {}
 void SGRGlassGroupMenuClosed(UIView *source) {}
-BOOL SGRDropdownPresent(UIControl *anchor, UIView *trigger, UIMenu *menu, dispatch_block_t ended) { return NO; }
-UIControl *SGRDropdownSource(UIWindow *window) { return nil; }
-void SGRDropdownReturnFocus(UIView *trigger) {}
 static UIMenu *displayedMenu;
+static __weak UIControl *dropdownSource;
+static dispatch_block_t dropdownEnded;
+UIControl *SGRDropdownSource(UIWindow *window) { return dropdownSource.window == window ? dropdownSource : nil; }
+void SGRDropdownInterrupt(UIWindow *window) {
+    if (!SGRDropdownSource(window)) return;
+    dispatch_block_t ended = dropdownEnded;
+    dropdownEnded = nil;
+    dropdownSource = nil;
+    displayedMenu = nil;
+    ended();
+}
+BOOL SGRDropdownPresent(UIControl *anchor, UIView *trigger, UIMenu *menu, dispatch_block_t ended) {
+    if (!dropdown) return NO;
+    SGRDropdownInterrupt(anchor.window);
+    dropdownSource = anchor;
+    dropdownEnded = ended;
+    displayedMenu = menu;
+    return YES;
+}
+void SGRDropdownReturnFocus(UIView *trigger) {}
 void SGRDropdownUpdate(UIControl *anchor, UIMenu *menu) { displayedMenu = menu; }
-void SGRDropdownInterrupt(UIWindow *window) {}
-void SGRDropdownDismissFrom(UIView *anchor) {}
+void SGRDropdownDismissFrom(UIView *anchor) { if (anchor == dropdownSource) SGRDropdownInterrupt(anchor.window); }
 NSArray<UIMenuElement *> *SGRAlbumCoverMenuItems(UIViewController *sheet) { return @[]; }
 
 @interface _TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView : UIView @end
@@ -273,6 +300,7 @@ NSArray<UIMenuElement *> *SGRAlbumCoverMenuItems(UIViewController *sheet) { retu
 - (NSArray *)modRows:(NSArray *)controls;
 - (NSArray *)unavailable;
 - (void)rowsChanged;
+- (void)hide;
 - (NSArray *)rowElements;
 - (NSArray *)arrangeRows:(NSArray *)rows slots:(NSMutableDictionary *)slots;
 - (UIMenu *)visibleMenu:(UIMenu *)visible withRows:(NSArray *)rows;
@@ -295,6 +323,7 @@ NSArray<UIMenuElement *> *SGRAlbumCoverMenuItems(UIViewController *sheet) { retu
 @interface SGRMenuAnchor : UIButton
 @property (nonatomic, strong) SGRMenuSession *session;
 - (void)beginSession;
+- (BOOL)openDropdown;
 @end
 
 @interface ChaptersButton : UIButton
@@ -1242,6 +1271,10 @@ static void checkPlayerRefresh(SGRMenuAnchor *front, UIView *title, UIControl *h
 
 @interface _TtC24ContextMenu_InternalImpl25ContextMenuViewController : UITableViewController
 @property (nonatomic) BOOL old, checked, disabled, expanded;
+@property (nonatomic) BOOL reversed;
+@property (nonatomic) NSInteger extendedCount, lastCellBuilds;
+@property (nonatomic) BOOL tailDisabled, tailReplaced, placeholderFilled;
+@property (nonatomic, strong) UIViewController *followUp;
 @property (nonatomic, copy) NSString *picked, *uri, *album, *trackTitle, *artist;
 @end
 
@@ -1253,12 +1286,28 @@ static void checkPlayerRefresh(SGRMenuAnchor *front, UIView *title, UIControl *h
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; }
 - (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    return self.old ? 1 : self.expanded ? 3 : 2;
+    return self.extendedCount ?: (self.old ? 1 : self.expanded ? 3 : 2);
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [UITableViewCell new];
-    cell.textLabel.text = self.old ? @"Old action" : @[@"Credits", @"Add to queue", @"New action"][path.row];
-    cell.accessibilityIdentifier = self.old ? @"86" : @[@"39", @"11", @"44"][path.row];
+    if (path.row >= 3) {
+        if (path.row == 3) {
+            cell.accessibilityIdentifier = @"placeholder";
+            if (!self.placeholderFilled) return cell;
+        }
+        if (path.row == 4) cell.accessibilityIdentifier = @"afterPlaceholder";
+        if (path.row == self.extendedCount - 1) {
+            self.lastCellBuilds++;
+            cell.accessibilityIdentifier = self.tailReplaced ? @"replacement" : @"tail";
+            cell.userInteractionEnabled = !self.tailDisabled;
+            if (self.tailDisabled) cell.accessoryType = UITableViewCellAccessoryCheckmark;
+        }
+        cell.textLabel.text = [NSString stringWithFormat:@"Extra %ld", (long)path.row];
+        return cell;
+    }
+    NSInteger item = self.reversed ? 2 - path.row : path.row;
+    cell.textLabel.text = self.old ? @"Old action" : @[@"Credits", @"Add to queue", @"New action"][item];
+    cell.accessibilityIdentifier = self.old ? @"86" : @[@"39", @"11", @"44"][item];
     if (path.row == 0 || path.row == 1) {
         cell.userInteractionEnabled = !self.disabled && path.row == 0;
         if (self.checked || path.row == 1) cell.accessoryType = UITableViewCellAccessoryCheckmark;
@@ -1267,6 +1316,7 @@ static void checkPlayerRefresh(SGRMenuAnchor *front, UIView *title, UIControl *h
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     self.picked = [table cellForRowAtIndexPath:path].textLabel.text;
+    if (self.followUp) [self presentViewController:self.followUp animated:NO completion:nil];
 }
 @end
 
@@ -1793,6 +1843,7 @@ static void checkExpandedTrackSheet(void) {
 __attribute__((objc_runtime_name("NavigationUI_SheetImpl.ContainerViewController")))
 @interface LazyPlayerWrapper : UIViewController
 @property (nonatomic, strong) UIViewController *sheet;
+@property (nonatomic, copy) dispatch_block_t onAppearance;
 @end
 @implementation LazyPlayerWrapper
 - (void)viewWillAppear:(BOOL)animated {
@@ -1801,19 +1852,77 @@ __attribute__((objc_runtime_name("NavigationUI_SheetImpl.ContainerViewController
     self.sheet.view.frame = self.view.bounds;
     [self.view addSubview:self.sheet.view];
     [self.sheet didMoveToParentViewController:self];
+    if (self.onAppearance) self.onAppearance();
 }
 @end
 
-static void checkLiveLayouts(SGRMenuAnchor *front, _TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet) {
-    UIAction *initial = findAction(displayedMenu.children, @"spotify.id:39");
-    check(initial && initial.state == UIMenuElementStateOn && !(initial.attributes & UIMenuElementAttributesDisabled),
-          @"first populated sheet shows an enabled checked row");
-    UIMenu *before = displayedMenu;
-    sheet.checked = NO;
-    sheet.disabled = YES;
+static void checkUnchangedLayouts(_TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet, dispatch_block_t done) {
+    NSInteger builds = sheet.lastCellBuilds;
+    [sheet viewDidLayoutSubviews];
+    [sheet viewDidLayoutSubviews];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        check(builds > 0 && sheet.lastCellBuilds == builds, @"unchanged relayouts never recreate the offscreen tail");
+        done();
+    });
+}
+
+static void checkOffscreenBatch(_TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet, NSIndexPath *tail,
+                                dispatch_block_t done) {
+    [sheet.tableView performBatchUpdates:^{
+        sheet.tailReplaced = sheet.tailDisabled = YES;
+        [sheet.tableView deleteRowsAtIndexPaths:@[tail] withRowAnimation:UITableViewRowAnimationNone];
+        [sheet.tableView insertRowsAtIndexPaths:@[tail] withRowAnimation:UITableViewRowAnimationNone];
+    } completion:^(BOOL finished) {
+        HarnessWhen(@"same-count batch replaces the offscreen action and its state", ^BOOL{
+            UIAction *replacement = findAction(displayedMenu.children, @"spotify.id:replacement");
+            return !findAction(displayedMenu.children, @"spotify.id:tail") &&
+                replacement.state == UIMenuElementStateOn && (replacement.attributes & UIMenuElementAttributesDisabled);
+        }, ^{ checkUnchangedLayouts(sheet, done); });
+    }];
+}
+
+static void checkOffscreenReload(_TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet, dispatch_block_t done) {
+    NSIndexPath *tail = [NSIndexPath indexPathForRow:79 inSection:0];
+    UIAction *first = findAction(displayedMenu.children, @"spotify.id:tail");
+    check(first && !(first.attributes & UIMenuElementAttributesDisabled) && ![sheet.tableView cellForRowAtIndexPath:tail],
+          @"the enabled last action comes from an offscreen row");
+    sheet.tailDisabled = YES;
+    sheet.placeholderFilled = YES;
     [sheet.tableView reloadData];
-    [sheet.view setNeedsLayout];
-    [sheet.view layoutIfNeeded];
+    [sheet.tableView layoutIfNeeded];
+    HarnessWhen(@"same-size reload updates the offscreen check and enablement", ^BOOL{
+        UIAction *action = findAction(displayedMenu.children, @"spotify.id:tail");
+        return action.state == UIMenuElementStateOn && (action.attributes & UIMenuElementAttributesDisabled) &&
+            findAction(displayedMenu.children, @"spotify.id:placeholder");
+    }, ^{
+        sheet.tailDisabled = NO;
+        [sheet.tableView reloadRowsAtIndexPaths:@[tail] withRowAnimation:UITableViewRowAnimationNone];
+        HarnessWhen(@"reloading one offscreen row restores the action", ^BOOL{
+            UIAction *action = findAction(displayedMenu.children, @"spotify.id:tail");
+            return action && action.state == UIMenuElementStateOff && !(action.attributes & UIMenuElementAttributesDisabled);
+        }, ^{ checkOffscreenBatch(sheet, tail, done); });
+    });
+}
+
+static void checkSparseLayout(_TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet, dispatch_block_t done) {
+    check(!findAction(displayedMenu.children, @"spotify.id:placeholder"), @"an untitled placeholder has no action");
+    checkUnchangedLayouts(sheet, ^{
+        NSInteger builds = sheet.lastCellBuilds;
+        UITableViewCell *cell = [sheet.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:0]];
+        cell.userInteractionEnabled = NO;
+        [sheet viewDidLayoutSubviews];
+        HarnessWhen(@"visible row after an unreadable placeholder updates at its own path", ^BOOL{
+            UIAction *action = findAction(displayedMenu.children, @"spotify.id:afterPlaceholder");
+            return (action.attributes & UIMenuElementAttributesDisabled) != 0;
+        }, ^{
+            check(sheet.lastCellBuilds == builds, @"a sparse visible update does not recreate the tail");
+            checkOffscreenReload(sheet, done);
+        });
+    });
+}
+
+static void checkDisabledLayout(SGRMenuAnchor *front, _TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet,
+                                UIAction *initial, UIMenu *before) {
     UIMenu *native = [front.session visibleMenu:before withRows:[front.session rowElements]];
     for (UIMenu *menu in @[displayedMenu, native]) {
         UIAction *updated = findAction(menu.children, @"spotify.id:39");
@@ -1823,19 +1932,353 @@ static void checkLiveLayouts(SGRMenuAnchor *front, _TtC24ContextMenu_InternalImp
     }
     invokeAction(initial);
     check(!front.session.pick && !sheet.picked, @"neither old nor current actions fire a disabled live row");
-    sheet.expanded = YES;
+    sheet.extendedCount = 80;
     sheet.disabled = NO;
     [sheet.tableView reloadData];
     [sheet.view setNeedsLayout];
     [sheet.view layoutIfNeeded];
-    UIAction *current = findAction(displayedMenu.children, @"spotify.id:39");
-    check(findAction(displayedMenu.children, @"spotify.id:44") && current && !(current.attributes & UIMenuElementAttributesDisabled),
-          @"later populated layout adds a row and enables the original one");
-    invokeAction(initial);
-    check(!front.session.pick, @"an old checkmark cannot invert the newly unchecked option");
-    invokeAction(current);
-    check(front.session.pick != nil, @"the updated live action accepts a pick");
-    [front.session menuEnded];
+    HarnessWhen(@"expanded live menu", ^BOOL{ return findAction(displayedMenu.children, @"spotify.id:44") != nil; }, ^{
+        UIAction *current = findAction(displayedMenu.children, @"spotify.id:39");
+        check(current && !(current.attributes & UIMenuElementAttributesDisabled),
+              @"later populated layout adds a row and enables the original one");
+        checkSparseLayout(sheet, ^{
+            invokeAction(initial);
+            check(!front.session.pick, @"an old checkmark cannot invert the newly unchecked option");
+            invokeAction(current);
+            check(front.session.pick != nil, @"the updated live action accepts a pick");
+            [front.session menuEnded];
+        });
+    });
+}
+
+static void checkLiveLayouts(SGRMenuAnchor *front, _TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet) {
+    UIAction *initial = findAction(displayedMenu.children, @"spotify.id:39");
+    check(initial && initial.state == UIMenuElementStateOn && !(initial.attributes & UIMenuElementAttributesDisabled),
+          @"first populated sheet shows an enabled checked row");
+    UIMenu *before = displayedMenu;
+    sheet.checked = NO;
+    [sheet.tableView reloadData];
+    [sheet.view setNeedsLayout];
+    [sheet.view layoutIfNeeded];
+    sheet.disabled = YES;
+    [sheet.tableView reloadData];
+    [sheet.view setNeedsLayout];
+    [sheet.view layoutIfNeeded];
+    check(displayedMenu == before, @"a layout burst does not publish an intermediate toggle state");
+    HarnessWhen(@"coalesced live state", ^BOOL{ return displayedMenu != before; }, ^{
+        checkDisabledLayout(front, sheet, initial, before);
+    });
+}
+
+static void checkPageSelection(UIViewController *wrapper, _TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet) {
+    for (NSString *change in @[@"reordered", @"missing", @"disabled"]) {
+        sheet.expanded = YES;
+        sheet.reversed = sheet.disabled = NO;
+        [sheet.tableView reloadData];
+        SGRMenuSession *session = [SGRMenuSession new];
+        session.pageLayoutKey = SGRKeyAlbumMenuLayout;
+        session.presented = wrapper;
+        [session hide];
+        [session rowsChanged];
+        BOOL removing = [change isEqual:@"missing"];
+        UIAction *action = findAction(session.menu.children, removing ? @"spotify.id:44" : @"spotify.id:39");
+        if (removing) invokeAction(action);
+        sheet.expanded = !removing;
+        sheet.reversed = [change isEqual:@"reordered"];
+        sheet.disabled = [change isEqual:@"disabled"];
+        [sheet.tableView reloadData];
+        [sheet.tableView layoutIfNeeded];
+        if (!removing) invokeAction(action);
+        if (session.pick) session.pick();
+        UIView *container = wrapper.presentationController.containerView;
+        check(action && !sheet.picked && container.userInteractionEnabled && container.alpha == 1,
+              [NSString stringWithFormat:@"%@ page row reveals the native sheet instead of selecting", change]);
+    }
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyAlbumMenuCatalog];
+}
+
+static void checkLatePlayerChild(UIViewController *player, SGRMenuAnchor *front, BOOL expired, dispatch_block_t done) {
+    [front beginSession];
+    deadlines = [NSMutableArray array];
+    check([front openDropdown], @"legacy dropdown opened");
+    [front.session requestSheet];
+    if (expired) for (dispatch_block_t expiry in deadlines.copy) expiry();
+    deadlines = nil;
+    UIWindow *window = player.view.window;
+    UIViewController *wrapper = [UIViewController new];
+    wrapper.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    dispatch_block_t attach = ^{
+        check(SGRDropdownSource(window) == front, @"presentation did not interrupt the legacy player dropdown");
+        __auto_type sheet = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
+        sheet.expanded = YES;
+        [wrapper addChildViewController:sheet];
+        sheet.view.frame = wrapper.view.bounds;
+        [wrapper.view addSubview:sheet.view];
+        [sheet didMoveToParentViewController:wrapper];
+        [sheet.view setNeedsLayout];
+        [sheet.view layoutIfNeeded];
+        UIView *container = wrapper.presentationController.containerView;
+        check(container && container.alpha == 0 && !container.userInteractionEnabled,
+              expired ? @"late sheet hidden after the deadline" : @"late sheet hidden before the deadline");
+        HarnessWhen(@"late player rows available", ^BOOL{
+            return front.session.presented == wrapper && findAction(displayedMenu.children, @"spotify.id:44") != nil;
+        }, ^{
+            UIAction *credits = findAction(displayedMenu.children, @"spotify.id:39");
+            check(SGRDropdownSource(window) == front && credits && !(credits.attributes & UIMenuElementAttributesDisabled),
+                  @"the uninterrupted dropdown offers live Spotify actions");
+            dispatch_block_t closed = ^{
+                HarnessWhen(@"closing removes the hidden presentation", ^BOOL{
+                    return !player.presentedViewController && !sheet.view.window && !SGRDropdownSource(window);
+                }, ^{
+                    if (!expired) { done(); return; }
+                    [player presentViewController:wrapper animated:NO completion:^{
+                        [sheet viewDidLayoutSubviews];
+                        UIView *native = wrapper.presentationController.containerView;
+                        check(!SGRSystemMenuHolds(wrapper) && native.alpha == 1 && native.userInteractionEnabled,
+                              @"reusing a dismissed player wrapper without a takeover leaves its native sheet interactive");
+                        checkPageSelection(wrapper, sheet);
+                        [player dismissViewControllerAnimated:NO completion:done];
+                    }];
+                });
+            };
+            if (expired) {
+                SGRDropdownInterrupt(window);
+                closed();
+                return;
+            }
+            UIViewController *panel = [UIViewController new];
+            panel.modalPresentationStyle = UIModalPresentationOverFullScreen;
+            sheet.followUp = panel;
+            deadlines = [NSMutableArray array];
+            invokeAction(credits);
+            SGRDropdownInterrupt(window);
+            HarnessWhen(@"Spotify row opened its follow-up", ^BOOL{
+                return panel.viewIfLoaded.window && !panel.isBeingPresented && deadlines.count;
+            }, ^{
+                for (dispatch_block_t settle in deadlines.copy) settle();
+                deadlines = nil;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    CGPoint center = [panel.view convertPoint:CGPointMake(CGRectGetMidX(panel.view.bounds), CGRectGetMidY(panel.view.bounds)) toView:window];
+                    UIView *hit = [window hitTest:center withEvent:nil];
+                    check(panel.presentingViewController && !panel.isBeingDismissed && panel.view.window == window &&
+                          [hit isDescendantOfView:panel.view], @"the follow-up stays visible and takes touches past settlement");
+                    [panel dismissViewControllerAnimated:NO completion:closed];
+                });
+            });
+        });
+    };
+    [player presentViewController:wrapper animated:NO completion:^{
+        dispatch_async(dispatch_get_main_queue(), attach);
+    }];
+}
+
+static void checkUnrelatedModal(UIViewController *player, SGRMenuAnchor *front, dispatch_block_t done) {
+    [front beginSession];
+    check([front openDropdown], @"legacy dropdown opened before unrelated presentation");
+    [front.session requestSheet];
+    UIWindow *window = player.view.window;
+    UIViewController *panel = [UIViewController new];
+    panel.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    [player presentViewController:panel animated:NO completion:^{
+        HarnessWhen(@"non-context modal interrupts the player menu", ^BOOL{
+            return !SGRDropdownSource(window) && !front.session;
+        }, ^{
+            check(panel.view.window == window && panel.presentationController.containerView.alpha == 1,
+                  @"the unrelated modal remains visible");
+            [panel dismissViewControllerAnimated:NO completion:done];
+        });
+    }];
+}
+
+static void checkHiddenBacking(UIViewController *backing, UIWindow *player) {
+    UIWindow *host = backing.view.window;
+    UIView *container = backing.presentationController.containerView;
+    check(host && host != player && container.window == host && container.alpha == 0 && !container.userInteractionEnabled,
+          [NSString stringWithFormat:@"backing is invisible and cannot take touches (host %@, container %@)",
+                                     host, container]);
+}
+
+static void reopenAfterDeadline(UIViewController *player, SGRMenuAnchor *front, BOOL repeated) {
+    gTrack.mockURI = @"spotify:track:0123456789012345678901";
+    gTrack.mockUID = @"dropped";
+    [front beginSession];
+    ChaptersButton *header = (id)front.session.spotify;
+    NSUInteger fires = header.fires;
+    check([front openDropdown], @"the first dropdown opens before Spotify responds");
+    deadlines = [NSMutableArray array];
+    [front.session requestSheet];
+    SGRDropdownInterrupt(player.view.window);
+    NSArray<dispatch_block_t> *expiry = deadlines.copy;
+    deadlines = nil;
+    if (!repeated) gTrack.mockURI = @"spotify:track:0123456789012345678902";
+    gTrack.mockUID = @"current";
+    [front beginSession];
+    check([front openDropdown], @"the next dropdown opens before the first request expires");
+    [front.session requestSheet];
+    check(header.fires == fires + 1, @"the reopen waits for the first request deadline");
+    for (dispatch_block_t block in expiry) block();
+    check(header.fires == fires + 2, @"the reopened menu dispatches after the first request expires");
+}
+
+static void checkPlayerSuccessor(UIViewController *player, _TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet,
+                                 dispatch_block_t done) {
+    // The dropdown has closed, but the selected row fires on the following turn.
+    deadlines = [NSMutableArray array];
+    HarnessWhen(@"the selected row fired before settlement", ^BOOL{
+        return sheet.picked && deadlines.count;
+    }, ^{
+        NSArray<dispatch_block_t> *settlement = deadlines.copy;
+        deadlines = nil;
+        UIWindow *window = player.view.window;
+        __auto_type options = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
+        UINavigationController *panel = [[UINavigationController alloc] initWithRootViewController:options];
+        panel.modalPresentationStyle = UIModalPresentationOverFullScreen;
+        [player presentViewController:panel animated:NO completion:^{
+            check(options.view.window == window && player.presentedViewController == panel,
+                  @"the row's context-menu options open from the player");
+            __auto_type excess = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
+            excess.uri = sheet.uri;
+            excess.modalPresentationStyle = UIModalPresentationOverFullScreen;
+            [player presentViewController:excess animated:NO completion:^{
+                checkHiddenBacking(excess, window);
+                for (dispatch_block_t settle in settlement) settle();
+                HarnessWhen(@"settlement removes the backing and the excess track sheet", ^BOOL{
+                    return !sheet.view.window && !excess.view.window && !excess.presentingViewController;
+                }, ^{
+                    CGPoint point = [options.view convertPoint:CGPointMake(CGRectGetMidX(options.view.bounds),
+                                                                          CGRectGetMidY(options.view.bounds)) toView:window];
+                    check(player.presentedViewController == panel && panel.presentationController.containerView.alpha == 1 &&
+                          [[window hitTest:point withEvent:nil] isDescendantOfView:options.view],
+                          @"the options stay visible and interactive after the backing settles");
+                    [panel dismissViewControllerAnimated:NO completion:done];
+                });
+            }];
+        }];
+    });
+}
+
+static void checkDroppedRequest(UIViewController *player, SGRMenuAnchor *front, BOOL repeated, dispatch_block_t done) {
+    reopenAfterDeadline(player, front, repeated);
+    __auto_type sheet = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
+    sheet.uri = gTrack.mockURI;
+    sheet.checked = YES;
+    LazyPlayerWrapper *wrapper = [LazyPlayerWrapper new];
+    wrapper.sheet = sheet;
+    UIViewController *backing = repeated ? (UIViewController *)wrapper : sheet;
+    backing.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    [player presentViewController:backing animated:NO completion:^{
+        checkHiddenBacking(backing, player.view.window);
+        HarnessWhen(@"a dropped request yields the live checked row to the reopen", ^BOOL{
+            return front.session.presented == backing && findAction(displayedMenu.children, @"spotify.id:39").state == UIMenuElementStateOn;
+        }, ^{
+            invokeAction(findAction(displayedMenu.children, @"spotify.id:39"));
+            SGRDropdownInterrupt(player.view.window);
+            dispatch_block_t verify = ^{
+                HarnessWhen(@"the backing closes after selection", ^BOOL{
+                    return !sheet.view.window && !backing.presentingViewController;
+                }, ^{
+                    check([sheet.picked isEqual:@"Credits"], repeated ? @"repeat UID change fires B's row" : @"track change fires B's row");
+                    done();
+                });
+            };
+            if (repeated) checkPlayerSuccessor(player, sheet, verify);
+            else verify();
+        });
+    }];
+}
+
+typedef NS_ENUM(NSUInteger, SecondArrival) {
+    BeforeCompletion,
+    WhileOpen,
+    AfterClose,
+    AfterCancel,
+};
+
+static void checkSameTrackArrivals(UIViewController *player, SGRMenuAnchor *front, SecondArrival timing, dispatch_block_t done) {
+    reopenAfterDeadline(player, front, YES);
+    UIWindow *window = player.view.window;
+    __auto_type first = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
+    __auto_type second = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
+    first.uri = second.uri = gTrack.mockURI;
+    if (timing == AfterCancel) second.uri = nil;
+    first.checked = second.checked = YES;
+    LazyPlayerWrapper *wrapper = [LazyPlayerWrapper new];
+    wrapper.sheet = first;
+    wrapper.modalPresentationStyle = second.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    __block BOOL completedFirst = NO, completedSecond = NO;
+    __block __weak UIWindow *firstHost;
+    __block __weak UIWindow *secondHost;
+    dispatch_block_t deliverSecond = ^{
+        check(completedFirst == (timing != BeforeCompletion), @"the second sheet arrived at the requested completion boundary");
+        [player presentViewController:second animated:NO completion:^{
+            checkHiddenBacking(second, window);
+            secondHost = second.view.window;
+            completedSecond = YES;
+        }];
+    };
+    if (timing == BeforeCompletion) wrapper.onAppearance = deliverSecond;
+    [player presentViewController:wrapper animated:NO completion:^{
+        checkHiddenBacking(wrapper, window);
+        firstHost = wrapper.view.window;
+        completedFirst = YES;
+    }];
+    HarnessWhen(@"live rows after overlapping same-track requests", ^BOOL{
+        return completedFirst && front.session.presented &&
+            findAction(displayedMenu.children, @"spotify.id:39").state == UIMenuElementStateOn;
+    }, ^{
+        UIViewController *live = front.session.presented;
+        __auto_type chosen = live == wrapper ? first : second;
+        __auto_type excess = live == wrapper ? second : first;
+        UIAction *credits = findAction(displayedMenu.children, @"spotify.id:39");
+        dispatch_block_t select = ^{
+            check(SGRDropdownSource(window) == front && live == front.session.presented &&
+                  live.presentingViewController && chosen.view.window && !live.isBeingDismissed,
+                  @"the same live backing remains usable on the open dropdown");
+            if (timing != AfterCancel) invokeAction(credits);
+            SGRDropdownInterrupt(window);
+            if (timing == AfterClose || timing == AfterCancel) deliverSecond();
+            HarnessWhen(@"both same-track presentations and the temporary host retired", ^BOOL{
+                UIWindow *temporary = live == wrapper ? secondHost : firstHost;
+                return completedSecond && !wrapper.presentingViewController && !second.presentingViewController &&
+                    !first.view.window && !second.view.window && !temporary;
+            }, ^{
+                check((timing == AfterCancel ? !chosen.picked : [chosen.picked isEqual:@"Credits"]) &&
+                      !excess.picked && !player.presentedViewController,
+                      timing == AfterCancel ? @"a late response after cancellation fires no row" :
+                      @"only the retained backing executed the selected action");
+                done();
+            });
+        };
+        if (timing == AfterClose || timing == AfterCancel) {
+            select();
+            return;
+        }
+        if (timing == WhileOpen) deliverSecond();
+        HarnessWhen(@"excess presentation drained without closing the live one", ^BOOL{
+            return completedSecond && !excess.view.window;
+        }, select);
+    });
+}
+
+static void checkReopenAndWrapperCases(UIViewController *player, SGRMenuAnchor *front, dispatch_block_t done) {
+    dispatch_block_t wrappers = ^{
+        checkLatePlayerChild(player, front, NO, ^{
+            checkLatePlayerChild(player, front, YES, ^{
+                checkUnrelatedModal(player, front, done);
+            });
+        });
+    };
+    checkDroppedRequest(player, front, NO, ^{
+        checkDroppedRequest(player, front, YES, ^{
+            checkSameTrackArrivals(player, front, WhileOpen, ^{
+                checkSameTrackArrivals(player, front, BeforeCompletion, ^{
+                    checkSameTrackArrivals(player, front, AfterClose, ^{
+                        checkSameTrackArrivals(player, front, AfterCancel, wrappers);
+                    });
+                });
+            });
+        });
+    });
 }
 
 static void checkDelayedSheet(UIWindowScene *scene, dispatch_block_t done) {
@@ -1846,41 +2289,54 @@ static void checkDelayedSheet(UIWindowScene *scene, dispatch_block_t done) {
     window.hidden = NO;
     ChaptersButton *header = [[ChaptersButton alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
     [player.view addSubview:header];
-    SGRMenuAnchor *front = (id)SGRSystemMenuButtonIn(player.view, header, nil, ^NSArray *(UIButton *button) {
-        return @[];
-    }, ^NSString *{ return @"track"; });
+    SGRMenuItems items = ^NSArray *(UIButton *button) { return @[]; };
+    SGRMenuKind kind = ^NSString *{ return @"track"; };
+    SGRMenuAnchor *front = (id)SGRSystemMenuButtonIn(player.view, header, nil, items, kind);
     gTrack.mockUID = @"first";
     [front beginSession];
     [front.session menu];
     front.session.displayed = YES;
+    deadlines = [NSMutableArray array];
     [front.session requestSheet];
     check(header.fires == 1, @"first occurrence asked for a sheet");
-    // Expire dismissal callbacks without advancing the original request deadline.
-    deadlines = [NSMutableArray array];
+    [header removeFromSuperview];
     [front.session menuEnded];
-    for (dispatch_block_t expiry in deadlines.copy) expiry();
-    deadlines = nil;
     gTrack.mockUID = @"repeat";
+    ChaptersButton *replacement = [[ChaptersButton alloc] initWithFrame:header.frame];
+    [player.view addSubview:replacement];
+    SGRSystemMenuButtonIn(player.view, replacement, nil, items, kind);
     [front beginSession];
     [front.session menu];
     front.session.displayed = YES;
     __block NSArray *delivered;
     deferredProvider(front.session)(^(NSArray *rows) { delivered = rows; });
-    check(header.fires == 1, @"same URI, different UID waits for the earlier outstanding presentation");
+    check(header.fires == 1 && !replacement.fires, @"same URI, different UID waits for the earlier outstanding presentation");
+    NSArray<dispatch_block_t> *firstDeadlines = deadlines.copy;
+    deadlines = nil;
+    for (dispatch_block_t expiry in firstDeadlines) expiry();
+    check(replacement.fires == 1, @"the original request deadline dispatches the reopened menu's request");
     LazyPlayerWrapper *wrapper = [LazyPlayerWrapper new];
+    wrapper.modalPresentationStyle = UIModalPresentationOverFullScreen;
     __auto_type old = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
     old.old = YES;
     wrapper.sheet = old;
     [player presentViewController:wrapper animated:NO completion:^{
-        check(wrapper.view.window != window && !delivered && !front.session.presented && !old.picked,
+        checkHiddenBacking(wrapper, window);
+        check(!delivered && !front.session.presented && !old.picked,
               @"late unidentifiable wrapper cannot supply rows or actions to the repeated track");
         HarnessWhen(@"old wrapper drained and second header dispatched", ^BOOL{
-            return !wrapper.presentingViewController && header.fires == 2;
+            return !wrapper.presentingViewController && replacement.fires == 1;
         }, ^{
             __auto_type sheet = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
             sheet.checked = YES;
+            __auto_type table = [_TtC24ContextMenu_InternalImplP33_8435B466A27588C97AB8E35FE583992A20ContextMenuTableView new];
+            sheet.tableView = table;
+            table.delegate = sheet;
+            table.dataSource = sheet;
+            sheet.modalPresentationStyle = UIModalPresentationOverFullScreen;
             [player presentViewController:sheet animated:NO completion:^{
                 HarnessWhen(@"current sheet supplies live rows", ^BOOL{ return delivered && displayedMenu; }, ^{
+                    checkHiddenBacking(sheet, window);
                     check(front.session.presented == sheet && [actionTitles(delivered) isEqual:@[@"Credits"]] && !old.picked,
                           @"only the second presentation supplies the repeated track's actions");
                     checkLiveLayouts(front, sheet);
@@ -1900,8 +2356,14 @@ static void checkDelayedSheet(UIWindowScene *scene, dispatch_block_t done) {
                               front.session.pick, @"new occurrence starts with a fresh available quick action");
                         front.session.pick = nil;
                         [front.session menuEnded];
-                        window.hidden = YES;
-                        done();
+                        HarnessWhen(@"both reopened player sheets are gone", ^BOOL{
+                            return !wrapper.view.window && !sheet.view.window && !sheet.presentingViewController;
+                        }, ^{
+                            checkReopenAndWrapperCases(player, front, ^{
+                                window.hidden = YES;
+                                done();
+                            });
+                        });
                     });
                 });
             }];

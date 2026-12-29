@@ -10,6 +10,7 @@
 //     ListeningStats.x       the player watched, a play written down once it counts
 //     ListeningStatsPage.m   the page, and the export picked and imported
 //     TopChartPage.m         the chart's page
+//     SGRecentPage.m         every play in the log, newest first by day
 //     RecapStory.m           the Recap years, the story of cards and its share, the announcement prompt
 //
 // The append-only TSV stays in Application Support, out of the settings backup. Only an explicit
@@ -25,6 +26,8 @@
 #define SGKeyOtherPlays @"spotifyglass.stats.others"
 
 SGPlayLog *SGListeningLog(void);
+void SGListeningReplayPending(BOOL pending);
+void SGListeningReplayed(int64_t at);
 SGPlayLog *SGListeningChosenLog(void);
 void SGListeningSetDJChoice(BOOL (^chosen)(SPTPlayerTrack *track, NSString *uri));
 NSString *SGListeningStatsSummary(void);

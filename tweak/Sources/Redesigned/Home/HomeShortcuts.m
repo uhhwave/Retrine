@@ -360,7 +360,7 @@ static void styleGlassPane(UIView *pane) {
 @end
 
 @interface SGRHomeShortcutsStripView : UIView
-- (void)reloadShortcuts;
+- (void)applyShortcuts:(NSArray<NSDictionary<NSString *, NSString *> *> *)items rows:(NSInteger)rows;
 - (CGFloat)preferredHeightForWidth:(CGFloat)width;
 @end
 
@@ -390,12 +390,6 @@ static void styleGlassPane(UIView *pane) {
 
     __weak typeof(self) weakSelf = self;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    for (NSString *name in @[SGRHomeCustomShortcutsChanged, SGRHomeShelvesChanged]) {
-        [_observers addObject:[center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-            dispatch_block_t work = ^{ [weakSelf reloadShortcuts]; };
-            if (NSThread.isMainThread) work(); else dispatch_async(dispatch_get_main_queue(), work);
-        }]];
-    }
     for (NSString *name in @[SGPageThemeDidChange, SGAppBackgroundChanged, SGRAccentDidChangeNotification,
                              UIAccessibilityReduceTransparencyStatusDidChangeNotification,
                              UIAccessibilityDarkerSystemColorsStatusDidChangeNotification]) {
@@ -404,7 +398,6 @@ static void styleGlassPane(UIView *pane) {
             if (NSThread.isMainThread) work(); else dispatch_async(dispatch_get_main_queue(), work);
         }]];
     }
-    [self reloadShortcuts];
     return self;
 }
 
@@ -416,13 +409,8 @@ static void styleGlassPane(UIView *pane) {
     for (SGRHomeShortcutTileButton *button in _buttons) [button applyPalette];
 }
 
-- (void)reloadShortcuts {
-    NSArray<NSDictionary<NSString *, NSString *> *> *nextItems = SGRHomeCustomShortcuts();
-    NSInteger nextRows = SGRHomeStoredShortcutRows();
-    if ([_items isEqualToArray:nextItems] && _rowsSetting == nextRows && _buttons.count == nextItems.count) {
-        [self rethemeButtons];
-        return;
-    }
+- (void)applyShortcuts:(NSArray<NSDictionary<NSString *, NSString *> *> *)nextItems rows:(NSInteger)nextRows {
+    if (_rowsSetting == nextRows && [_items isEqualToArray:nextItems]) return;
     _items = [nextItems copy];
     _rowsSetting = nextRows;
     for (UIView *button in _buttons) [button removeFromSuperview];
@@ -507,40 +495,15 @@ static void styleGlassPane(UIView *pane) {
 
 @end
 
-UIView *SGRHomeCustomShortcutsStrip(void) {
-    return [[SGRHomeShortcutsStripView alloc] initWithFrame:CGRectZero];
-}
-
-CGFloat SGRHomeCustomShortcutsStripHeight(CGFloat width) {
-    NSArray *items = SGRHomeCustomShortcuts();
-    if (!items.count || SGHidden(SGRKeyHomeHideCustomShortcuts)) return 0;
-    NSInteger rowsSetting = SGRHomeStoredShortcutRows();
-    UIFont *font = SGCategoryCappedFont(UIFontTextStyleFootnote, UIFontWeightSemibold, UIContentSizeCategoryLarge);
-    if (rowsSetting == 0) {
-        return MAX(kPillMinHeight, ceil(font.lineHeight) + 22) + 2 * kStripVerticalInset;
-    }
-    NSUInteger rowCount = SGRHomeCustomShortcutsRowCount(items.count, rowsSetting);
-    CGFloat tileH = MAX(kTileMinHeight, ceil(font.lineHeight * 2) + 12);
-    return rowCount * tileH + (rowCount > 1 ? (rowCount - 1) * kItemGap : 0) + 2 * kStripVerticalInset;
-}
-
-void SGRHomeRefreshCustomShortcutsStrip(UIView *strip) {
-    if ([strip isKindOfClass:SGRHomeShortcutsStripView.class]) {
-        [(SGRHomeShortcutsStripView *)strip reloadShortcuts];
-    }
-}
-
 @implementation SGRHomeShortcuts
-+ (BOOL)shouldShowStrip {
-    return !SGHidden(SGRKeyHomeHideCustomShortcuts) && SGRHomeCustomShortcuts().count > 0;
-}
-+ (UIView *)makeStrip {
-    return SGRHomeCustomShortcutsStrip();
-}
-+ (CGFloat)stripHeightForWidth:(CGFloat)width {
-    return SGRHomeCustomShortcutsStripHeight(width);
-}
-+ (void)refreshStrip:(UIView *)strip {
-    SGRHomeRefreshCustomShortcutsStrip(strip);
++ (UIView *)stripUpdating:(UIView *)strip width:(CGFloat)width {
+    if (SGHidden(SGRKeyHomeHideCustomShortcuts)) return nil;
+    NSArray *items = SGRHomeCustomShortcuts();
+    if (!items.count) return nil;
+    SGRHomeShortcutsStripView *view = (id)strip ?: [[SGRHomeShortcutsStripView alloc] initWithFrame:CGRectZero];
+    [view applyShortcuts:items rows:SGRHomeStoredShortcutRows()];
+    CGRect bounds = CGRectMake(0, 0, width, [view preferredHeightForWidth:width]);
+    if (!CGRectEqualToRect(view.bounds, bounds)) view.bounds = bounds;
+    return view;
 }
 @end

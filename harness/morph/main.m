@@ -78,6 +78,7 @@ CGFloat SGRPlayerCoverScale(void) { return sg_coverScale; }
 CGFloat SGRPlayerCoverRadius(void) { return 12; }
 CGFloat SGRPlayerCoverRadiusFor(CGFloat side, BOOL thumbnail) { return thumbnail ? 8 : 12 * sg_coverScale; }
 BOOL SGRPlayerMotionShowing(void) { return NO; }
+BOOL SGRPlayerCoverReplaced(void) { return NO; }
 BOOL SGRPlayerSkinShowing(void) { return NO; }
 BOOL SGRPlayerCoverHidden(void) { return sg_stage; }
 UIView *SGRPlayerOpeningStill(UIImage *image, CGRect bounds) { return nil; }

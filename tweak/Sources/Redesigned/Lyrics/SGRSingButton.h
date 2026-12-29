@@ -23,4 +23,6 @@
 @property (nonatomic) BOOL tucked;
 // Its glass drawn again (SGRRefreshGlass), after a view above it faded in.
 - (void)refreshGlass;
+// Briefly expands the pill to show the current vocal level and schedules a shorter auto-collapse.
+- (void)peekPill;
 @end

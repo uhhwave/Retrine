@@ -53,10 +53,10 @@ NSDictionary *SGRThemeDocument(void) {
     return SGRThemeValid(stored) ? stored : @{@"active":SGRThemeDark, @"custom":@[]};
 }
 
-static BOOL save(NSDictionary *document) {
+static BOOL save(NSDictionary *document, NSDictionary *userInfo) {
     if (!SGRThemeValid(document)) return NO;
     [NSUserDefaults.standardUserDefaults setObject:document forKey:SGRKeyTheme];
-    [NSNotificationCenter.defaultCenter postNotificationName:SGRThemeStored object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRThemeStored object:nil userInfo:userInfo];
     return YES;
 }
 
@@ -73,7 +73,7 @@ BOOL SGRThemeSelect(NSString *identifier) {
     document[@"active"] = identifier;
     if ([identifier isEqual:SGRThemeAutomatic] && !document[@"pair"])
         document[@"pair"] = @{SGRThemeLight:SGRThemeLight, SGRThemeDark:SGRThemeDark};
-    return save(document);
+    return save(document, nil);
 }
 
 BOOL SGRThemeSetChoice(NSString *appearance, NSString *identifier) {
@@ -82,7 +82,7 @@ BOOL SGRThemeSetChoice(NSString *appearance, NSString *identifier) {
     if (!pair[appearance]) return NO;
     pair[appearance] = identifier;
     document[@"pair"] = pair;
-    return save(document);
+    return save(document, nil);
 }
 
 NSString *SGRThemeDuplicate(NSString *identifier, NSString *name) {
@@ -93,10 +93,10 @@ NSString *SGRThemeDuplicate(NSString *identifier, NSString *name) {
     NSMutableDictionary *document = SGRThemeDocument().mutableCopy;
     document[@"custom"] = [document[@"custom"] arrayByAddingObject:copy];
     document[@"active"] = copy[@"id"];
-    return save(document) ? copy[@"id"] : nil;
+    return save(document, nil) ? copy[@"id"] : nil;
 }
 
-static BOOL update(NSString *identifier, void (^change)(NSMutableDictionary *)) {
+static BOOL update(NSString *identifier, NSDictionary *userInfo, void (^change)(NSMutableDictionary *)) {
     NSMutableDictionary *document = SGRThemeDocument().mutableCopy;
     NSMutableArray *presets = [document[@"custom"] mutableCopy];
     for (NSUInteger i = 0; i < presets.count; i++) {
@@ -113,20 +113,20 @@ static BOOL update(NSString *identifier, void (^change)(NSMutableDictionary *)) 
             document[@"pair"] = pair;
         }
         document[@"custom"] = presets;
-        return save(document);
+        return save(document, userInfo);
     }
     return NO;
 }
 
 BOOL SGRThemeRename(NSString *identifier, NSString *name) {
-    return update(identifier, ^(NSMutableDictionary *item) { item[@"name"] = name; });
+    return update(identifier, @{SGRThemeMetadataOnlyKey:@YES}, ^(NSMutableDictionary *item) { item[@"name"] = name; });
 }
 
-BOOL SGRThemeDelete(NSString *identifier) { return update(identifier, nil); }
+BOOL SGRThemeDelete(NSString *identifier) { return update(identifier, nil, nil); }
 
 BOOL SGRThemeSetColor(NSString *identifier, NSString *page, NSString *role, NSNumber *rgb) {
     if (![SGRThemeRoles containsObject:role] || (page && ![SGRThemePages containsObject:page])) return NO;
-    return update(identifier, ^(NSMutableDictionary *item) {
+    return update(identifier, nil, ^(NSMutableDictionary *item) {
         NSMutableDictionary *pages = [item[@"pages"] mutableCopy];
         NSMutableDictionary *roles = [(page ? pages[page] : item[@"roles"]) mutableCopy] ?: [NSMutableDictionary dictionary];
         roles[role] = rgb;
@@ -138,7 +138,7 @@ BOOL SGRThemeSetColor(NSString *identifier, NSString *page, NSString *role, NSNu
 
 BOOL SGRThemeReset(NSString *identifier, NSString *page) {
     if (page && ![SGRThemePages containsObject:page]) return NO;
-    return update(identifier, ^(NSMutableDictionary *item) {
+    return update(identifier, nil, ^(NSMutableDictionary *item) {
         if (!page) {
             item[@"roles"] = @{};
             item[@"pages"] = @{};

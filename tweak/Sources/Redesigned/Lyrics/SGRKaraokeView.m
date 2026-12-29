@@ -43,7 +43,15 @@ static char kExtrasGlassKey;
 - (BOOL)accessibilityActivate { return self.activate ? self.activate() : NO; }
 @end
 
-@implementation SGRKaraokeView
+@interface SGRKaraokeLineView (SGRMeaningBubble)
+@property (nonatomic, readonly) UIView *meaningBubble;
+@end
+
+NSNotificationName const SGRKaraokeLoadingDidChange = @"spotifyglass.karaoke.loadingDidChange";
+
+@implementation SGRKaraokeView {
+    BOOL _loading;
+}
 
 #import "SGRKaraokeFade.inc"
 
@@ -671,9 +679,10 @@ static char kTranslationCoverContext;
 
 - (void)dropLines {
     [self stir];
+    _trackAt = CACurrentMediaTime();
     _plain = NO;
     _lines = nil;
-    _reconciled = nil;
+    _reconciled = _waiting = _coming = nil;
     _builtWidth = 0;
     [self creditTo:nil];
     [self dropMeasuredLines];
@@ -768,7 +777,10 @@ static char kTranslationCoverContext;
     NSMutableArray *elements = [NSMutableArray array];
     if (!_empty.hidden) [elements addObject:_empty];
     for (NSNumber *key in [[_shown allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-        [elements addObject:_shown[key]];
+        SGRKaraokeLineView *line = _shown[key];
+        [elements addObject:line];
+        // The line is one element and hides what is in it, so its quote stands after it.
+        if (line.meaningBubble) [elements addObject:line.meaningBubble];
         if (_study && key.integerValue == _study.index) [elements addObject:_study];
     }
     if (cornerControlShown(_extrasBox)) [elements addObject:_extrasBox];
@@ -801,6 +813,13 @@ static char kTranslationCoverContext;
     self.hidden = !showing;
     if (showing) [self queueAutomaticTranslation];
     if (showing && !_browsing) _scroll.contentOffset = CGPointZero;
+    // Lines that come while the page is looked at fade in; ones that were there as it opened are just there.
+    if (showing && !_sample && self.window && _tops && _empty.hidden && _trackAt > 0 && CACurrentMediaTime() - _trackAt > kRestyleFade) {
+        CABasicAnimation *come = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        come.fromValue = @0;
+        come.duration = kRestyleFade;
+        [_scroll.layer addAnimation:come forKey:@"come"];
+    }
     _credit.hidden = !showing || !_credit.text.length;
     [self syncSiblings];
 }
@@ -820,8 +839,15 @@ static char kTranslationCoverContext;
 - (void)updateRecoveryFor:(NSString *)track kept:(NSArray *)kept {
     BOOL eligible = !_sample && !_nativeLyricsFallback && track.length && !_lines.count;
     BOOL loading = eligible && SGKaraokeLooking(track);
+    if (_loading != loading) {
+        _loading = loading;
+        if (_sizePlace == SGRLyricsPlacePlayer)
+            [NSNotificationCenter.defaultCenter postNotificationName:SGRKaraokeLoadingDidChange object:self];
+    }
     BOOL failed = eligible && !loading && SGLyricsLoadFailed(track);
-    BOOL show = eligible && (loading || failed || kept || [SGRLyricsSourcesControlClass() missing:track]);
+    // The player's delayed loading label is a sibling; showing recovery would hide it.
+    BOOL show = eligible && (loading ? _sizePlace != SGRLyricsPlacePlayer :
+                             failed || kept || [SGRLyricsSourcesControlClass() missing:track]);
     NSString *message = !show || failed ? nil : loading ? SGL(@"settings.locallyrics.viewer.loading", @"Loading lyrics…")
                                                        : SGL(@"settings.lyricstools.search.empty", @"No lyrics found");
     if (_empty.hidden == !show && (_emptyMessage.text == message || [_emptyMessage.text isEqual:message])) return;

@@ -35,6 +35,7 @@ static void translationMutated(NSURL *file) {
 }
 
 NSNotificationName const SGLyricsTranslationSavedNotification = @"spotifyglass.lyricsTranslationSaved";
+NSNotificationName const SGLyricsTranslationRemovedNotification = @"spotifyglass.lyricsTranslationRemoved";
 NSNotificationName const SGLyricsSavedSummaryDidChangeNotification = @"spotifyglass.lyricsSavedSummaryDidChange";
 
 // Only main reads/publishes these; directory enumeration stays on writes().
@@ -147,7 +148,7 @@ static NSError *prepareColdRead(NSURL *file) {
     return error;
 }
 
-static NSURL *fileFor(NSString *track, NSString *language) {
+NSString *SGLyricsTranslationRecordKey(NSString *track, NSString *language) {
     if (![track isKindOfClass:NSString.class] || !track.length || track.length > 4096 ||
         ![language isKindOfClass:NSString.class] || !SGGoogleTargetLanguage(language)) return nil;
     NSCharacterSet *unsafe = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"].invertedSet;
@@ -159,8 +160,13 @@ static NSURL *fileFor(NSString *track, NSString *language) {
         [track containsString:@"\\"] || [track isEqual:@"."] || [track isEqual:@".."]) {
         NSData *identity = [track dataUsingEncoding:NSUTF8StringEncoding];
         track = [@"local-hash-" stringByAppendingString:SGDataSHA256(identity)];
+        name = [NSString stringWithFormat:@"%@.%@.json", track, tag];
     }
-    return [recordFolder(@"Translations") URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@.json", track, tag]];
+    return name;
+}
+static NSURL *fileFor(NSString *track, NSString *language) {
+    NSString *key = SGLyricsTranslationRecordKey(track, language);
+    return key ? [recordFolder(@"Translations") URLByAppendingPathComponent:key] : nil;
 }
 
 // Never silently evict a failed save. It remains visible, retryable and exportable this launch.
@@ -194,10 +200,31 @@ static BOOL finishWrite(NSURL *file, SGTranslationReadVersion *authority) {
         return current;
     }
 }
-static void retireAll(void) {
-    @synchronized (SGTranslationReadVersion.class) { sg_deleteEpoch++; sg_writeEpoch++; [sg_authorities removeAllObjects]; }
-    [sg_translationJobs removeAllObjects];
-    SGLyricsAIForgotten();
+static NSSet<NSString *> *beginLibraryChange(SGLyricsLibraryChange change, NSArray<NSDictionary *> *targets) {
+    BOOL deleteAll = change == SGLyricsLibraryDeleteAll;
+    @synchronized (SGTranslationReadVersion.class) {
+        if (!targets) sg_deleteEpoch++;
+        sg_writeEpoch++;
+        if (deleteAll) [sg_authorities removeAllObjects];
+    }
+    if (deleteAll) [sg_translationJobs removeAllObjects];
+    BOOL affectsAI = !targets;
+    NSMutableSet *removed = change == SGLyricsLibraryRemove ? [NSMutableSet set] : nil;
+    for (NSDictionary *record in targets) {
+        if (removed && [record[@"recovery"] boolValue]) continue;
+        NSURL *file = [recordFolder(record[@"namespace"]) URLByAppendingPathComponent:record[@"key"]];
+        translationMutated(file);
+        if ([record[@"namespace"] isEqual:@"AI"]) affectsAI = YES;
+        if (removed) {
+            invalidateWrites(file);
+            if ([record[@"namespace"] isEqual:@"Translations"]) [removed addObject:record[@"key"]];
+        }
+    }
+    if (removed.count) for (NSArray *pair in sg_translationJobs.allKeys) {
+        if ([removed containsObject:SGLyricsTranslationRecordKey(pair[0], pair[1])]) [sg_translationJobs removeObjectForKey:pair];
+    }
+    if (affectsAI) SGLyricsAIForgotten();
+    return [removed copy];
 }
 
 // The token belongs to a song/language, not a view. All calls and callback checks are on main.
@@ -238,6 +265,8 @@ void SGLyricsDeleteTranslationWithCompletion(NSString *track, NSString *language
         refreshSummary();
         dispatch_async(dispatch_get_main_queue(), ^{ if (done) done(error); });
     });
+    [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsTranslationRemovedNotification object:track
+                                                    userInfo:@{@"language": language}];
 }
 
 // The JSON is a user-exportable string map. Metadata belongs to the generated file,
@@ -547,23 +576,30 @@ void SGLyricsSaveAIWithCompletion(NSString *kind, NSString *track, NSString *var
     saveMap(file, byLine, done);
 }
 
+static void announceLibraryChange(SGLyricsLibraryChange change, NSSet<NSString *> *removed) {
+    NSDictionary *info = removed ? @{SGLyricsLibraryChangeKey:@(change), SGLyricsRemovedTranslationKeys:removed}
+                                 : @{SGLyricsLibraryChangeKey:@(change)};
+    [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsAIResultDidChangeNotification object:nil userInfo:info];
+}
 void SGLyricsDeleteSavedTranslations(void) {
-    retireAll();
+    beginLibraryChange(SGLyricsLibraryDeleteAll, nil);
+    __block BOOL removed;
     dispatch_sync(writes(), ^{
         NSError *error = nil;
-        if ([store() removeRecords:@[] all:YES error:&error]) {
+        removed = [store() removeRecords:@[] all:YES error:&error];
+        if (removed) {
             [sg_unsavedTranslations removeAllObjects]; [sg_memoryRecovery removeAllObjects];
             migrateStore();
         }
         sg_storageError = error;
         refreshSummary();
     });
-    [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsAIResultDidChangeNotification object:nil];
+    announceLibraryChange(removed ? SGLyricsLibraryDeleteAll : SGLyricsLibraryRefresh, nil);
 }
 
-static void changed(void) {
+static void changed(SGLyricsLibraryChange change, NSSet<NSString *> *removed) {
     [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsTranslationsDidChangeNotification object:nil];
-    [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsAIResultDidChangeNotification object:nil];
+    announceLibraryChange(change, removed);
 }
 void SGSavedRecords(NSString *after, void (^done)(NSArray *, NSString *, NSDictionary *, NSString *)) {
     dispatch_async(writes(), ^{
@@ -616,7 +652,8 @@ void SGSavedRecords(NSString *after, void (^done)(NSArray *, NSString *, NSDicti
     });
 }
 void SGSavedRemove(NSArray *selection, BOOL all, void (^done)(NSError *)) {
-    retireAll();
+    SGLyricsLibraryChange change = all ? SGLyricsLibraryDeleteAll : SGLyricsLibraryRemove;
+    NSSet *removed = beginLibraryChange(change, all ? nil : selection);
     dispatch_async(writes(), ^{
         NSError *error = nil;
         BOOL ok = [store() removeRecords:selection all:all error:&error];
@@ -632,21 +669,31 @@ void SGSavedRemove(NSArray *selection, BOOL all, void (^done)(NSError *)) {
             }
         }
         sg_storageError = error; refreshSummary();
-        dispatch_async(dispatch_get_main_queue(), ^{ changed(); done(error); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            changed(ok ? change : SGLyricsLibraryRefresh, ok ? removed : nil);
+            done(error);
+        });
     });
 }
 void SGSavedRestore(NSDictionary *record, void (^done)(NSError *)) {
-    retireAll();
+    beginLibraryChange(SGLyricsLibraryRestore, @[record]);
     dispatch_async(writes(), ^{
         NSError *error = nil;
         NSDictionary *recovery = sg_memoryRecovery[record[@"recoveryKey"]] ?: [store() record:record error:&error];
-        if (recovery) [store() save:recovery[@"lines"] space:recovery[@"namespace"] key:recovery[@"key"] replace:YES preserveMissing:NO grandfather:NO allowed:nil error:&error];
+        if (recovery) {
+            NSString *space = recovery[@"namespace"], *key = recovery[@"key"];
+            NSURL *file = [recordFolder(space) URLByAppendingPathComponent:key];
+            NSDictionary *unsaved = sg_unsavedTranslations[file];
+            if ((!unsaved || [store() installRecovery:SGTranslationEnvelope(space, key, unsaved, YES) grandfather:NO error:&error]) &&
+                [store() save:recovery[@"lines"] space:space key:key replace:YES preserveMissing:NO grandfather:NO allowed:nil error:&error])
+                [sg_unsavedTranslations removeObjectForKey:file];
+        }
         sg_storageError = error; refreshSummary();
-        dispatch_async(dispatch_get_main_queue(), ^{ changed(); done(error); });
+        dispatch_async(dispatch_get_main_queue(), ^{ changed(SGLyricsLibraryRestore, nil); done(error); });
     });
 }
 void SGSavedRetry(void (^done)(NSError *)) {
-    retireAll();
+    beginLibraryChange(SGLyricsLibraryRetry, nil);
     __block NSUInteger epoch;
     @synchronized (SGTranslationReadVersion.class) { epoch = sg_writeEpoch; }
     dispatch_async(writes(), ^{
@@ -668,7 +715,7 @@ void SGSavedRetry(void (^done)(NSError *)) {
         }
         if (!error && !migrateStore()) error = sg_migrationError;
         sg_storageError = error; refreshSummary();
-        dispatch_async(dispatch_get_main_queue(), ^{ changed(); done(error); });
+        dispatch_async(dispatch_get_main_queue(), ^{ changed(SGLyricsLibraryRetry, nil); done(error); });
     });
 }
 
@@ -697,7 +744,7 @@ void SGSavedDiscardPreview(void (^done)(NSError *)) {
     });
 }
 void SGSavedImport(NSURL *file, BOOL replace, BOOL preview, void (^done)(NSDictionary *, NSError *)) {
-    if (!preview) retireAll();
+    if (!preview) beginLibraryChange(SGLyricsLibraryImport, nil);
     __block NSUInteger epoch;
     @synchronized (SGTranslationReadVersion.class) { epoch = sg_writeEpoch; }
     dispatch_async(writes(), ^{
@@ -729,6 +776,6 @@ void SGSavedImport(NSURL *file, BOOL replace, BOOL preview, void (^done)(NSDicti
             }
         } else error = SGTranslationStorageError(@"Import preview is no longer available.");
         sg_storageError = error; refreshSummary();
-        dispatch_async(dispatch_get_main_queue(), ^{ if (!preview) changed(); done(report, error); });
+        dispatch_async(dispatch_get_main_queue(), ^{ if (!preview) changed(SGLyricsLibraryImport, nil); done(report, error); });
     });
 }

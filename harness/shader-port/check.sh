@@ -26,7 +26,7 @@ xcrun clang -target "$(uname -m)-apple-ios26.0-macabi" -isysroot "$SDK" \
     "$SRC/Redesigned/ShaderPort/SGRShaderElements.m" \
     "$PORT/Pack.m" "$PORT/Zip.m" -lz \
     "$SRC/Settings/SGSettingsIndex.m" "$SRC/Settings/SGSettingsSearch.m" \
-    "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGPictureCell.m" "$SRC/Settings/SGPage.m" "$SRC/Settings/SGRestartBar.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGGlowSwitch.m" \
+    "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGPictureCell.m" "$SRC/Settings/SGPage.m" "$SRC/Settings/SGRestartBar.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Core/SGBackdropLuma.m" "$SRC/Settings/SGGlowSwitch.m" \
     "$SRC/Core/SGPrefs.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGViewTree.m" \
     "$SRC"/Core/SG*Glass*.m -Wl,-dead_strip \
     -framework UniformTypeIdentifiers "$PORT/SGPortRenderer.m" "$PORT/SGPortLine.m" "$PORT/SGShaderPortClip.m" \

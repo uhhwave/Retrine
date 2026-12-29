@@ -43,7 +43,7 @@
 static const double kApplyAfter = 0.03;
 // How often a summary of the engine's work goes to the log while it runs.
 static const double kSummaryEvery = 60;
-static atomic_uint_fast64_t sg_restartRequested;
+static atomic_bool sg_offRequested;
 
 enum { kScratchFrames = 4096 };
 
@@ -53,7 +53,9 @@ typedef enum { SGOutputUnseen, SGOutputPCM, SGOutputUnsupported } SGOutputState;
 
 static _Atomic(SGDSPEngine *) sg_engine;       // made once on the queue, never freed
 static atomic_bool sg_running;                 // the switch on and the engine set up for the output
-static atomic_uint_fast64_t sg_restartComplete;
+static atomic_uint_fast64_t sg_restartRequested, sg_restartComplete;
+enum { Live, Draining, Drained };
+static atomic_int sg_transition;
 static atomic_int sg_outputState;
 static BOOL sg_reachable;                      // Shared/Player reaches Spotify's output
 // The format of the buffers the notify gets: the rate, and the layout packed into one word so the render
@@ -137,7 +139,10 @@ static BOOL renderEffects(float *left, float *right, UInt32 frames, double rate,
         SGDSPEngine *engine = atomic_load_explicit(&sg_engine, memory_order_acquire);
         // A new rate is being set up on the queue: until then the sound passes as it is.
         if (engine && SGDSPEngineSampleRate(engine) == rate) {
-            SGDSPEngineProcessEffects(engine, left, right, frames);
+            int state = atomic_load(&sg_transition);
+            if (state == Drained) return NO;
+            if (SGDSPEngineProcessLive(engine, left, right, frames, state == Draining))
+                atomic_store(&sg_transition, Drained);
             sg_processedAt = hostTime;
             return YES;
         }
@@ -489,17 +494,38 @@ static void setTending(BOOL on) {
 // The switch and the output's format: the engine made or moved to the output's rate, everything set when
 // it was, and the notify let in or kept out. Answers whether every effect was set.
 static BOOL applyMaster(void) {
+    static BOOL awaitingDrain;
     uint64_t generation = atomic_load_explicit(&sg_restartRequested, memory_order_acquire);
     SGDSPEngine *engine = atomic_load(&sg_engine);
-    if (!SGDSPSwitch(SGKeyDSP)) {
+    BOOL on = SGDSPSwitch(SGKeyDSP);
+    BOOL reset = atomic_exchange(&sg_offRequested, false);
+    if (awaitingDrain) return YES;
+    if (!on || reset || atomic_load(&sg_transition) != Live) {
+        if (atomic_load(&sg_running) && generation == atomic_load(&sg_restartComplete) && SGPlayerMusicOutputRunning()) {
+            int live = Live;
+            atomic_compare_exchange_strong(&sg_transition, &live, Draining);
+            if (atomic_load(&sg_transition) == Draining) {
+                // Only the render thread knows when the last delayed frame has faded.
+                // Recheck on the writer after one fade duration, never dispatch from render.
+                awaitingDrain = YES;
+                double seconds = kSGDSPEngineBlock / SGDSPEngineSampleRate(engine);
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), applyQueue(), ^{
+                    awaitingDrain = NO;
+                    applyMaster();
+                });
+                return YES;
+            }
+        }
         // A callback that already fetched renderEffects must not mix after the limiter is removed.
         BOOL wasRunning = atomic_exchange(&sg_running, false);
         SGPlayerSetOutputEffects(NULL);
         SGPlayerSetOutputControl(NO, 0, 0, 100);
         setTending(NO);
-        if (engine) SGDSPEngineReset(engine);
-        if (wasRunning) SGLog(@"dsp: off, Spotify's sound passes as it is");
-        return NO;
+        if (!on) {
+            if (engine) SGDSPEngineReset(engine);
+            if (wasRunning) SGLog(@"dsp: off, Spotify's sound passes as it is");
+            return NO;
+        }
     }
     double rate = loadDouble(&sg_rateBits);
     if (!SGPlayerMusicOutputRunning() || atomic_load(&sg_outputState) != SGOutputPCM || rate <= 0) {
@@ -545,6 +571,7 @@ static BOOL applyMaster(void) {
         return everything;
     }
     if (!atomic_load(&sg_running)) {
+        atomic_store(&sg_transition, Live);
         atomic_store_explicit(&sg_running, true, memory_order_release);
         SGLog(@"dsp: on");
     }
@@ -557,7 +584,6 @@ static os_unfair_lock sg_pendingLock = OS_UNFAIR_LOCK_INIT;
 static NSMutableOrderedSet<NSString *> *sg_pending;
 static BOOL sg_drainScheduled;
 static unsigned sg_userChanges;
-static BOOL sg_followingRoute; // main thread: a route preset uses the same setting setters as the page
 
 static void drain(void) {
     os_unfair_lock_lock(&sg_pendingLock);
@@ -590,11 +616,11 @@ void SGDSPApply(NSString *effect) {
     if (!effect) return;
     // An off/on pair may coalesce into one drain that sees only the final on setting.
     if ([effect isEqualToString:SGKeyDSP] && !SGDSPSwitch(SGKeyDSP))
-        atomic_fetch_add_explicit(&sg_restartRequested, 1, memory_order_release);
+        atomic_store(&sg_offRequested, true);
     os_unfair_lock_lock(&sg_pendingLock);
     if (!sg_pending) sg_pending = [NSMutableOrderedSet orderedSet];
     [sg_pending addObject:effect];
-    if (![effect isEqualToString:SGKeyDSP] && !sg_followingRoute) sg_userChanges |= slotMask(effect);
+    if (![effect isEqualToString:SGKeyDSP] && !SGDSPFollowingPreset()) sg_userChanges |= slotMask(effect);
     BOOL schedule = !sg_drainScheduled;
     sg_drainScheduled = YES;
     os_unfair_lock_unlock(&sg_pendingLock);
@@ -633,11 +659,7 @@ void SGDSPCompanderResponse(NSArray<NSNumber *> *gains, NSInteger count, double 
 // The output audio goes to now, for the corrections remembered per output (AutoEq.m).
 static void followRoute(void) {
     AVAudioSessionPortDescription *port = AVAudioSession.sharedInstance.currentRoute.outputs.firstObject;
-    if (port) {
-        sg_followingRoute = YES;
-        SGAutoEqOutputChanged(port.UID, port.portName);
-        sg_followingRoute = NO;
-    }
+    if (port) SGAutoEqOutputChanged(port.UID, port.portName);
 }
 
 %ctor {

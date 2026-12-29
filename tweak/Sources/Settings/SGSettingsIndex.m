@@ -232,7 +232,6 @@ static SGSettingsHit *hitFor(SGModRow *row, SGModRow *lead, NSArray<NSString *> 
 @property (nonatomic, copy) UIViewController *(^factory)(void);
 @property (nonatomic, copy) NSArray<NSString *> *trail;
 @property (nonatomic, copy) NSArray<NSString *> *names;   // the place's names so far; nil when the chain has a gap
-@property (nonatomic, copy) UIViewController *(^opener)(void);
 @property (nonatomic, strong) SGModRow *top;
 @property (nonatomic) NSUInteger depth;
 @end
@@ -308,35 +307,37 @@ void SGSettingsIndexMovesWith(SGModPage *page, NSArray *(^resolve)(NSArray *)) {
 }
 
 - (void)readPending:(SGSettingsPending *)pending {
-    UIViewController *child = pending.factory ? pending.factory() : nil;
+    UIViewController *(^factory)(void) = pending.factory;
+    UIViewController *child = factory();
     NSArray *sections;
     if ([child isKindOfClass:SGModPage.class]) sections = ((SGModPage *)child).sections;
     else if ([child conformsToProtocol:@protocol(SGSettingsSearchPages)])
         sections = @[SGSection(nil, [(id<SGSettingsSearchPages>)child sg_searchPageRows])];
     else return;
-    [self read:sections trail:pending.trail names:pending.names opener:pending.opener top:pending.top depth:pending.depth];
+    [self read:sections trail:pending.trail names:pending.names opener:factory top:pending.top depth:pending.depth];
 }
 
 // Reads a page's rows, adds their hits, and puts the page each of them opens in line to be read, within reach.
 - (void)read:(NSArray<SGModSection *> *)sections trail:(NSArray<NSString *> *)trail names:(NSArray<NSString *> *)names opener:(UIViewController *(^)(void))opener
          top:(SGModRow *)top depth:(NSUInteger)depth {
     for (SGModSection *section in sections) {
+        NSString *heading = section.searchTitle ?: section.title;
+        NSArray *where = depth && heading.length && ![heading isEqualToString:trail.lastObject]
+            ? [trail arrayByAddingObject:heading] : trail;
         for (SGModRow *row in section.rows) {
             // A row that shows only under some other setting is left out while it would not show.
-            if (row.searchExcluded || !row.title.length || (row.visible && !row.visible())) continue;
+            if (row.searchExcluded || !row.title.length) continue;
+            BOOL (^visible)(void) = row.visible;
+            if (visible && !visible()) continue;
             SGModRow *lead = top ?: row;
-            NSString *name = nameOf(row);
-            NSString *heading = section.searchTitle ?: section.title;
-            NSArray *where = depth && heading.length && ![heading isEqualToString:trail.lastObject]
-                ? [trail arrayByAddingObject:heading] : trail;
-            [_all addObject:hitFor(row, lead, where, names, opener)];
-            if (row.page && !row.choice && !row.searchLinkOnly && depth < kDepth) {
+            SGSettingsHit *hit = hitFor(row, lead, where, names, opener);
+            [_all addObject:hit];
+            if (hit.opens && !row.searchLinkOnly && depth < kDepth) {
                 SGSettingsPending *pending = [SGSettingsPending new];
-                pending.factory = row.page;
+                pending.factory = hit.open;
                 pending.trail = [trail arrayByAddingObject:row.title];
                 // A page whose own row has no name keeps the chain broken, so none of its rows is remembered.
-                pending.names = name && names ? [names arrayByAddingObject:name] : nil;
-                pending.opener = row.page;
+                pending.names = hit.place;
                 pending.top = lead;
                 pending.depth = depth + 1;
                 if (!row.whenPageReady) {

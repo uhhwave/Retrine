@@ -102,7 +102,11 @@ dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotif
 @end
 
 static NSString *statusFor(ReleaseFixture *sheet) {
-    return [sheet tableView:sheet.tableView titleForHeaderInSection:0];
+    UIView *header = [sheet tableView:sheet.tableView viewForHeaderInSection:0];
+    UILabel *label = (id)SGFirstView(header, ^BOOL(UIView *view) {
+        return [view isKindOfClass:UILabel.class] && ((UILabel *)view).text.length;
+    });
+    return label.text;
 }
 
 static ReleaseFixture *releaseSheet(NSString *uri) {
@@ -147,9 +151,14 @@ static void checkFailedPages(dispatch_block_t done) {
 }
 
 static void checkReleaseText(UITableView *table, UIView *container, NSString *text, CGFloat pointSize, BOOL multiline) {
-    UILabel *label = (id)SGFirstView(container, ^BOOL(UIView *view) {
-        return [view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqual:text];
+    __block UILabel *label = nil;
+    UIView *duplicate = SGFirstView(container, ^BOOL(UIView *view) {
+        if (view.hidden || ![view isKindOfClass:UILabel.class] || ![((UILabel *)view).text isEqual:text]) return NO;
+        if (label) return YES;
+        label = (UILabel *)view;
+        return NO;
     });
+    check(!duplicate, [NSString stringWithFormat:@"release text appears once: %@", text]);
     CGRect frame = [label convertRect:label.bounds toView:table];
     CGRect area = [container convertRect:container.bounds toView:table];
     UILabel *measure = [UILabel new];
@@ -170,6 +179,10 @@ static void checkReleaseText(UITableView *table, UIView *container, NSString *te
 
 static void checkReleaseNotes(UITableView *table, NSString *status, BOOL multiline) {
     [table layoutIfNeeded];
+    id<UITableViewDataSource> source = table.dataSource;
+    check((![source respondsToSelector:@selector(tableView:titleForHeaderInSection:)] || ![source tableView:table titleForHeaderInSection:0]) &&
+          (![source respondsToSelector:@selector(tableView:titleForFooterInSection:)] || ![source tableView:table titleForFooterInSection:0]),
+          @"custom release notes supply no extra titles for UIKit to draw");
     checkReleaseText(table, [table headerViewForSection:0], status, 33, multiline);
     checkReleaseText(table, [table footerViewForSection:0],
                      @"Checks part of Spotify’s catalog, including singles by the track’s artists. If a recording code is missing, matches are based on title and artist.", 27, YES);
@@ -222,6 +235,16 @@ static void checkReleaseGroups(dispatch_block_t done) {
               [statusFor(limited) isEqual:partial],
               @"truncated current-only shelf reports partial coverage without Retry");
         checkReleaseNotes(limited.tableView, partial, YES);
+        CGRect expanded = limited.tableView.frame;
+        CGRect header = [limited.tableView rectForHeaderInSection:0];
+        CGRect footer = [limited.tableView rectForFooterInSection:0];
+        limited.tableView.frame = CGRectMake(0, 0, expanded.size.width, CGRectGetMinY(footer));
+        [limited.tableView layoutIfNeeded];
+        limited.tableView.frame = expanded;
+        checkReleaseNotes(limited.tableView, partial, YES);
+        check(CGRectEqualToRect(header, [limited.tableView rectForHeaderInSection:0]) &&
+              CGRectEqualToRect(footer, [limited.tableView rectForFooterInSection:0]),
+              @"release notes retain their positions after collapsing and expanding the sheet");
         UITableViewCell *cell = [limited.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
         checkReleaseText(limited.tableView, cell, title, 33, YES);
         checkReleaseText(limited.tableView, cell, @"Current release · Compilation · 2024", 30, YES);

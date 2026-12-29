@@ -27,12 +27,24 @@ for f in $navbar $systembar Shared/Navigation/StartPage.x Shared/Navigation/Link
     "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/$f" > "$OUT/gen/$name.m"
 done
 
+# Exercise the actual accessory geometry without the Spotify import hook.
+sed -n '/^#import /p; /^#pragma mark - the mini player/,/^#pragma mark - the pages/p' \
+    "$SRC/Redesigned/Navbar/TabBarUIKit.x" > "$OUT/gen/Accessory.m"
+
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+if [ "${HARNESS_COMPOSED:-0}" = 1 ]; then
+    xcrun swiftc -target "$(uname -m)-apple-ios17.0-simulator" -sdk "$SDK" -parse-as-library -wmo -emit-object \
+        -module-name NavigationUI_TabBarAPI "$SRC/Shared/Navigation/StockTabItems.swift" \
+        "$(dirname "$0")/StockItems.swift" -o "$OUT/gen/items.o"
+    set -- "$OUT/gen/items.o" -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/iphonesimulator" -L"$SDK/usr/lib/swift"
+else
+    set --
+fi
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -DSG_CLOVER=1 $composed -g -O0 \
     -I"$SRC" -I"$SRC/Redesigned/Navbar" -I"$SRC/Redesigned/NowPlayingBar" -I"$SRC/Redesigned/Kit" -I"$SRC/Shared/Navigation" -I"$OUT/gen" -isysroot "$SDK" \
     -Wno-deprecated-declarations \
     "$(dirname "$0")/main.m" "$(dirname "$0")/stubs.m" "$(dirname "$0")/touch.m" "$(dirname "$0")/navsettings.m" "$(dirname "$0")/search.m" \
-    "$OUT"/gen/*.m "$SRC"/Redesigned/NowPlayingBar/BarSwipe.m "$SRC"/Shared/Navigation/LinkURL.m "$SRC"/Shared/Navigation/InboundLinks.m \
+    "$OUT"/gen/*.m "$@" "$SRC"/Redesigned/NowPlayingBar/BarSwipe.m "$SRC"/Shared/Navigation/LinkURL.m "$SRC"/Shared/Navigation/InboundLinks.m \
     "$SRC"/Redesigned/Player/PlayerTrackMotion.m \
     "$SRC"/Redesigned/NowPlayingBar/NowPlayingBarSettings.m "$SRC"/Redesigned/Kit/SGRMiniatures.m \
     "$SRC"/Redesigned/Navbar/NavbarSettings.m "$SRC"/Shared/Navigation/AddTabSheet.m "$SRC"/Redesigned/Kit/SGRPagePreview.m "$SRC"/Redesigned/Kit/SGRPalette.m "$SRC"/Redesigned/Kit/SGRPlayingColour.m \
@@ -43,7 +55,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$mode" "$SRC"/Settings/SGPageStyle.m \
     "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRPress.m "$SRC"/Redesigned/Kit/SGRHeroVeil.m "$SRC"/Settings/SGMarquee.m \
     "$SRC"/Redesigned/Navbar/NavbarLayout.m "$SRC"/Redesigned/Navbar/TabBarRoom.m "$SRC"/Redesigned/Navbar/TabBarLens.m "$SRC"/Shared/Navigation/TabIcons.m \
-    "$SRC"/Redesigned/Navbar/TabBarColor.m "$SRC"/Redesigned/Kit/SGRBackdropLuma.m \
+    "$SRC"/Redesigned/Navbar/TabBarColor.m "$SRC"/Core/SGBackdropLuma.m \
     "$SRC"/Redesigned/Kit/SGRAccentSwatches.m "$SRC"/Redesigned/Kit/SGRAccentHistory.m "$SRC"/Redesigned/Kit/SGRAccentSheet.m \
     "$SRC"/Shared/Navigation/StockNavbar.m "$SRC"/Shared/Navigation/BarTabs.m "$SRC"/Shared/Navigation/TabRoute.m "$SRC"/Shared/Navigation/StartPageSettings.m \
     "$SRC"/Shared/Gestures/TapActionStore.m "$SRC"/Shared/Gestures/TapActionsSettings.m "$SRC"/Shared/Gestures/GestureZones.m \

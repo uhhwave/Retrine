@@ -39,6 +39,7 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(UIWindow *window) {
     // The tab bar reads the switch as each scroll goes; a bar minimized when it goes off grows back at once.
     SGModRow *minimize = SGSwitchRow(SGL(@"settings.nowplayingbar.minimize.title", @"Minimize while scrolling"), SGL(@"settings.nowplayingbar.minimize.subtitle", @"Between two tabs as a page scrolls down"), SGRKeyNavbarMinimize);
     minimize.changed = ^(BOOL on) {
+        SGRUIKitTabBarMinimizeChanged();
         if (!on) SGRSetTabBarMinimized(NO, NO);
         SGRRefreshTabBar();
     };
@@ -103,6 +104,12 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(UIWindow *window) {
     progress.changed = ^(BOOL on) { SGRNowPlayingBarFollowTabBar(); };
     SGRWithLooks(progress, SGRMiniatureBar, SGRMiniatureBarProgress);
     NSMutableArray *rows = [NSMutableArray arrayWithObject:minimize];
+    BOOL uikit = SGRUIKitTabBarOn();
+    if (SGRSystemTabBarAvailable()) {
+        SGModRow *apple = SGNeedsRestart(SGOptionRow(SGL(@"settings.nowplayingbar.apple_tabbar.title", @"Apple's tab bar"),
+            SGL(@"settings.nowplayingbar.apple_tabbar.subtitle", @"iOS draws and shrinks the bar, not Retrine"), SGRKeySystemTabBar));
+        [rows addObject:apple];
+    }
     if (SGBelowiOS26()) {
         SGModRow *expand = SGSwitchRow(SGL(@"settings.nowplayingbar.expand.title", @"Expand on scroll up"),
             SGL(@"settings.nowplayingbar.expand.subtitle", @"Off: only at the top of the page or on a tap on a tab"), SGRKeyNavbarExpandOnScrollUp);
@@ -120,7 +127,9 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(UIWindow *window) {
         SGSwitchRow(SGL(@"settings.nowplayingbar.motion.title", @"Animate song changes"), nil, SGRKeyBarTrackDepth),
         controls,
         buttonSize,
-        compact,
+    ]];
+    if (!uikit) [rows addObject:compact];
+    [rows addObjectsFromArray:@[
         cover,
         shape,
         moving,

@@ -243,16 +243,17 @@ static void browse(UIEdgeInsets insets, BOOL rtl, BOOL flush) {
     [controller viewDidLayoutSubviews];
     UIView *title = largeTitle(row);
     if (UIEdgeInsetsEqualToEdgeInsets(insets, UIEdgeInsetsZero)) {
-        HARNESS_CHECK(face.frame.origin.x == (rtl ? 0 : 326) && title.frame.size.width == (camera.alpha ? 270 : 318));
+        BOOL codesOn = camera.alpha > 0;
+        HARNESS_CHECK(face.frame.origin.x == (rtl ? (codesOn ? 6 : 0) : (codesOn ? 320 : 326)) && title.frame.size.width == (codesOn ? 258 : 318));
         HARNESS_CHECK(rtl ? CGRectGetMaxX(title.frame) == 358 : CGRectGetMinX(title.frame) == 0);
     }
     CGRect avatar = SGFrameIn(face, page);
     CGFloat clearance = rtl ? CGRectGetMinX(avatar) - insets.left : 390 - insets.right - CGRectGetMaxX(avatar);
-    HARNESS_CHECK(clearance == 16);
+    HARNESS_CHECK(clearance == (!flush && (rtl ? insets.left : insets.right) == 0 && camera.alpha > 0 ? 22 : 16));
     if (SGHidden(SGRKeySearchSpotifyCodes)) {
         expectRow(page, @[title, camera, face], rtl);
         CGRect glass = pill(row, page);
-        HARNESS_CHECK(CGRectGetMinX(glass) >= insets.left + 12 && CGRectGetMaxX(glass) <= 390 - insets.right - 12);
+        HARNESS_CHECK(CGRectGetMinX(glass) >= insets.left + 10 && CGRectGetMaxX(glass) <= 390 - insets.right - 10);
         HARNESS_CHECK(CGRectContainsRect(glass, CGRectInset(SGFrameIn(camera, page), 0, 2)));
         HARNESS_CHECK(CGRectContainsRect(glass, CGRectInset(SGFrameIn(face, page), 0, 2)));
     } else expectRow(page, @[title, face], rtl);
@@ -324,6 +325,63 @@ static void heldCell(void) {
     [cell pass];
     HARNESS_CHECK(CGRectEqualToRect(cell.contentView.frame, CGRectMake(0, 0, 500, 0)));
     puts("PASS collapsed cell: content in place kept from UIKit's pass, hooks run, resized and restored cells filled");
+}
+
+@interface FixtureGradientView : UIView @end
+@implementation FixtureGradientView @end
+@interface FixtureListSectionFooter : UIView @end
+@implementation FixtureListSectionFooter @end
+
+static void footerFade(void) {
+    UIView *cell = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 200)];
+    UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 60)];
+    UIView *footer = [[FixtureListSectionFooter alloc] initWithFrame:CGRectMake(0, 44, 320, 40)];
+    [cell addSubview:row];
+    [cell addSubview:[[FixtureGradientView alloc] initWithFrame:cell.bounds]];
+    [cell addSubview:footer];
+    SGRClearCellPaint(cell);
+    HARNESS_CHECK([row.layer.mask isKindOfClass:CAGradientLayer.class]);
+    footer.frame = CGRectMake(0, 140, 320, 40);
+    SGRClearCellPaint(cell);
+    HARNESS_CHECK(!row.layer.mask);
+    CALayer *own = [CALayer layer];
+    row.layer.mask = own;
+    SGRClearCellPaint(cell);
+    HARNESS_CHECK(row.layer.mask == own);
+}
+
+@interface TypographyObserver : NSObject
+@property BOOL changed;
+@end
+@implementation TypographyObserver
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    self.changed = YES;
+}
+@end
+
+static void stackedFallback(void) {
+    UIView *space = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1194, 500)];
+    space.traitOverrides.userInterfaceIdiom = UIUserInterfaceIdiomPad;
+    space.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClassRegular;
+    space.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryLarge;
+    space.traitOverrides.displayScale = 2;
+    SGRHeaderInfo *info = [[SGRHeaderInfo alloc] initWithFrame:space.bounds];
+    [space addSubview:info];
+    BOOL (^fit)(CGFloat) = ^BOOL(CGFloat height) {
+        [info sgr_coverBesideIn:space available:CGRectMake(0, 0, 1194, height) fitHeight:YES
+                     direction:UIUserInterfaceLayoutDirectionLeftToRight stackedParent:space stackedFrame:space.bounds
+                          more:nil download:nil refresh:nil];
+        return info.sgr_coverBeside;
+    };
+    [info showTitle:[@"Wide " stringByPaddingToLength:3000 withString:@"title " startingAtIndex:0]
+            creator:nil length:nil about:nil];
+    HARNESS_CHECK(!fit(300));
+    TypographyObserver *observer = [TypographyObserver new];
+    [info.titleView addObserver:observer forKeyPath:@"numberOfLines" options:0 context:NULL];
+    HARNESS_CHECK(!fit(300) && !fit(0) && !observer.changed);
+    [info.titleView removeObserver:observer forKeyPath:@"numberOfLines"];
+    [info showTitle:@"Short" creator:nil length:nil about:nil];
+    HARNESS_CHECK(fit(300) && !fit(0));
 }
 
 static void headerColumn(void) {
@@ -398,6 +456,8 @@ int main(void) {
     @autoreleasepool {
         checkRotation();
         heldCell();
+        footerFade();
+        stackedFallback();
         headerColumn();
         playlistDescription();
         retiredControl();

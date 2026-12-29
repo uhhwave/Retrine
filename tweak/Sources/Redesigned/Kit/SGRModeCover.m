@@ -148,10 +148,10 @@ void SGRModeFinishCover(UIView *art) {
         // Shelves can style a reused tile before its first layout pass sets the artwork frame.
         if (!shine) {
             shine = [SGRModeCoverLayer layer];
-            shine.target = art;
             objc_setAssociatedObject(art, &reflectionKey, shine, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         if (!shine.observing) {
+            shine.target = art;
             shine.observing = YES;
             [host addObserver:shine forKeyPath:@"bounds" options:0 context:NULL];
         }

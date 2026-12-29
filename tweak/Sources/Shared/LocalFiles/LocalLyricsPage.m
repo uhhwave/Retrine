@@ -31,13 +31,13 @@ static NSString *refusalText(NSError *error) {
         case SGLyricsImportErrorNothing:
             return SGL(@"settings.locallyrics.error.nothing", @"There is nothing to import.");
         case SGLyricsImportErrorTooLarge:
-            return SGL(@"settings.locallyrics.error.toolarge", @"The lyrics are larger than 1 MB.");
+            return SGL(@"settings.locallyrics.error.toolarge", @"The file is over 1 MB, too large for lyrics. Pick a smaller one.");
         case SGLyricsImportErrorUnreadableFile:
-            return SGL(@"settings.locallyrics.error.unreadablefile", @"The file could not be read.");
+            return SGL(@"settings.locallyrics.error.unreadablefile", @"The file could not be read. Download it to this iPhone, then pick it again.");
         case SGLyricsImportErrorStorage:
-            return SGL(@"settings.locallyrics.error.storage", @"The lyrics could not be saved. The ones it had are unchanged.");
+            return SGL(@"settings.locallyrics.error.storage", @"The file could not be saved. Free some space on this device and try again.");
         default:
-            return SGL(@"settings.locallyrics.error.unreadable", @"The lyrics could not be read as text.");
+            return SGL(@"settings.locallyrics.error.unreadable", @"The file is not UTF-8 or UTF-16 text. Save it as UTF-8, then pick it again.");
     }
 }
 
@@ -150,7 +150,8 @@ static NSString *refusalText(NSError *error) {
     if (path.row == SGLRCRemoveForTrack) {
         SGDeleteImportedLRC(SGImportedLRCLinkedTo(_linkTo), ^(BOOL deleted) {
             [self reloadFiles];
-            if (!deleted) SGPresentInformation(self, SGL(@"settings.locallyrics.error.deletefailed", @"Could not delete the file"), nil);
+            if (!deleted) SGPresentInformation(self, SGL(@"settings.locallyrics.error.deletefailed", @"Could Not Delete the File"),
+                                               SGL(@"settings.audioeffects.library.deleteerror.message", @"Try again, or delete it in the Files app, in Spotify's folder."));
         });
         return;
     }
@@ -198,7 +199,8 @@ static NSString *refusalText(NSError *error) {
             SGDeleteImportedLRC(name, ^(BOOL deleted) {
                 SGImportedLRCFilesPage *page = weakSelf;
                 if (deleted) [page reloadFiles];
-                else if (page) SGPresentInformation(page, SGL(@"settings.locallyrics.error.deletefailed", @"Could not delete the file"), nil);
+                else if (page) SGPresentInformation(page, SGL(@"settings.locallyrics.error.deletefailed", @"Could Not Delete the File"),
+                                                    SGL(@"settings.audioeffects.library.deleteerror.message", @"Try again, or delete it in the Files app, in Spotify's folder."));
                 done(deleted);
             });
         }];
@@ -224,7 +226,7 @@ static NSString *refusalText(NSError *error) {
     if (!uri) return;
     NSString *title = [uri isEqual:playingSong()] ? SGPlayerState().track.trackTitle : nil;
     title = title ?: SGLocalFileInfo(uri)[@"title"] ?: uri;
-    SGPresentInformation(self, SGL(@"settings.locallyrics.linked.title", @"Lyrics linked"), [NSString stringWithFormat:SGL(@"settings.locallyrics.linked.message", @"%@ now gives the lyrics for %@."), name,
+    SGShowToast(SGL(@"settings.locallyrics.linked.title", @"Lyrics linked"), [NSString stringWithFormat:SGL(@"settings.locallyrics.linked.message", @"%@ now gives the lyrics for %@."), name,
                                                                  [NSString stringWithFormat:@"\"%@\"", title]]);
 }
 
@@ -234,7 +236,7 @@ static NSString *refusalText(NSError *error) {
     NSString *linkTo = _linkTo;
     SGImportLRC(url, linkTo, ^(NSString *name, NSError *error) {
         if (!name) {
-            SGPresentInformation(self, SGL(@"settings.locallyrics.error.importfailed", @"Could not import the file"), refusalText(error));
+            SGPresentInformation(self, SGL(@"settings.locallyrics.error.importfailed", @"Could Not Import the File"), refusalText(error));
             return;
         }
         [self reloadFiles];

@@ -1,6 +1,7 @@
 #import "SpeedPitchSongs.h"
 #import "SpeedPitch.h"
 #import "SpeedPitchEvents.h"
+#import "Shared/AudioEffects/AudioEffectsPresets.h"
 #import "Core/SGPrefs.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <math.h>
@@ -105,6 +106,7 @@ static BOOL validRecord(id record) {
 }
 
 - (void)reverbChanged:(NSNotification *)notification {
+    if (NSThread.isMainThread && SGDSPFollowingPreset()) return;
     if (NSThread.isMainThread) [self valuesChanged:@"reverb"];
     else dispatch_async(dispatch_get_main_queue(), ^{ [self valuesChanged:@"reverb"]; });
 }
@@ -219,7 +221,13 @@ static BOOL validRecord(id record) {
     _pendingPitch = values[@"pitch"];
     // Keep admission and DSP topology in their existing owners. Only control-side setters run here.
     _pendingFollows = values[@"follows"];
-    if (values[@"reverb"]) SGPlayerSetReverb([values[@"reverb"] floatValue]);
+    NSNumber *reverb = values[@"reverb"];
+    if (reverb) {
+        if (![[_defaults dictionaryForKey:SGKeyDSPTrackBaseline][@"uri"] isEqual:_rawURI])
+            SGPlayerSetReverb(reverb.floatValue);
+        else if (_restoring)
+            SGDSPRestoreUnderlyingReverb(reverb);
+    }
     [self applyPending];
     _applying = NO;
 }
@@ -239,6 +247,10 @@ static BOOL validRecord(id record) {
         _beforeEdits = nil;
         _song = song;
         NSDictionary *record = song ? _records[song] : nil;
+        // Kept reverb is underneath the track preset. Uncover it before sampling or changing it,
+        // except on a relaunch where the same track already owns the audible reverb.
+        if ((record || _before[@"reverb"]) && ![[_defaults dictionaryForKey:SGKeyDSPTrackBaseline][@"uri"] isEqual:_rawURI])
+            SGDSPLeaveTrackPreset();
         if (record) {
             _restoring = NO;
             [self saveBaseline];

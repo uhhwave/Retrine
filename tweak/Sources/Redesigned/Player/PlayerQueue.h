@@ -32,3 +32,5 @@ void SGRPlayerQueuePageConfigure(UIViewController *page, CGFloat headHeight, voi
 // An ancestor of a queue page or list (SGRPlayerQueuePage, SGRPlayerQueueList) changed its `hidden`, which UIKit does
 // not tell the views under it: the queue stops while out of sight and syncs its list, covers and toggles once back.
 void SGRPlayerQueueVisibilityChanged(UIViewController *queue);
+// Why the songs to come are not the listener's alone, a DJ's or a Jam's, for the log; nil when they are.
+NSString *SGRPlayerQueueTaken(void);

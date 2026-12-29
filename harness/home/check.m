@@ -72,11 +72,12 @@ void SGRedesignForceFlags(NSString *owner, NSDictionary *flags) {}
 @implementation _TtCO22Reprise_LiquidGlassKit11LiquidGlass13ChipGlassView
 @end
 @interface _TtC12Element_List18CollectionViewCell : UICollectionViewCell
+@property CGFloat naturalHeight;
 @end
 @implementation _TtC12Element_List18CollectionViewCell
 - (UICollectionViewLayoutAttributes *)preferredLayoutAttributesFittingAttributes:(UICollectionViewLayoutAttributes *)attrs {
     UICollectionViewLayoutAttributes *fit = attrs.copy;
-    fit.size = CGSizeMake(attrs.size.width, self.contentView.hidden ? 0 : 84);
+    fit.size = CGSizeMake(attrs.size.width, self.contentView.hidden ? 0 : (self.naturalHeight ?: 84));
     return fit;
 }
 @end
@@ -146,7 +147,7 @@ static void checkHeader(UIView *header, UICollectionView *list, BOOL look) {
     list.contentOffset = CGPointMake(0, rest + 283);
     HARNESS_CHECK(large.alpha == (kept ? 1 : 0) && compact.alpha == (inlineTitle ? 1 : 0));
     if (inlineTitle) {
-        HARNESS_CHECK(!compact.hidden && compact.center.x == 160 && compact.center.y == 32);
+        HARNESS_CHECK(!compact.hidden && compact.center.x == 160 && compact.center.y == 31);
         HARNESS_CHECK(!compact.userInteractionEnabled && compact.isAccessibilityElement && !large.isAccessibilityElement);
     }
     list.contentOffset = CGPointMake(0, rest);

@@ -5,6 +5,7 @@
 #import "../album-covers/automatic-stills.h"
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
+#import "Shared/AlbumQueue/AlbumQueueNotice.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/DJQueue.h"
 #import "Shared/Player/SleepTimer.h"
@@ -18,6 +19,25 @@
 NSNotificationName const SGDJQueueDidChangeNotification = @"fixture.djQueue";
 SGDJPlayableSnapshot *SGDJQueuePlayableSnapshot(void) { return nil; }
 BOOL SGDJQueueSelectOccurrence(SGDJPlayableSnapshot *snapshot, NSUInteger index) { return NO; }
+BOOL SGPlayerVoice(void) { return NO; }
+void SGPlayFeedback(NSInteger feedback) {}
+BOOL SGOpenSpotifyURI(NSURL *uri) { return NO; }
+UIColor *SGRPlayerLitColor(void) { return UIColor.systemGreenColor; }
+id SGRMenuStyle(id style, UIView *view) { return style; }
+void SGAskToErase(NSString *title, NSString *message, NSString *button, void (^then)(void)) {}
+BOOL SGAutoplayNow(void) { return NO; }
+void SGAddAutoplayObserver(id observer) {}
+void SGRemoveAutoplayObserver(id observer) {}
+void SGSetAutoplay(BOOL on, void (^done)(NSInteger error)) { if (done) done(0); }
+static void (^metadataHandler)(NSData *body, void (^done)(NSData *data, NSInteger status, NSError *error));
+dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, void (^done)(NSData *data, NSInteger status, NSError *error)) {
+    if (metadataHandler) metadataHandler(body, done);
+    else if (done) done(nil, 0, nil);
+    return ^{};
+}
+@implementation SGGlassNotice
++ (void)showIn:(UIWindow *)window title:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol {}
+@end
 
 @implementation SPTPlayerTrack
 @end
@@ -40,6 +60,19 @@ BOOL SGDJQueueSelectOccurrence(SGDJPlayableSnapshot *snapshot, NSUInteger index)
 @property NSString *playbackId;
 @end
 @implementation QueueState
+@end
+@interface SPTCommandOptions : NSObject
+@property (nonatomic) BOOL overrideRestrictions;
+@end
+@implementation SPTCommandOptions
+@end
+@interface QueueTask : NSObject
+@property (nonatomic, copy) void (^ok)(id);
+@property (nonatomic, copy) void (^err)(NSError *);
+@end
+@implementation QueueTask
+- (id)addCallback:(void (^)(id))ok { self.ok = ok; return self; }
+- (id)addErrorCallback:(void (^)(NSError *))err { self.err = err; return self; }
 @end
 @interface SPTSkipPrevOptions : NSObject
 @property (nonatomic) BOOL overrideRestrictions;
@@ -64,9 +97,37 @@ BOOL SGDJQueueSelectOccurrence(SGDJPlayableSnapshot *snapshot, NSUInteger index)
 @interface QueuePlayer : NSObject
 @property QueueSnapshot *currentQueue;
 @property SPTPlayerTrack *skippedTo, *rewoundTo;
+@property NSMutableArray<NSArray<SPTPlayerTrack *> *> *writtenQueues;
+@property NSMutableArray<SPTPlayerTrack *> *addedTracks;
+@property QueueTask *pendingWriteTask;
+@property BOOL deferWrite, editable;
 @end
 @implementation QueuePlayer
+- (BOOL)respondsToSelector:(SEL)aSelector {
+    if (aSelector == @selector(setQueue:options:)) return self.editable;
+    return [super respondsToSelector:aSelector];
+}
+- (instancetype)init {
+    if ((self = [super init])) {
+        _writtenQueues = [NSMutableArray array];
+        _addedTracks = [NSMutableArray array];
+    }
+    return self;
+}
 - (void)fetchQueue:(void (^)(id))callback on:(dispatch_queue_t)queue { callback(self.currentQueue); }
+- (id)setQueue:(QueueSnapshot *)queue options:(id)options {
+    [self.writtenQueues addObject:queue.nextTracks ?: @[]];
+    self.currentQueue = queue;
+    if (self.deferWrite) {
+        self.pendingWriteTask = [QueueTask new];
+        return self.pendingWriteTask;
+    }
+    return nil;
+}
+- (id)addToQueue:(SPTPlayerTrack *)track {
+    [self.addedTracks addObject:track];
+    return nil;
+}
 - (id)skipToNextTrackWithOptions:(id)options track:(SPTPlayerTrack *)track { self.skippedTo = track; return nil; }
 - (id)skipToPreviousTrackWithOptions:(id)options track:(SPTPlayerTrack *)track { self.rewoundTo = track; return nil; }
 @end
@@ -149,9 +210,11 @@ BOOL SGRMixShowsQueue(void) { return NO; }
 BOOL SGRMixTrackIs(SPTPlayerTrack *track, NSString *uri, NSString *uid) { return NO; }
 BOOL SGTransitionSettingsRead(SGTransitionSettings *settings) { return NO; }
 const CGFloat SGRRadiusThumb = 6;
+static void (^coverLoadHandler)(NSURL *url, void (^done)(UIImage *image));
 NSURL *SGRPlayerTrackCoverURL(SPTPlayerTrack *track, NSString *album, BOOL small) { return nil; }
 NSProgress *SGRLoadTrackCover(NSURL *url, void (^done)(UIImage *image)) {
-    done(nil);
+    if (coverLoadHandler) coverLoadHandler(url, done);
+    else done(nil);
     return nil;
 }
 NSNotificationName const SGAutoMixTransitionDidChangeNotification = @"queue-history.mix";
@@ -489,6 +552,222 @@ static void run(void) {
     settle();
     check(returning && held && fabs(table.contentOffset.y - [list restOffset]) < 1 && [names([list valueForKey:@"tracks"]) isEqual:@[@"g6", @"g7"]],
           @"a pick with History pulled down glides to rest and shows the change from there");
+
+    // 10. B1: SGQueueEditor + SGQueueKeyNow on advancing/repeating queues and concurrent additions.
+    {
+        player.editable = YES;
+        QueueTrack *(^makeTrack)(NSString *, NSString *, NSString *, NSString *) = ^QueueTrack *(NSString *uri, NSString *uid, NSString *title, NSString *provider) {
+            QueueTrack *t = [QueueTrack new];
+            [t setValue:uri forKey:@"URI"];
+            t.UID = uid;
+            if (title) [t setValue:title forKey:@"trackTitle"];
+            [t setValue:@"Artist" forKey:@"artistName"];
+            if (provider) [t setValue:provider forKey:@"provider"];
+            return t;
+        };
+        QueueTrack *nowT = makeTrack(@"spotify:track:now", @"unow", @"Now", @"context");
+        QueueTrack *a1 = makeTrack(@"spotify:track:a", @"u1", @"A1", @"context");
+        QueueTrack *b1 = makeTrack(@"spotify:track:b", @"u2", @"B1", @"context");
+        QueueTrack *a2 = makeTrack(@"spotify:track:a", @"u1", @"A2", @"context");
+        QueueTrack *b2 = makeTrack(@"spotify:track:b", @"u2", @"B2", @"context");
+        QueueTrack *a3 = makeTrack(@"spotify:track:a", @"u1", @"A3", @"context");
+        spotify(nowT, @[], @[a1, b1, a2, b2]);
+        settle();
+        [player.writtenQueues removeAllObjects];
+        // Capture Remove action on a2 (second occurrence of u1), then advance queue past a1 before firing.
+        NSArray *groups = [list valueForKey:@"groups"];
+        id upcomingGroup = nil;
+        for (id g in groups) if ([[g valueForKey:@"upcoming"] boolValue]) upcomingGroup = g;
+        SEL menuSel = NSSelectorFromString(@"menuGroupsForTrack:group:row:sourceView:");
+        NSArray<NSArray<UIAction *> *> *menuA2 = ((id (*)(id, SEL, id, id, NSInteger, id))objc_msgSend)(list, menuSel, a2, upcomingGroup, 2, table);
+        UIAction *removeA2 = menuA2.lastObject.firstObject;
+        NSArray<NSArray<UIAction *> *> *menuA1 = ((id (*)(id, SEL, id, id, NSInteger, id))objc_msgSend)(list, menuSel, a1, upcomingGroup, 0, table);
+        UIAction *removeA1 = menuA1.lastObject.firstObject;
+        // Queue advances: a1 is now playing; live queue is [b1, a2, b2, a3].
+        spotify(a1, @[nowT], @[b1, a2, b2, a3]);
+        settle();
+        // Firing stale removeA1 (already played) must NOT write.
+        [removeA1 performWithSender:nil target:nil];
+        settle();
+        check(player.writtenQueues.count == 0, @"removing an already-played song via captured menu is a no-op");
+        // Firing removeA2 must remove a2 (not a3) via SGQueueKeyNow + SGQueueEditor.
+        [removeA2 performWithSender:nil target:nil];
+        settle();
+        check(player.writtenQueues.count == 1 && [names(player.writtenQueues.lastObject) isEqual:@[@"B1", @"B2", @"A3"]],
+              @"removing a repeating occurrence after queue advance deletes the exact occurrence");
+        // Concurrent add while clearQueuedTracks is in flight must serialize after the clear.
+        QueueTrack *q1 = makeTrack(@"spotify:track:q1", @"uq1", @"Q1", @"queue");
+        QueueTrack *add1 = makeTrack(@"spotify:track:add1", @"uadd1", @"Add1", @"context");
+        spotify(nowT, @[], @[q1, b1]);
+        settle();
+        [player.writtenQueues removeAllObjects];
+        [player.addedTracks removeAllObjects];
+        player.deferWrite = YES;
+        ((void (*)(id, SEL))objc_msgSend)(list, NSSelectorFromString(@"clearQueuedTracks"));
+        ((void (*)(id, SEL, id))objc_msgSend)(list, NSSelectorFromString(@"addTrackToQueue:"), add1);
+        settle();
+        check(player.writtenQueues.count == 1 && player.addedTracks.count == 0,
+              @"concurrent add waits behind an in-flight queue clear");
+        QueueTask *task = player.pendingWriteTask;
+        player.deferWrite = NO;
+        if (task.ok) task.ok(@YES);
+        spotify(nowT, @[], @[b1]);
+        settle();
+        check(player.addedTracks.count == 1 && [SGURIString(player.addedTracks.firstObject.URI) isEqual:@"spotify:track:add1"],
+              @"queued add runs once the in-flight clear settles");
+        // Remove A, then drag B before A's write acknowledges: final committed queue keeps A removed AND B moved.
+        QueueTrack *dA = makeTrack(@"spotify:track:dA", @"udA", @"DA", @"context");
+        QueueTrack *dB = makeTrack(@"spotify:track:dB", @"udB", @"DB", @"context");
+        QueueTrack *dC = makeTrack(@"spotify:track:dC", @"udC", @"DC", @"context");
+        QueueTrack *dD = makeTrack(@"spotify:track:dD", @"udD", @"DD", @"context");
+        spotify(nowT, @[], @[dA, dB, dC, dD]);
+        settle();
+        [player.writtenQueues removeAllObjects];
+        player.deferWrite = YES;
+        id dragGroup = nil;
+        for (id g in [list valueForKey:@"groups"]) if ([[g valueForKey:@"upcoming"] boolValue]) dragGroup = g;
+        NSArray<NSArray<UIAction *> *> *menuDA = ((id (*)(id, SEL, id, id, NSInteger, id))objc_msgSend)(list, menuSel, dA, dragGroup, 0, table);
+        [menuDA.lastObject.firstObject performWithSender:nil target:nil];
+        settle();
+        check(player.writtenQueues.count == 1 && [names(player.writtenQueues.lastObject) isEqual:@[@"DB", @"DC", @"DD"]],
+              @"remove A writes [DB, DC, DD] and waits for ack");
+        // Now drag DB (row 0 in remaining upcoming [DB, DC, DD]) to row 2 (after DD) before A's write acknowledges.
+        NSIndexPath *dragFrom = upcoming(0), *dragTo = upcoming(2);
+        ((void (*)(id, SEL, id, id))objc_msgSend)(list, NSSelectorFromString(@"tableView:willBeginReorderingRowAtIndexPath:"), table, dragFrom);
+        ((void (*)(id, SEL, id, id, id))objc_msgSend)(list, NSSelectorFromString(@"tableView:moveRowAtIndexPath:toIndexPath:"), table, dragFrom, dragTo);
+        ((void (*)(id, SEL, id, id))objc_msgSend)(list, NSSelectorFromString(@"tableView:didEndReorderingRowAtIndexPath:"), table, dragTo);
+        settle();
+        check(player.writtenQueues.count == 1, @"drag B queues behind in-flight remove A without bypassing SGQueueEditor");
+        QueueTask *removeTask = player.pendingWriteTask;
+        player.deferWrite = NO;
+        if (removeTask.ok) removeTask.ok(@YES);
+        spotify(nowT, @[], @[dB, dC, dD]);
+        settle();
+        check(player.writtenQueues.count == 2 && [names(player.writtenQueues.lastObject) isEqual:@[@"DC", @"DD", @"DB"]],
+              @"final committed queue keeps A removed and places B at its dragged position");
+    }
+
+    // 11. B3: Address-only track and episode resolve metadata (title, subtitle, cover, menu actions).
+    {
+        NSData *(^varint)(uint64_t) = ^NSData *(uint64_t v) {
+            NSMutableData *d = [NSMutableData data];
+            do { uint8_t b = v & 0x7f; v >>= 7; if (v) b |= 0x80; [d appendBytes:&b length:1]; } while (v);
+            return d;
+        };
+        NSData *(^bytesField)(uint32_t, NSData *) = ^NSData *(uint32_t num, NSData *payload) {
+            NSMutableData *d = [NSMutableData data];
+            [d appendData:varint((num << 3) | 2)];
+            [d appendData:varint(payload.length)];
+            [d appendData:payload];
+            return d;
+        };
+        NSData *(^strField)(uint32_t, NSString *) = ^NSData *(uint32_t num, NSString *s) {
+            return bytesField(num, [s dataUsingEncoding:NSUTF8StringEncoding]);
+        };
+        NSData *(^varintField)(uint32_t, uint64_t) = ^NSData *(uint32_t num, uint64_t v) {
+            NSMutableData *d = [NSMutableData data];
+            [d appendData:varint((num << 3) | 0)];
+            [d appendData:varint(v)];
+            return d;
+        };
+        uint8_t id16[16] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1};
+        uint8_t cov20[20]; memset(cov20, 0xab, 20);
+        NSData *img = [NSMutableData data];
+        { NSMutableData *m = [NSMutableData data]; [m appendData:bytesField(1, [NSData dataWithBytes:cov20 length:20])]; [m appendData:varintField(3, 600)]; img = m; }
+        NSData *imgGroup = bytesField(1, img);
+        // Track message: name(2), album(3){id(1), covers(17){image(1)}}, artist(4){id(1), name(2)}
+        NSMutableData *albumMsg = [NSMutableData data];
+        [albumMsg appendData:bytesField(1, [NSData dataWithBytes:id16 length:16])];
+        [albumMsg appendData:bytesField(17, imgGroup)];
+        NSMutableData *artistMsg = [NSMutableData data];
+        [artistMsg appendData:bytesField(1, [NSData dataWithBytes:id16 length:16])];
+        [artistMsg appendData:strField(2, @"Named Artist")];
+        NSMutableData *trackMsg = [NSMutableData data];
+        [trackMsg appendData:strField(2, @"Named Song")];
+        [trackMsg appendData:bytesField(3, albumMsg)];
+        [trackMsg appendData:bytesField(4, artistMsg)];
+        // Episode message: name(2), cover(68){image(1)}, show(71){id(1), name(2)}
+        NSMutableData *showMsg = [NSMutableData data];
+        [showMsg appendData:bytesField(1, [NSData dataWithBytes:id16 length:16])];
+        [showMsg appendData:strField(2, @"Named Show")];
+        NSMutableData *epMsg = [NSMutableData data];
+        [epMsg appendData:strField(2, @"Named Episode")];
+        [epMsg appendData:bytesField(68, imgGroup)];
+        [epMsg appendData:bytesField(71, showMsg)];
+        NSData *(^wrapReply)(uint64_t, NSString *, NSString *, NSData *) = ^NSData *(uint64_t kind, NSString *type, NSString *uri, NSData *msg) {
+            NSMutableData *any = [NSMutableData data];
+            [any appendData:strField(1, [@"type.googleapis.com/spotify.metadata." stringByAppendingString:type])];
+            [any appendData:bytesField(2, msg)];
+            NSMutableData *entity = [NSMutableData data];
+            [entity appendData:bytesField(1, varintField(1, 200))];
+            [entity appendData:strField(2, uri)];
+            [entity appendData:bytesField(3, any)];
+            NSMutableData *ext = [NSMutableData data];
+            [ext appendData:varintField(2, kind)];
+            [ext appendData:bytesField(3, entity)];
+            return bytesField(2, ext);
+        };
+        NSString *addrTrackURI = @"spotify:track:addr1", *addrEpURI = @"spotify:episode:ep1";
+        NSMutableArray<NSURL *> *loadedCoverURLs = [NSMutableArray array];
+        UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+        fmt.scale = 1;
+        UIImage *resolvedCoverImage = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(40, 40) format:fmt]
+            imageWithActions:^(UIGraphicsImageRendererContext *ctx) { [UIColor.greenColor setFill]; UIRectFill(CGRectMake(0, 0, 40, 40)); }];
+        coverLoadHandler = ^(NSURL *url, void (^done)(UIImage *image)) {
+            if (url) [loadedCoverURLs addObject:url];
+            done(resolvedCoverImage);
+        };
+        metadataHandler = ^(NSData *body, void (^done)(NSData *, NSInteger, NSError *)) {
+            NSString *raw = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] ?: @"";
+            if ([raw containsString:addrEpURI]) done(wrapReply(12, @"Episode", addrEpURI, epMsg), 200, nil);
+            else if ([raw containsString:addrTrackURI]) done(wrapReply(10, @"Track", addrTrackURI, trackMsg), 200, nil);
+            else done(nil, 404, nil);
+        };
+        QueueTrack *nowT = [QueueTrack new];
+        [nowT setValue:@"spotify:track:now2" forKey:@"URI"]; nowT.UID = @"unow2";
+        [nowT setValue:@"Now2" forKey:@"trackTitle"]; [nowT setValue:@"Artist" forKey:@"artistName"];
+        QueueTrack *addrTrack = [QueueTrack new];
+        [addrTrack setValue:addrTrackURI forKey:@"URI"]; addrTrack.UID = @"uaddr1"; [addrTrack setValue:@"context" forKey:@"provider"];
+        QueueTrack *addrEp = [QueueTrack new];
+        [addrEp setValue:addrEpURI forKey:@"URI"]; addrEp.UID = @"uep1"; [addrEp setValue:@"context" forKey:@"provider"];
+        spotify(nowT, @[], @[addrTrack, addrEp]);
+        settle();
+        NSArray *shown = [list valueForKey:@"tracks"];
+        check(shown.count == 2, @"address-only track and episode are retained in queue");
+        // Trigger willDisplayCell metadata fetches and wait for main-queue reload.
+        [table layoutIfNeeded];
+        settle();
+        NSIndexPath *p0 = upcoming(0), *p1 = upcoming(1);
+        UIListContentConfiguration *c0 = (id)[table cellForRowAtIndexPath:p0].contentConfiguration;
+        UIListContentConfiguration *c1 = (id)[table cellForRowAtIndexPath:p1].contentConfiguration;
+        check([c0.text isEqual:@"Named Song"] && [c0.secondaryText isEqual:@"Named Artist"],
+              @"address-only track resolves title and artist in cell");
+        check([c1.text isEqual:@"Named Episode"] && [c1.secondaryText isEqual:@"Named Show"],
+              @"address-only episode resolves title and show name in cell");
+        NSDictionary *metaMap = [list valueForKey:@"meta"];
+        NSURL *trackCover = [metaMap[addrTrackURI] valueForKey:@"coverURL"];
+        NSURL *epCover = [metaMap[addrEpURI] valueForKey:@"coverURL"];
+        check([trackCover.absoluteString hasPrefix:@"https://i.scdn.co/image/"] &&
+              [epCover.absoluteString hasPrefix:@"https://i.scdn.co/image/"],
+              @"resolved track and episode metadata populate scdn cover URLs");
+        check([loadedCoverURLs containsObject:trackCover] && [loadedCoverURLs containsObject:epCover] &&
+              c0.image == resolvedCoverImage && c1.image == resolvedCoverImage,
+              @"image loader downloads resolved fallback coverURL and updates cell artwork");
+        coverLoadHandler = nil;
+        id upcomingGroup = nil;
+        for (id g in [list valueForKey:@"groups"]) if ([[g valueForKey:@"upcoming"] boolValue]) upcomingGroup = g;
+        SEL menuSel = NSSelectorFromString(@"menuGroupsForTrack:group:row:sourceView:");
+        NSArray<NSArray<UIAction *> *> *tMenus = ((id (*)(id, SEL, id, id, NSInteger, id))objc_msgSend)(list, menuSel, addrTrack, upcomingGroup, 0, table);
+        NSArray<NSArray<UIAction *> *> *eMenus = ((id (*)(id, SEL, id, id, NSInteger, id))objc_msgSend)(list, menuSel, addrEp, upcomingGroup, 1, table);
+        NSMutableSet *tTitles = [NSMutableSet set], *eTitles = [NSMutableSet set];
+        for (NSArray<UIAction *> *g in tMenus) for (UIAction *a in g) [tTitles addObject:a.title];
+        for (NSArray<UIAction *> *g in eMenus) for (UIAction *a in g) [eTitles addObject:a.title];
+        check([tTitles containsObject:@"Go to Album"] && [tTitles containsObject:@"Go to Artist"] && [tTitles containsObject:@"Share"],
+              @"resolved address-only track exposes Go to Album, Go to Artist, and Share");
+        check([eTitles containsObject:@"Go to Show"] && [eTitles containsObject:@"Share"],
+              @"resolved address-only episode exposes Go to Show and Share");
+        metadataHandler = nil;
+    }
 
     printf("queue history checks: %d of %d right -- PASS\n", checked, checked);
     fflush(stdout);

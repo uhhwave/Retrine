@@ -34,7 +34,8 @@ UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIConte
 // Preserve the chosen face and size, replacing its feature settings with tabular digits; nil stays nil.
 UIFont *SGMonospacedDigitsFont(UIFont *font);
 BOOL SGAccessibilityTextSize(void);   // an accessibility size, where a row's value goes under its title
-// A slider row's text, laid out by hand: the title with its value at the trailing edge, or at the accessibility
+// Wider than the end of a row holds, which is less beside an ⓘ: a page's or a menu's value then goes under its title too.
+BOOL SGValueTooWide(NSString *value, BOOL besideInfo);
 // sizes the title wrapped across the row with the value under it, then the subtitle when it has one. The
 // layout returns the y under the text; the height is the same text measured at the same width.
 CGFloat SGTextHeight(NSString *text, UIFont *font, CGFloat width);   // wrapped at `width`, 0 for no text
@@ -57,7 +58,7 @@ UIView *SGValueAndChevron(NSString *value);
 UIView *SGLabelAndChevron(UILabel *label);
 UIView *SGReadingPair(UIView *first, UIView *second, CGFloat gap);
 void SGEndWithValue(UITableViewCell *cell, NSString *value);
-UIButton *SGMenuButton(NSString *title, NSString *value, NSArray<UIMenuElement *> *items);
+UIButton *SGMenuButton(NSString *title, NSString *value, BOOL besideInfo, NSArray<UIMenuElement *> *items);
 void SGEndWithMenu(UITableViewCell *cell, UIView *end, NSString *value);
 UIView *SGWithInfo(UIView *end, void (^tapped)(void));
 UIView *SGEndWithoutInfo(UIView *end);
@@ -83,6 +84,7 @@ BOOL SGPageBarSpan(UIView *host, UITableView *table, CGFloat widest, CGFloat *x,
 CGFloat SGBarBottomInsetForView(UIView *view, CGFloat *floating);
 extern CGFloat (^SGPlayerBarDrop)(void);
 extern CGRect (^SGPlayerBarRow)(UIView *host);
+extern CGRect (^SGPageAccessoryRow)(UIView *host);
 extern NSNotificationName const SGPlayerBarMovedNotification;
 void SGPlayerBarMoved(void);
 // Keep a preview above the scrolling rows, preserving an offset already at the top.
@@ -106,6 +108,15 @@ void SGPresentAfterMenu(UIViewController *controller);
 extern NSString *const SGRepoURL;
 // The controller on top of the key window, through whatever is presented over it.
 UIViewController *SGTopController(void);
-// `panel` as a dark popover from `from`, at its preferredContentSize, a popover on iPhone too. Picked from a
-// system menu, which is still going away, it waits for the menu.
+// `panel` as a dark popover from `from` (beside it on a phone on its side, where `from` leaves room there), at its
+// preferredContentSize, a popover on iPhone too, after the menu it was picked from.
 void SGPresentPopover(UIViewController *panel, UIView *from);
+// Words that only inform, so no alert (the HIG's rule): `title` over `message` in a popover from `from`, gone at a tap
+// outside it, scrolling where the text is taller than the room. Both strings are shown as given, so localize them first.
+void SGShowInfo(NSString *title, NSString *message, UIView *from);
+// SGWithInfo whose ⓘ opens SGShowInfo.
+UIView *SGWithInfoText(UIView *end, NSString *title, NSString *message);
+// What a tap came to when there is nothing to answer (nothing to do, or done): a note at the top of the screen that
+// blocks nothing, read out by VoiceOver, gone by itself after long enough to read it or at a tap on it. Asked for as a
+// file picker hands over its pick, it waits for the picker. Both strings are shown as given; `message` may be nil.
+void SGShowToast(NSString *title, NSString *message);

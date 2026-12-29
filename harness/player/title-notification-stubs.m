@@ -116,6 +116,7 @@ BOOL SGEnabled(NSString *key) {
 SGRLyricsHide SGRLyricsHideMode(void) { return SGRLyricsHideAll; }
 BOOL SGTitleHarnessMissingLines, SGTitleHarnessLoading, SGTitleHarnessLyricsClosed;
 BOOL SGRPlayerLyricsAvailable(void) { return !SGTitleHarnessMissingLines && !SGTitleHarnessLoading; }
+BOOL SGRPlayerLyricsComing(void) { return SGTitleHarnessLoading && !SGTitleHarnessMissingLines; }
 BOOL SGRPlayerLyricsNone(void) { return SGTitleHarnessMissingLines; }
 NSString *SGKaraokePlayingTrack(void) { return SGURIString(state.track.URI); }
 NSArray *SGKaraokeLinesForTrack(NSString *trackID) {
@@ -185,7 +186,7 @@ BOOL SGRAppTurns(void) { return getenv("LANDSCAPE_DEVICE") && !strcmp(getenv("LA
 BOOL SGRSideways(UIView *view) { return NO; }
 CGFloat SGRSidewaysHeaderHeight(void) { return 0; }
 void SGRTabBarTurned(void) {}
-BOOL SGHidden(NSString *key) { return NO; }
+BOOL SGHidden(NSString *key) { return [NSUserDefaults.standardUserDefaults boolForKey:key]; }
 BOOL SGRSystemMenuHolds(UIViewController *sheet) { return NO; }
 BOOL SGOpenSpotifyURI(NSURL *uri) { return NO; }
 BOOL SGRPlayerVolumeOn(void) { return YES; }
@@ -214,11 +215,38 @@ CGFloat SGRPlayerCoverRadius(void) {
     return [NSUserDefaults.standardUserDefaults integerForKey:SGRKeyPlayerCoverShape] ? 0 : SGRRadiusArtwork;
 }
 SGRSavedMark SGRSavedMarkChosen(void) { return SGInt(SGRKeySavedMark, SGRSavedMarkSpotify); }
+NSString *SGRSaveSymbol(BOOL saved) {
+    SGRSavedMark mark = SGRSavedMarkChosen();
+    if (mark == SGRSavedMarkStar) return saved ? @"star.fill" : @"star";
+    if (mark == SGRSavedMarkPlainCheck) return saved ? @"checkmark" : @"plus";
+    return saved ? @"checkmark.circle.fill" : @"plus.circle";
+}
+#import "Redesigned/Theme/PlayerSkin.h"
+BOOL SGRFilterHitTest(UIView *view, UIView *(^filter)(UIView *hit, CGPoint point)) { return NO; }
+BOOL SGPlayerPlaybackIsLocal(void) { return YES; }
+void SGRNeedSpectrumReader(BOOL need) {}
+BOOL SGRSpectrumRead(float *bins, NSUInteger count) { return NO; }
+BOOL SGRSpectrumReadWave(float *samples, NSUInteger count) { return NO; }
+void SGRPlayerSkinFollowStyle(void) {}
+NSInteger SGRPlayerStylePicked(void) { return SGInt(SGRKeyPlayerStyle, 0); }
 SGSingState SGSingCurrentState(void) { return 0; }
+BOOL SGSingOSSupported(void) { return YES; }
+BOOL SGSingRuns(void) { return NO; }
+NSString *const SGSingChangedNotification = @"harness.singChanged";
+#import "Redesigned/Player/PlayerSingStagePanel.h"
+int sg_mixerPanelRefreshCount, sg_mixerPanelTeardownCount;
+@implementation SGRPlayerSingStagePanelView
+- (void)refresh { sg_mixerPanelRefreshCount++; }
+- (void)teardown { sg_mixerPanelTeardownCount++; }
+@end
 void SGPlayFeedback(SGFeedback feedback) {}
-void SGScrubBegan(float position) {}
-void SGScrubMoved(float position) {}
-NSURL *SGRPlayerMotionClip(UIImage **poster) { return nil; }
+void SGScrubBarBegan(SGScrub *scrub, float position, BOOL song) {}
+void SGScrubBarMoved(SGScrub *scrub, float position) {}
+NSURL *SGTitleHarnessClip;
+NSURL *SGRPlayerMotionClip(UIImage **poster) {
+    if (poster) *poster = SGTitleHarnessClip ? [UIImage systemImageNamed:@"music.note"] : nil;
+    return SGTitleHarnessClip;
+}
 NSNotificationName const SGRPlayerMotionDidChangeNotification = @"harness.motion";
 NSNotificationName const SGRPlayerRouteDidChangeNotification = @"harness.route";
 NSNotificationName const SGTrackColorsChanged = @"harness.ink";

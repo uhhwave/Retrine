@@ -107,6 +107,20 @@ UIScrollView *SGRStretchHeroScrollAbove(UIView *view) {
     return nil;
 }
 
+// The tab overlay can notify before Spotify moves the sibling containing the hero.
+// Resolve the window position at layer layout, without relaying out the artwork.
+@interface SGRStretchScrim : CAGradientLayer
+@property (nonatomic, weak) SGRStretchHero *hero;
+@end
+
+@implementation SGRStretchScrim
+- (void)layoutSublayers {
+    [super layoutSublayers];
+    SGRStretchHero *hero = self.hero;
+    if (hero.scrimColor) SGRHeroPinTopScrim(self, hero);
+}
+@end
+
 @implementation SGRStretchHero {
     __weak UIScrollView *_list;
     SGRPageIndicator *_indicator;
@@ -120,7 +134,9 @@ UIScrollView *SGRStretchHeroScrollAbove(UIView *view) {
     _content = [[UIView alloc] initWithFrame:self.bounds];
     _content.userInteractionEnabled = NO;
     [self addSubview:_content];
-    _scrim = [CAGradientLayer layer];
+    SGRStretchScrim *scrim = [SGRStretchScrim layer];
+    scrim.hero = self;
+    _scrim = scrim;
     _scrim.zPosition = 1;
     [self.layer addSublayer:_scrim];
     _mask = [CAGradientLayer layer];
@@ -249,7 +265,7 @@ static void detach(SGRStretchHero *hero, UIScrollView *list, SGRPageIndicator *i
         return;
     }
     if (self.pull > 0 || self.stretch > 0) [self sgr_place];
-    if (_scrimColor) SGRHeroPinTopScrim(_scrim, self);
+    if (_scrimColor) [_scrim setNeedsLayout];
 }
 
 - (void)didMoveToWindow {

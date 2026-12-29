@@ -4,6 +4,7 @@
 #import "Core/SGTopController.h"
 #import "Headers/SPTLinkDispatcherImplementation.h"
 #import "Shared/LocalFiles/LocalAudioOpen.h"
+#import "Shared/MusicRecognition/MusicRecognition.h"
 #import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
 #import "Shared/WireGuard/SGWGABI.h"
 #import "Links.h"
@@ -30,6 +31,15 @@ id SGLinkDispatcher(void) {
 BOOL SGOpenSpotifyURI(NSURL *uri) {
     SPTLinkDispatcherImplementation *dispatcher = sg_linkDispatcher;
     if (!uri) return NO;
+    if (SGIsMusicURI(uri.absoluteString)) {
+        dispatch_block_t present = ^{
+            SGStartPageGiveUp();
+            SGPresentMusicRecognition(NO);
+        };
+        if (NSThread.isMainThread) present();
+        else dispatch_async(dispatch_get_main_queue(), present);
+        return YES;
+    }
     SGStartPageGiveUp();
     if (!dispatcher) return NO;
     // alloc and init by hand, outside ARC: init consumes what alloc made and returns its own +1.
@@ -83,6 +93,10 @@ static NSString *takerFor(id<NSFastEnumeration> handlers, NSURL *uri, NSUInteger
 SGLinkRoute SGSpotifyURIRoute(NSURL *uri, NSString **via) {
     if (via) *via = nil;
     if (!uri) return SGLinkRouteNone;
+    if (SGIsMusicURI(uri.absoluteString)) {
+        if (via) *via = @"MusicRecognition";
+        return SGLinkRouteOpens;
+    }
     id linkHandler = sg_send(sg_linkDispatcher, @"spotifyLinkHandler");
     id handlers = sg_send(sg_send(linkHandler, @"URISubtypeRegistry"), @"handlers");
     if (![handlers conformsToProtocol:@protocol(NSFastEnumeration)]) return SGLinkRouteUnknown;

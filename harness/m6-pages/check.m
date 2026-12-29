@@ -154,6 +154,38 @@ static void checkLibraryRules(void) {
     NSArray<SGPBField *> *outHeader = SGPBParse(SGPBFirst(outFields, 1).payload);
     HARNESS_CHECK(SGPBFirst(outHeader, 17).varint == 9);
     HARNESS_CHECK(SGPBFirst(outHeader, 18).varint == 0);
+    SGRLibraryRemovals *pages = [SGRLibraryRemovals new];
+    NSData *key = SGRLibraryFilterListKey(req);
+    [pages record:remMain atSkip:0 priorRemoved:0 list:key];
+    [pages record:1 atSkip:10 priorRemoved:1 list:key];
+    [pages record:1 atSkip:10 priorRemoved:1 list:key];
+    HARNESS_CHECK([pages beforeSkip:10 list:key] == 1);
+    uint64_t prior = [pages beforeSkip:20 list:key];
+    HARNESS_CHECK(SGRLibraryRequestSkip(SGRLibraryShiftRequestSkip(req, prior)) == 22);
+    filtered = SGRLibraryFilterAnswer(resp, YES, NO, YES, prior, &remMain, NULL);
+    outHeader = SGPBParse(SGPBFirst(SGPBParse(filtered), 1).payload);
+    HARNESS_CHECK(SGPBFirst(outHeader, 17).varint == 7);
+    [pages record:remMain atSkip:20 priorRemoved:prior list:key];
+    [pages record:1 atSkip:10 priorRemoved:1 list:key];
+    HARNESS_CHECK([pages beforeSkip:30 list:key] == 3);
+    [pages record:0 atSkip:10 priorRemoved:1 list:key];
+    HARNESS_CHECK([pages beforeSkip:30 list:key] == 1);
+    HARNESS_CHECK([pages beforeSkip:30 list:NSData.data] == 0);
+    [pages record:1 atSkip:9 priorRemoved:1 list:key];
+    [pages record:0 atSkip:0 priorRemoved:0 list:key];
+    HARNESS_CHECK([pages beforeSkip:10 list:key] == 0);
+    [pages record:1 atSkip:9 priorRemoved:1 list:key];
+    HARNESS_CHECK([pages beforeSkip:10 list:key] == 0);
+    [pages record:1 atSkip:10 priorRemoved:0 list:key];
+    HARNESS_CHECK([pages beforeSkip:19 list:key] == 1);
+    __weak NSData *releasedKey;
+    @autoreleasepool {
+        NSData *search = [SGPBSerialize(@[pbString(13, @"A previously viewed search term")]) copy];
+        releasedKey = search;
+        [pages record:1 atSkip:0 priorRemoved:0 list:search];
+        [pages record:0 atSkip:0 priorRemoved:0 list:search];
+    }
+    HARNESS_CHECK(!releasedKey);
     printf("PASS Library rules\n");
 }
 

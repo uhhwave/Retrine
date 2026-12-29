@@ -2,6 +2,8 @@
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Shared/LyricsMeanings/Meanings.h"
 
+static const CGFloat kExpectedWhiteWaitingAlpha = 0.40;
+
 @interface MotionPlayerPalette : NSObject
 @end
 @implementation MotionPlayerPalette
@@ -66,7 +68,7 @@ static void wordMotionChecks(void) {
         return CGColorGetAlpha(letter.textColor.CGColor);
     };
     check(legacyLit.shadowRadius == 6.75 && fabs(edgeWidth(legacyLit) - 22) < 0.01 &&
-          fabs(waiting(legacyWord) - 0.35) < 0.01 && fabs(legacyBacking.alpha - 0.8) < 0.01 &&
+          fabs(waiting(legacyWord) - kExpectedWhiteWaitingAlpha) < 0.01 && fabs(legacyBacking.alpha - 0.8) < 0.01 &&
           [[firstMotionWord((id)legacyBacking) valueForKey:@"font"] pointSize] == 20,
           @"untuned controls use the default glow, feather, dim ink and backing");
     [defaults setObject:@{@"haloReach":@3, @"sweepEdge":@(-1), @"rise":@(NAN), @"lineTrail":@"slow",
@@ -84,7 +86,7 @@ static void wordMotionChecks(void) {
     check(lit.shadowRadius == 13.5 && lit.shadowOpacity == legacyLit.shadowOpacity, @"spread widens only the halo");
     check(fabs(edgeWidth(lit) - 44) < 0.01, @"soft fill widens the gradient");
     check(wordNow.transform.ty == 0 && legacyWord.transform.ty < 0, @"zero lift leaves a sung word on its baseline");
-    check(fabs(waiting(wordNow) - 0.21) < 0.01, @"waiting words dim without disappearing");
+    check(fabs(waiting(wordNow) - 0.24) < 0.01, @"waiting words dim without disappearing");
     check(fabs(child.alpha - 0.48) < 0.01, @"backing brightness acts on the backing row");
     check(child.bounds.size.height > legacyBacking.bounds.size.height &&
           fabs(CGRectGetMaxY(child.frame) - tuned.bounds.size.height) < 0.01,

@@ -8,6 +8,7 @@
 #import <MediaPlayer/MediaPlayer.h>
 #include "radio-info.inc"
 #include "network.inc"
+#include "cards.inc"
 
 static NSNumber *placement;
 BOOL SGRedesignedUI(void) { return YES; }
@@ -142,6 +143,7 @@ int main(void) {
     @autoreleasepool {
         catalog();
         directory();
+        [[SGRRadioBrowser new] checkSearch];
         playbackDestinations();
         discoveryFreshness();
         continuousPlayback();

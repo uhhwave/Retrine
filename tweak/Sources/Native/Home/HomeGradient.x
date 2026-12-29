@@ -36,7 +36,7 @@ static const CGFloat kHeights[] = {260, 390, 560, 0};
 
 #define SGCount(table) (sizeof(table) / sizeof((table)[0]))
 
-static char kGradientKey, kStrippedKey, kPendingKey;
+static char kGradientKey, kPendingKey;
 static uint32_t gradientColor;
 static CGFloat gradientHeight;
 
@@ -98,8 +98,6 @@ static uint32_t strengthened(uint32_t rgb, CGFloat factor) {
 // see that it belongs to Home, so every cell is stripped once as it turns up; the repaints it
 // takes later, in the page by then, go through the hook. The page's own paint is behind the wash.
 static void stripCell(UIView *cell) {
-    if (objc_getAssociatedObject(cell, &kStrippedKey)) return;
-    objc_setAssociatedObject(cell, &kStrippedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     SGForEachView(cell, ^(UIView *v) {
         if (SGIsBaseSurface(v.layer.backgroundColor)) v.layer.backgroundColor = NULL;
     });
@@ -124,15 +122,13 @@ static SGHomeGradientView *gradientIn(UIScrollView *list) {
 // where the top of the screen is when the list sits still.
 static void layoutGradient(UIScrollView *list) {
     SGHomeGradientView *view = gradientIn(list);
+    NSArray *pending = objc_getAssociatedObject(list, &kPendingKey);
+    if (pending) objc_setAssociatedObject(list, &kPendingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (sg_homeRoot != list || ![list isKindOfClass:%c(_TtC16Home_CarouselKit29TouchCancellingCollectionView)]) {
         sg_homeRoot = list;
         for (UIView *cell in list.subviews) stripCell(cell);
     } else {
-        NSMutableArray *pending = objc_getAssociatedObject(list, &kPendingKey);
-        if (pending.count) {
-            objc_setAssociatedObject(list, &kPendingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            for (UIView *cell in pending) if (cell.superview == list) stripCell(cell);
-        }
+        for (UIView *cell in pending) if (cell.superview == list) stripCell(cell);
     }
     CGFloat span = gradientHeight > 0 ? gradientHeight : list.bounds.size.height;
 
@@ -176,13 +172,18 @@ static void layoutFeedGradient(UIView *page) {
 %hook _TtC16Home_CarouselKit29TouchCancellingCollectionView
 - (void)didAddSubview:(UIView *)view {
     %orig;
-    if ((UIView *)self != sg_homeRoot || objc_getAssociatedObject(view, &kStrippedKey)) return;
+    if ((UIView *)self != sg_homeRoot) return;
     NSMutableArray *pending = objc_getAssociatedObject(self, &kPendingKey);
     if (!pending) {
         pending = [NSMutableArray array];
         objc_setAssociatedObject(self, &kPendingKey, pending, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [pending addObject:view];
+}
+- (void)willRemoveSubview:(UIView *)view {
+    NSMutableArray *pending = objc_getAssociatedObject(self, &kPendingKey);
+    [pending removeObjectIdenticalTo:view];
+    %orig;
 }
 - (void)layoutSubviews {
     %orig;

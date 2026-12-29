@@ -43,4 +43,5 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
 - (BOOL)writeJSON:(id)value to:(NSURL *)url grandfather:(BOOL)grandfather
           allowed:(BOOL (^)(void))allowed error:(NSError **)error;
 - (BOOL)installRecovery:(NSDictionary *)record grandfather:(BOOL)grandfather error:(NSError **)error;
+- (BOOL)installRecovery:(NSDictionary *)record grandfather:(BOOL)grandfather allowed:(BOOL (^)(void))allowed error:(NSError **)error;
 @end

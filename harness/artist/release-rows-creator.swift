@@ -10,9 +10,15 @@ public enum LCR_Structure {
     public struct AlbumReleaseItem { let id: String; let instrumentationData: InstrumentationData; let albumUri: URL; let showsReleaseDate: Bool }
     public struct AlbumDownloadedReleaseItem { let id: String; let instrumentationData: InstrumentationData; let albumUri: URL }
     public struct PopularTrackItem { let id: String; let uri: URL }
+    public struct Preview {
+        struct Track { let indexNumber: Int }
+        let trackItem: Track
+    }
     case albumRelease(AlbumReleaseItem)
     case albumDownloadedRelease(AlbumDownloadedReleaseItem)
     case popularTrack(PopularTrackItem)
+    case popularTracksFooter(Preview)
+    case footer(String)
 }
 
 public enum LegacyStructure {
@@ -66,6 +72,12 @@ public final class SGRCreatorReleaseFixture: NSObject {
     @objc(trackRow:in:)
     public static func trackRow(_ track: String, in cell: UICollectionViewCell) -> UIView {
         configure(cell, LCR_Structure.popularTrack(.init(id: track, uri: URL(string: track)!)))
+    }
+
+    @objc(popularFooter:in:)
+    public static func popularFooter(_ rank: Int, in cell: UICollectionViewCell) -> UIView {
+        let model = rank == 0 ? LCR_Structure.footer("less") : .popularTracksFooter(.init(trackItem: .init(indexNumber: rank)))
+        return configure(cell, model)
     }
 
     @objc(legacyReleaseRow:in:)

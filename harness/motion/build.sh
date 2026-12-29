@@ -6,8 +6,6 @@ cd "$(dirname "$0")"
 OUT=${OUT:-build}
 mkdir -p "$OUT"
 sed '/^static void report/,$d' ../../tweak/Sources/Shared/Player/PlayerState.x > "$OUT/player-state.inc"
-# Compile the Spotify ISRC reader, not the iOS Music Haptics hooks which follow it.
-sed '/^#pragma mark - iOS$/,$d' ../../tweak/Sources/Shared/Haptics/SystemMusicHaptics.x > "$OUT/spotify-isrc.m"
 xcrun --sdk macosx clang -fobjc-arc -O2 -I ../../tweak/Sources \
     -DreadyForMoreMediaData=fixtureReady -DisReadyForMoreMediaData=isFixtureReady \
     -DrequestMediaDataWhenReadyOnQueue=fixtureRequestOnQueue -DappendSampleBuffer=fixtureAppend -DassetWriterWithURL=fixtureWriterWithURL \
@@ -35,14 +33,14 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi \
     -framework UIKit -framework Foundation -framework CoreGraphics -framework AVFoundation -framework CoreMedia -framework CoreVideo \
     -framework Network \
     state-check.m "$OUT/walk.o" ../../tweak/Sources/Shared/LyricsSources/SGBoundedRequest.m \
-    -I ../../tweak/Sources/Shared/Haptics "$OUT/spotify-isrc.m" ../../tweak/Sources/Shared/Haptics/SGHapticTrack.m \
+    ../../tweak/Sources/Shared/Haptics/SGHapticTrack.m \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionFollower.m ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionTicket.m ../../tweak/Sources/Core/SGLog.m \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionCatalog.m "$OUT/language.o" -framework NaturalLanguage -Wl,-dead_strip \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGCatalogStore.m ../../tweak/Sources/Core/SGFolderLimit.m \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionClip.m ../../tweak/Sources/Shared/AdBlock/Protobuf.m \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGAlbumCovers.m ../../tweak/Sources/Shared/AnimatedArtwork/SGCoverMedia.m \
     -framework ImageIO -framework UniformTypeIdentifiers -o "$OUT/state-check"
-"$OUT/state-check"
+MOTION_FIXTURE="$OUT/store-video.mp4" "$OUT/state-check"
 relaunch=$(mktemp -d)
 trap 'rm -rf "$relaunch"' EXIT
 "$OUT/state-check" seed "$relaunch/album.plist"
@@ -66,5 +64,5 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi \
     -iframework "$(xcrun --sdk macosx --show-sdk-path)/System/iOSSupport/System/Library/Frameworks" \
     -fobjc-arc -I ../../tweak/Sources -framework UIKit -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreGraphics \
     store-check.m ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionStore.m ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionTicket.m ../../tweak/Sources/Core/SGDataRoot.m -o "$OUT/store-check"
-"$OUT/store-check" "$OUT/store-data"
+"$OUT/store-check" "$OUT/store-data" "$OUT/store-video.mp4"
 "$OUT/store-check" missing-root

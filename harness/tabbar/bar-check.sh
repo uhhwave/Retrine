@@ -21,9 +21,9 @@ xcrun simctl install "$UDID" "$OUT/TabBarHarness.app"
 run() {
     expected=$1
     shift
-    xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.vojta.tabbarharness "$@" > "$OUT/run.log" 2>&1 || true
+    python3 "$HERE/../sim-launch.py" --terminate-running-process --timeout 180 "$UDID" com.vojta.tabbarharness "$@" > "$OUT/run.log" 2>&1 || true
     grep '\[harness\] \(PASS\|FAIL\)' "$OUT/run.log" || true
-    grep -q "$expected" "$OUT/run.log" || { echo "FAILED: $*"; exit 1; }
+    grep -q "$expected" "$OUT/run.log" || { tail -n 40 "$OUT/run.log"; echo "FAILED: $*"; exit 1; }
 }
 
 run "PASS all glyphs" glyphs

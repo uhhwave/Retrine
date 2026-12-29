@@ -82,6 +82,7 @@ void SGRGlassBacks(UIView *shape, UIControl *control);
 // hidden or faded out are left out, and of the rest only the run standing side by side from the trailing one; with
 // none it is hidden. Safe to call on every pass; while a menu of the group is up (below) it leaves the group as it is.
 UIView *SGRGlassGroupPill(UIView *host, NSArray<UIView *> *controls, const void *key, CGFloat height, CGFloat pad);
+UIView *SGRGlassGroupPillEdges(UIView *host, NSArray<UIView *> *controls, const void *key, CGFloat height, CGFloat left, CGFloat right);
 // The same group for a caller that places its own holder (Home's pill): the capsule `size` across in `holder`.
 UIView *SGRGlassGroupPillInside(UIView *holder, NSArray<UIView *> *controls, const void *key, CGSize size);
 // A menu opening from `source` (a control of a group, or a view inside one): the group's capsule goes, and its other
@@ -98,6 +99,10 @@ void SGRGlassGroupSetAlpha(UIView *control, CGFloat alpha);
 // The alpha a control stands at for its layout: its own, or, while a menu of its group holds it out, the one it comes
 // back at, so a caller that leaves faded controls out of a row keeps the held one's place.
 CGFloat SGRGlassGroupAlpha(UIView *control);
+// The answer to _contextMenuInteraction:styleForMenuWithConfiguration:, UIKit's own hook, which UIButton answers for its menus:
+// without it a held view's menu takes the system's appearance and not `view`'s, light on a phone in light mode. `style` is
+// what UIKit's own class answers, nil where it has none.
+id SGRMenuStyle(id style, UIView *view);
 
 // Shows or hides a shape of the Kit's by its effect, never by an alpha on it or on a view above it
 // (Redesigned/Player/PlayerMotion.x): UIKit draws the material wrongly or not at all under a fading alpha.

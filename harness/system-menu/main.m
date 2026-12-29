@@ -194,6 +194,13 @@ double SGPlayerSpeed(void) { return sg_speed; }
 BOOL SGPlayerSpeedAllowed(void) { return YES; }
 void SGSetPlayerSpeed(double speed) { sg_speed = speed; NSLog(@"[harness] speed %.2f", speed); }
 void SGPlayerShowSpeedPitchPanel(UIView *from) { NSLog(@"[harness] speed and pitch panel requested"); }
+NSString *const SGDJMark = @"spotify:internal:vitrine-dj:";
+static BOOL sg_singOn;
+BOOL SGSingMenuOffered(void) { return [NSProcessInfo.processInfo.arguments containsObject:@"karaoke"]; }
+BOOL SGSingOn(void) { return sg_singOn; }
+NSInteger SGSingCurrentState(void) { return sg_singOn ? 7 : 3; }
+NSString *SGSingStatusText(void) { return @"Too slow"; }
+UIViewController *SGKaraokePanelController(void) { UIViewController *panel = [UIViewController new]; panel.title = @"Karaoke"; return panel; }
 float SGPlayerPitch(void) { return sg_pitch; }
 void SGSetPlayerPitch(float semitones) { sg_pitch = semitones; NSLog(@"[harness] pitch %.0f", semitones); }
 BOOL SGPlayerPitchAvailable(void) { return YES; }
@@ -240,6 +247,9 @@ dispatch_block_t SGRPlayerBackgroundPresentation(UIView *anchor, BOOL (^current)
     __weak UIView *source = anchor;
     return ^{ if (current(source)) sg_backgroundFrom = source; };
 }
+BOOL SGSingOSSupported(void) { return NO; }
+dispatch_block_t SGRPlayerSingStagePresentation(UIView *anchor, BOOL (^current)(UIView *)) { return ^{}; }
+NSString *SGRPlayerSingStageMenuSubtitle(void) { return @"Off"; }
 @interface SPTPlayerTrack ()
 @property (nonatomic, readwrite) id URI;
 @end
@@ -524,6 +534,7 @@ static SGHarnessPlayer *sg_player;
         UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 56)];
         SGHarnessSortRow *sort = [[SGHarnessSortRow alloc] initWithFrame:header.bounds];
         sort.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        sort.selected = YES;
         [header addSubview:sort];
         self.table.tableHeaderView = header;
     }
@@ -2547,7 +2558,11 @@ static BOOL noIcons(UIMenuElement *item) {
         waitFor(^BOOL { return menuShows(@"Go to album"); }, 3, ^{
                 check(menuShowsAll(@[@"Go to album", @"Lyrics", @"Sleep timer"]), @"the menu lays out the rest of Spotify's rows, Sleep timer below the sheet's fold too");
                 check(!menuShowsAny(@[@"Add to playlist", @"Add to queue"]), @"it leaves out the rows the quick row has");
-                if ([run isEqualToString:@"sort"]) check(menuShows(@"Sort"), @"the mod's row in the sheet's header is among them");
+                if ([run isEqualToString:@"sort"]) {
+                    check(menuShows(@"Sort"), @"the mod's row in the sheet's header is among them");
+                    UIAction *sort = (UIAction *)sg_elements[@"Sort"], *radio = (UIAction *)sg_elements[@"Go to album"];
+                    check(sort.state == UIMenuElementStateOn && radio.state == UIMenuElementStateOff, @"it is checked, as its control is selected, and Spotify's row is not");
+                }
                 NSString *title = [run isEqualToString:@"sort"] ? @"Sort" : @"Go to album";
                 pick(title);
                 [self gone:[@"picked " stringByAppendingString:title] selected:title from:CACurrentMediaTime() finish:finish];

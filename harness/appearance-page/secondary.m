@@ -70,6 +70,15 @@ void HarnessCheckBackButton(UIView *host) {
     for (UIView *child in self.subviews) child.frame = self.bounds;
 }
 @end
+@interface _TtC19LegacyUI_ECMCoreKitP33_3DFE6A8953CA91BDEBA7A38450631F5815ImageViewHolder : HarnessFillLayout @end
+@implementation _TtC19LegacyUI_ECMCoreKitP33_3DFE6A8953CA91BDEBA7A38450631F5815ImageViewHolder @end
+@interface HarnessAddElement : HarnessFillLayout @end
+@implementation HarnessAddElement
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.subviews.firstObject.accessibilityIdentifier = @"PlaylistCuration.AddButton";
+}
+@end
 @interface HarnessTileStack : UIView @end
 @implementation HarnessTileStack
 - (void)layoutSubviews {
@@ -117,27 +126,39 @@ static void checkTileGlass(UIView *tile, BOOL solid) {
     }
 }
 
-// Liked Songs' first display: the row is found while it and its tile still have no frames, and only the layouts under
-// the cell size them. Then Spotify paints the row and hands it a new tile with only the row laid out again.
-static void HarnessAddSongsFirstLoad(UIView *host, BOOL stock, BOOL solid) {
+static void HarnessAddSongsFirstLoad(UIView *host, BOOL stock, BOOL solid, BOOL lateMount) {
     UICollectionViewCell *add = [[_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell alloc]
         initWithFrame:CGRectMake(0, 0, 390, 64)];
     add.traitOverrides.displayScale = 3;
-    UIView *element = [[HarnessFillLayout alloc] initWithFrame:add.contentView.bounds];
-    [add.contentView addSubview:element];
+    if (lateMount) {
+        [host addSubview:add];
+        [add layoutIfNeeded];
+    }
+    UIView *element = [[HarnessAddElement alloc] initWithFrame:add.contentView.bounds];
     UIView *row = [[UIView alloc] initWithFrame:CGRectZero];
-    row.accessibilityIdentifier = @"PlaylistCuration.AddButton";
+    if (!lateMount) row.accessibilityIdentifier = @"PlaylistCuration.AddButton";
     row.backgroundColor = UIColor.blackColor;
     [element addSubview:row];
     UIView *stack = [[HarnessTileStack alloc] initWithFrame:CGRectZero];
     stack.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [row addSubview:stack];
-    UIView *holder = [[HarnessFillLayout alloc] initWithFrame:CGRectZero];
+    Class holderClass = lateMount ? _TtC19LegacyUI_ECMCoreKitP33_3DFE6A8953CA91BDEBA7A38450631F5815ImageViewHolder.class : HarnessFillLayout.class;
+    UIView *holder = [[holderClass alloc] initWithFrame:CGRectZero];
     holder.clipsToBounds = YES;
     [stack addSubview:holder];
     UIView *tile = addTile(holder);
-    [host addSubview:add];
-    [add layoutIfNeeded];
+    if (lateMount && !stock) {
+        [row addObserver:element forKeyPath:@"tag" options:0 context:NULL];
+        HARNESS_CHECK(object_getClass(row) != row.class);
+    }
+    [add.contentView addSubview:element];
+    if (lateMount) {
+        // The already visible cell gets no second layout before its newly mounted content draws.
+        [element layoutIfNeeded];
+    } else {
+        [host addSubview:add];
+        [add layoutIfNeeded];
+    }
     HARNESS_CHECK(CGSizeEqualToSize(row.bounds.size, add.bounds.size));
     if (stock) {
         HARNESS_CHECK(SGIsVisibleColor(tile.layer.backgroundColor) && tile.subviews.count == 1);
@@ -154,12 +175,14 @@ static void HarnessAddSongsFirstLoad(UIView *host, BOOL stock, BOOL solid) {
     [row layoutIfNeeded];
     HARNESS_CHECK(!row.layer.backgroundColor || CGColorGetAlpha(row.layer.backgroundColor) == 0);
     checkTileGlass(tile, solid);
+    if (lateMount) [row removeObserver:element forKeyPath:@"tag"];
     [add removeFromSuperview];
 }
 
 void HarnessAddSongs(UIView *host, BOOL solid) {
     BOOL stock = [NSProcessInfo.processInfo.arguments containsObject:@"expect-stock-tile"];
-    HarnessAddSongsFirstLoad(host, stock, solid);
+    HarnessAddSongsFirstLoad(host, stock, solid, NO);
+    HarnessAddSongsFirstLoad(host, stock, solid, YES);
     if (stock) return;
     UICollectionViewCell *add = [[_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell alloc]
         initWithFrame:CGRectMake(0, 0, 390, 64)];

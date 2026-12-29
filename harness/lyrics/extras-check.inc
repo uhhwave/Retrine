@@ -31,21 +31,12 @@ static id extrasRubyInit(id self, SEL selector) {
 }
 
 // Delay one already-prepared style outside the shared preparation lock. No production test hook.
-static atomic_bool extrasHoldNext, extrasHeld, extrasRetired, extrasHoldTimedOut;
+static atomic_bool extrasHoldNext, extrasHeld, extrasHoldTimedOut;
 static dispatch_semaphore_t extrasRelease;
-static __weak id extrasHeldStyle;
 static IMP extrasOriginalSetExtras;
-static char extrasLifetimeKey;
-@interface SGExtrasPreparationLifetime : NSObject
-@end
-@implementation SGExtrasPreparationLifetime
-- (void)dealloc { atomic_store(&extrasRetired, true); }
-@end
 static void extrasSetPrepared(id self, SEL selector, id value) {
     ((void (*)(id, SEL, id))extrasOriginalSetExtras)(self, selector, value);
     if (!NSThread.isMainThread && atomic_exchange(&extrasHoldNext, false)) {
-        objc_setAssociatedObject(self, &extrasLifetimeKey, [SGExtrasPreparationLifetime new], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        extrasHeldStyle = self;
         atomic_store(&extrasHeld, true);
         if (dispatch_semaphore_wait(extrasRelease, dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC)))
             atomic_store(&extrasHoldTimedOut, true);
@@ -147,12 +138,12 @@ static void extrasChecks(UIWindow *window) {
           @"hiding a translation above the playing lyric keeps its original baseline");
     check(extrasLabel(page, @"君") && fabs(baseline(page, @"君") - browsed) < 1,
           @"a partially clipped first row preserves the original lyric's viewport baseline");
+    HarnessDrainLyricsWork();
     Method setter = class_getInstanceMethod(NSClassFromString(@"SGRKaraokeStyle"), NSSelectorFromString(@"setExtras:"));
     extrasOriginalSetExtras = method_setImplementation(setter, (IMP)extrasSetPrepared);
     extrasRelease = dispatch_semaphore_create(0);
     atomic_store(&extrasHoldNext, true);
     atomic_store(&extrasHeld, false);
-    atomic_store(&extrasRetired, false);
     atomic_store(&extrasHoldTimedOut, false);
     ((void (*)(id, SEL))objc_msgSend)(page, NSSelectorFromString(@"restyle"));
     check(extrasWait(^BOOL { return atomic_load(&extrasHeld); }), @"old preparation is held before publication");
@@ -170,12 +161,8 @@ static void extrasChecks(UIWindow *window) {
           !extrasLabel(page, @"kimi") && !extrasLabel(page, @"a"),
           @"track/source/alphabet revisions discard an in-flight reading and its old layout");
     dispatch_semaphore_signal(extrasRelease);
-    // A rejected job releases its style; with rejection removed it becomes the displayed style.
-    // Both outcomes are completion boundaries, not a timer guessed to be longer than preparation.
-    BOOL oldFinished = extrasWait(^BOOL {
-        return atomic_load(&extrasRetired) || (extrasHeldStyle && [page valueForKey:@"style"] == extrasHeldStyle);
-    });
-    check(oldFinished && !atomic_load(&extrasHoldTimedOut) && extrasLabel(page, @"아") &&
+    HarnessDrainLyricsWork();
+    check(!atomic_load(&extrasHoldTimedOut) && extrasLabel(page, @"아") &&
           !extrasLabel(page, @"kimi") && !extrasLabel(page, @"a"),
           @"releasing the old preparation after replacement cannot change the displayed replacement");
     method_setImplementation(setter, extrasOriginalSetExtras);

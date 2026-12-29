@@ -208,10 +208,10 @@ BOOL SGArtistFollowing(UIView *page, NSString *identity, BOOL *following, dispat
 
 %ctor {
     if (!SGRedesignedUI() && !SGFlag(SGKeyArtistFollowHeart, NO)) return;
-    if (class_getInstanceMethod(objc_getClass("SPTCollectionPlatformImplementation"), @selector(stateProvider))) {
+    if (class_getInstanceMethod(SGFindClass(@"SPTCollectionPlatformImplementation"), @selector(stateProvider))) {
         %init(LegacyPlatform);
     }
-    if (class_getInstanceMethod(objc_getClass("_TtC23Collection_PlatformImpl27CollectionPlatformMigration"), @selector(stateProvider))) {
+    if (class_getInstanceMethod(SGFindClass(@"_TtC23Collection_PlatformImpl27CollectionPlatformMigration"), @selector(stateProvider))) {
         %init(MigrationPlatform);
     }
     if (class_getInstanceMethod(objc_getClass("_TtC21Curation_PlatformImpl30CUPStateProviderImplementation"), @selector(subscribeCollectionStateForURL:inContext:completion:))) {

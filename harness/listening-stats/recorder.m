@@ -426,5 +426,30 @@ int main(void) { @autoreleasepool {
     SGListeningAskOthers();
     CHECK(!reply);
     puts("recorder: report-only buffering excluded; recents opt-in and hourly limit");
+    // Quality-only replay preserves one listening interval in BOTH callback orderings; genuine repeats still count separately.
+    NSUInteger beforeReplay = recordedPlays().count;
+    NSString *upgraded = @"spotify:track:upgraded";
+    setElapsed(9500);
+    [observer playerStateDidChange:stateWithID(upgraded, @"q1")];
+    setElapsed(9520);
+    // Ordering A: SGListeningReplayed fires before new playbackId report.
+    SGListeningReplayPending(YES);
+    SGListeningReplayed(9520);
+    [observer playerStateDidChange:stateWithID(upgraded, @"q2")];
+    setElapsed(9540);
+    // Ordering B: new playbackId report arrives after Pending(YES) but BEFORE SGListeningReplayed fires.
+    SGListeningReplayPending(YES);
+    [observer playerStateDidChange:stateWithID(upgraded, @"q3")];
+    SGListeningReplayed(9540);
+    setElapsed(9560);
+    // Genuine repeat of the same song after the quality reloads must start a second interval.
+    [observer playerStateDidChange:stateWithID(upgraded, @"q4")];
+    setElapsed(9595);
+    [observer playerStateDidChange:nil];
+    plays = recordedPlays();
+    CHECK(plays.count == beforeReplay + 2);
+    CHECK([plays[beforeReplay].uri isEqual:upgraded] && plays[beforeReplay].ms == 60000);
+    CHECK([plays[beforeReplay + 1].uri isEqual:upgraded] && plays[beforeReplay + 1].ms == 35000);
+    puts("recorder: quality replay keeps one interval in both orderings while genuine repeat counts separately");
     return 0;
 } }

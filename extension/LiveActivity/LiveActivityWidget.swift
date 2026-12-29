@@ -315,23 +315,40 @@ private struct PlayingSymbol: View {
     }
 }
 
+private enum TrackProgress: View, Equatable {
+    case running(ClosedRange<Date>)
+    case paused(Double)
+
+    init?(_ state: State) {
+        guard let start = state.trackStart, let end = state.trackEnd, end > start else { return nil }
+        if state.paused, let at = state.pausedAt {
+            self = .paused(at)
+        } else {
+            self = .running(start...end)
+        }
+    }
+
+    var body: some View {
+        switch self {
+        case .paused(let at):
+            ProgressView(value: at)
+        case .running(let interval):
+            ProgressView(timerInterval: interval, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+        }
+    }
+}
+
 // The track's progress as a ring, for the compact Dynamic Island, which Apple Watch and CarPlay show too.
 private struct ProgressRing: View {
     let state: State
     @Environment(\.accent) private var accent
 
     var body: some View {
-        if let start = state.trackStart, let end = state.trackEnd, end > start {
-            Group {
-                if state.paused, let at = state.pausedAt {
-                    ProgressView(value: at)
-                } else {
-                    ProgressView(timerInterval: start...end, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
-                }
-            }
-            .progressViewStyle(.circular)
-            .tint(accent)
-            .frame(width: 18, height: 18)
+        if let progress = TrackProgress(state) {
+            progress
+                .progressViewStyle(.circular)
+                .tint(accent)
+                .frame(width: 18, height: 18)
         } else {
             PlayingSymbol(state: state)
         }
@@ -343,17 +360,11 @@ private struct ProgressBar: View {
     let state: State
 
     var body: some View {
-        if state.progressBar ?? true, let start = state.trackStart, let end = state.trackEnd, end > start {
-            Group {
-                if state.paused, let at = state.pausedAt {
-                    ProgressView(value: at)
-                } else {
-                    ProgressView(timerInterval: start...end, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
-                }
-            }
-            .progressViewStyle(.linear)
-            .tint(.white)
-            .frame(height: 4)
+        if state.progressBar ?? true, let progress = TrackProgress(state) {
+            progress
+                .progressViewStyle(.linear)
+                .tint(.white)
+                .frame(height: 4)
         }
     }
 }
@@ -541,9 +552,9 @@ private struct QueueView: View {
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.6))
             }
-            ForEach(Array(state.tracks.prefix(upNext).enumerated()), id: \.offset) { _, track in
+            ForEach(Array(state.tracks.prefix(upNext).enumerated()), id: \.offset) { offset, track in
                 // A tap skips ahead to the track.
-                Button(intent: SGPlayQueuedTrackIntent(track.uri)) {
+                Button(intent: SGPlayQueuedTrackIntent(track.uri, offset: offset)) {
                     (Text(track.title).fontWeight(.semibold) + Text("  " + track.artist).foregroundColor(.white.opacity(0.6)))
                         .font(.subheadline)
                         .lineLimit(1)
@@ -755,8 +766,8 @@ private struct QueuePage: View {
                     .foregroundStyle(.white.opacity(0.6))
                     .frame(maxWidth: .infinity, minHeight: 60)
             }
-            ForEach(Array(state.tracks.prefix(3).enumerated()), id: \.offset) { _, track in
-                Button(intent: SGPlayQueuedTrackIntent(track.uri)) {
+            ForEach(Array(state.tracks.prefix(3).enumerated()), id: \.offset) { offset, track in
+                Button(intent: SGPlayQueuedTrackIntent(track.uri, offset: offset)) {
                     HStack(spacing: 10) {
                         Image(systemName: "play.fill")
                             .font(.caption)

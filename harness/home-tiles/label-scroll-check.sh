@@ -9,7 +9,8 @@ for file in "${HOME_CARDS:-$src/Redesigned/Home/HomeCards.x}" "${TAB_MINIMIZE:-$
     "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$file" > "$out/$(basename "$file").m"
 done
 sed -n -e '/^static char kBarKey,/p' -e '/^static char kItemPresentationKey;/p' -e '/^static char kGlyphKeysKey;/p' \
-    -e '/^static NSUInteger sg_syncGeneration;/p' -e '/^static BOOL isOwnTab(/,/^static UIImage \*glyphOf(/ { /^static UIImage \*glyphOf(/!p; }' \
+    -e '/^static NSUInteger sg_syncGeneration;/p' -e '/^static BOOL isOwnTab(/,/^}/p' \
+    -e '/^@implementation SGRTabItemViews$/,/^static UIImage \*glyphOf(/ { /^static UIImage \*glyphOf(/!p; }' \
     -e '/^static void setGlyphs(/,/^static BOOL fillBar(/p' -e '/^static BOOL fillBar(/,/^}/ { /^static BOOL fillBar(/!p; }' \
     "$src/Redesigned/Navbar/TabBar.x" > "$out/items.inc"
 sdk=$(xcrun --sdk macosx --show-sdk-path)

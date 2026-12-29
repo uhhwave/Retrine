@@ -7,6 +7,36 @@ enum { kLibraryHeaderSkip = 11, kLibraryHeaderLength = 12 };
 // YourLibraryResponseHeader (field 1 of StreamAll response).
 enum { kLibraryRespTotalCount = 17, kLibraryRespPinnedCount = 18 };
 
+@implementation SGRLibraryRemovals {
+    NSMutableDictionary<NSData *, NSMutableDictionary<NSNumber *, NSNumber *> *> *_lists;
+}
+
+- (uint64_t)beforeSkip:(uint64_t)skip list:(NSData *)key {
+    NSDictionary<NSNumber *, NSNumber *> *pages = _lists[key];
+    uint64_t total = 0;
+    for (NSNumber *start in pages)
+        if (start.unsignedLongLongValue < skip) total += pages[start].unsignedLongLongValue;
+    return total;
+}
+
+- (void)record:(NSUInteger)count atSkip:(uint64_t)skip priorRemoved:(uint64_t)prior list:(NSData *)key {
+    // A live stream can still answer for an offset superseded by an earlier page refresh.
+    if ([self beforeSkip:skip list:key] != prior) return;
+    NSMutableDictionary *pages = _lists[key];
+    if ([pages[@(skip)] unsignedIntegerValue] == count) return;
+    for (NSNumber *start in pages.allKeys)
+        if (start.unsignedLongLongValue > skip) [pages removeObjectForKey:start];
+    if (!count) {
+        [pages removeObjectForKey:@(skip)];
+        if (!pages.count) [_lists removeObjectForKey:key];
+        return;
+    }
+    if (!_lists) _lists = [NSMutableDictionary dictionary];
+    if (!pages) _lists[key] = pages = [NSMutableDictionary dictionary];
+    pages[@(skip)] = @(count);
+}
+@end
+
 static NSArray<SGPBField *> *pbInside(SGPBField *field) {
     return field.wire == 2 ? SGPBParse(field.payload) : nil;
 }

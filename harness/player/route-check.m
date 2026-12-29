@@ -7,6 +7,11 @@
 #import "Shared/Navigation/TabIcons.h"
 #import "PlayerConnectVolume.h"
 
+NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"fixture.visibility";
+BOOL SGRIsLandscapePlayer(UIWindow *window) { return NO; }
+BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
+BOOL SGRPlayerSkinShowing(void) { return NO; }
+
 @interface FixturePrivateImage : UIImage
 @end
 @implementation FixturePrivateImage

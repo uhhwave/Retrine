@@ -4,6 +4,8 @@
 #import "Core/SGFileName.h"
 
 static BOOL hostOn = YES;
+static BOOL followingPreset;
+BOOL SGDSPFollowingPreset(void) { return followingPreset; }
 static NSString *hostDirectory;
 static dispatch_block_t pendingDrain;
 
@@ -60,8 +62,7 @@ static void hostApply(NSString *effect) {
     hostDrain();
 }
 
-// AVAudioSession and AutoEq are host boundaries. The real followRoute scopes
-// automatic setter notifications so they cannot masquerade as user retries.
+// AVAudioSession and AutoEq are host boundaries.
 @interface GuardAudioPort : NSObject
 @property(nonatomic, copy) NSString *UID;
 @property(nonatomic, copy) NSString *portName;
@@ -94,7 +95,9 @@ static void hostApply(NSString *effect) {
 static void SGAutoEqOutputChanged(NSString *uid, NSString *name) {
     // AutoEq's synchronous applyPreset/leavePreset calls the settings setters,
     // each of which enqueues the affected effect through SGDSPApply.
+    followingPreset = YES;
     SGDSPApply(SGKeyDSPLiveprog);
+    followingPreset = NO;
 }
 #define AVAudioSessionPortDescription GuardAudioPort
 #define AVAudioSession GuardAudioSession

@@ -10,10 +10,6 @@
 #import "SGTransitionFactsInternal.h"
 #import "SGTransitionActivity.h"
 
-@interface SPTCoreProductState : NSObject
-- (NSString *)stringForKey:(NSString *)key;
-@end
-
 static __weak SPTCoreProductState *sg_productState;
 static BOOL sg_transitionAPI;
 
@@ -25,6 +21,10 @@ static BOOL sg_transitionAPI;
     return made;
 }
 %end
+
+SPTCoreProductState *SGProductState(void) { return sg_productState; }
+
+NSString *SGAccountAttribute(NSString *key) { return [sg_productState stringForKey:key]; }
 
 static __weak SPTPreferences *sg_transitionPreferences;
 static SGAccountScope *sg_transitionAccount;

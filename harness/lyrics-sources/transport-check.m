@@ -497,7 +497,14 @@ static void checkProbeShapes(void) {
     context=SGLyricsRequestContext.new;
     NSTimeInterval before=NSDate.date.timeIntervalSince1970;
     CHECK(!probeAnswer(SGMusixmatchAsk,context));
-    CHECK(context.rateLimitUntil>=before+7 && !context.definiteMiss);
+    CHECK(context.rateLimitUntil>=before+7 && !context.definiteMiss && SGMusixmatchQuiet());
+    SGLyricsResetHostRateLimits();
+    CHECK(!SGMusixmatchQuiet());
+    replyStatus=403;
+    reply=^NSData *(NSURLRequest *request){return [@"<html>" dataUsingEncoding:NSUTF8StringEncoding];};
+    context=SGLyricsRequestContext.new;
+    CHECK(!probeAnswer(SGMusixmatchAsk,context) && context.failed && SGMusixmatchQuiet());
+    CHECK([[probeDefaults stringForKey:@"spotifyglass.musixmatch.token"] isEqualToString:@"fixture-token"]);
     SGLyricsResetHostRateLimits();
     replyStatus=200;
     reply=^NSData *(NSURLRequest *request){

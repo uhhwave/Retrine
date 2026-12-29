@@ -1,9 +1,19 @@
 #import "../harness-wait.h"
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 @interface _TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView : UIView @end
 @implementation _TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView @end
 @interface _TtC12Element_List18CollectionViewCell : UICollectionViewCell @end
-@implementation _TtC12Element_List18CollectionViewCell @end
+@implementation _TtC12Element_List18CollectionViewCell
++ (void)load {
+    // Redesign's internal Logos hooks save inherited IMPs before the shared hooks install.
+    SEL callbacks[] = { @selector(didMoveToWindow), @selector(layoutSubviews) };
+    for (NSUInteger i = 0; i < sizeof(callbacks) / sizeof(*callbacks); i++) {
+        Method method = class_getInstanceMethod(self, callbacks[i]);
+        HARNESS_CHECK(class_addMethod(self, callbacks[i], method_getImplementation(method), method_getTypeEncoding(method)));
+    }
+}
+@end
 @interface _TtCOOOE16PodcastUI_ECMKitO19LegacyUI_ECMCoreKit10Components18TabsSectionHeading2UI7Private9TabButton : UIView @end
 @implementation _TtCOOOE16PodcastUI_ECMKitO19LegacyUI_ECMCoreKit10Components18TabsSectionHeading2UI7Private9TabButton @end
 #import "Artist.m"

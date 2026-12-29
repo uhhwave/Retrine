@@ -105,6 +105,10 @@ int main(void) {
         check(!SGShowCoverIn(show(10, pictures), showURI) && !SGShowCoverIn(show(11, pictures), @"spotify:show:b"), @"another kind or another show has no cover here");
         check(!SGShowCoverIn(show(11, message(@[SGPBString(2, @"Show")])), showURI), @"a show without artwork");
 
+        NSArray<SGPBField *> *track = @[SGPBString(2, @"Song"), SGPBBytes(3, message(@[SGPBString(2, @"Album"), SGPBBytes(17, message(@[SGPBBytes(1, picture(0x11, 300)), SGPBBytes(1, picture(0xab, 640))]))]))];
+        check([SGTrackCoverIn(track) isEqualToString:[@"" stringByPaddingToLength:40 withString:@"11" startingAtIndex:0]], @"a song's cover is the first of its album's");
+        check(!SGTrackCoverIn(@[SGPBString(2, @"Song")]) && !SGTrackCoverIn(@[SGPBBytes(3, message(@[SGPBBytes(17, message(@[SGPBBytes(1, message(@[SGPBBytes(1, [NSData dataWithBytes:"ab" length:2])]))]))]))]), @"none without an album, or with an id of another length");
+
         printf("%s: %d failed\n", failures ? "FAILED" : "all passed", failures);
     }
     return failures ? 1 : 0;

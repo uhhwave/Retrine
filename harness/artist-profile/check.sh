@@ -22,6 +22,7 @@ sh ../catalyst-scene.sh "$APP" ProfileScene
 LOGOS=${THEOS:-$HOME/theos}/bin/logos.pl
 "$LOGOS" -c generator=internal "$SRC/Shared/Account/SGAccountScope.x" > "$OUT/SGAccountScope.m"
 "$LOGOS" -c generator=internal "$SRC/Native/Artist/Artist.x" > "$OUT/Artist.m"
+"$LOGOS" -c generator=internal "$SRC/Native/Declutter/CellSizing.x" > "$OUT/CellSizing.m"
 "$LOGOS" -c generator=internal "$SRC/Shared/ArtistProfile/SGArtistFollow.x" > "$OUT/SGArtistFollow.m"
 "$LOGOS" -c generator=internal "$SRC/Shared/ArtistProfile/SGArtistStats.x" > "$OUT/SGArtistStats.m"
 "$LOGOS" -c generator=internal "$SRC/Shared/AnimatedArtwork/SGListCoverHook.x" > "$OUT/list.m"
@@ -35,7 +36,7 @@ xcrun clang -target "$TARGET" -isysroot "$SDK" -iframework "$SDK/System/iOSSuppo
     main.m auth.m native.m movie.m "$OUT/header.o" "$OUT/SGArtistFollow.m" "$OUT/SGAccountScope.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGImageContext.m" "$SRC/Core/SGViewTree.m" \
     "$SRC/Shared/ArtistProfile/SGArtistIdentity.m" "$SRC/Shared/ArtistProfile/SGArtistProfileStore.m" \
     playback.m "$SRC/Shared/ArtistProfile/SGArtistProfileMenu.m" avatars.m "$OUT/list.m" "$OUT/SGArtistStats.m" "$SRC/Shared/ArtistProfile/SGArtistAvatar.m" \
-    "$SRC/Shared/AnimatedArtwork/SGCoverMedia.m" "$SRC/Native/Declutter/Declutter.m" \
+    "$SRC/Shared/AnimatedArtwork/SGCoverMedia.m" "$SRC/Native/Declutter/Declutter.m" "$OUT/CellSizing.m" \
     "$SRC/Redesigned/Artist/ArtistArtwork.m" "$SRC/Redesigned/Kit/SGRHeaderClip.m" \
     "$SRC/Shared/AnimatedArtwork/SGMotionClip.m" "$SRC/Shared/AdBlock/Protobuf.m" -Wl,-dead_strip -o "$APP/Contents/MacOS/artist-profile-check"
 codesign -f -s - "$APP"

@@ -57,9 +57,16 @@ void SGSingEngineDestroy(SGSingEngine *engine);
 // A cached stretch can play without a separator.
 void SGSingEngineSetSeparator(SGSingEngine *engine, SGSingSeparator *separator);
 void SGSingEngineSetSongs(SGSingEngine *engine, const SGSingPlace *songs, int count);
+// Whether what plays now was separated without the drums and the bass (a model of the vocals alone, or a song kept from one), so
+// a level or a place of theirs has nothing to act on yet, and the rest is the whole band. A separator, or a song kept, that gives them separates what is already
+// held again from a little after what plays, the vocals crossfaded.
+bool SGSingEngineVocalsAlone(SGSingEngine *engine);
 bool SGSingEngineWantsModel(SGSingEngine *engine);
 void SGSingEngineSetOn(SGSingEngine *engine, bool on);
 bool SGSingEngineOn(SGSingEngine *engine);
+// Off only: release PCM storage on the worker once the last render has drained.
+// Switching on cancels pending retirement or allocates fresh storage before admission.
+void SGSingEngineReleaseIdleBuffers(SGSingEngine *engine);
 // On, not held, with a separator or a saved song and not given up: the lead is kept up for the vocals.
 bool SGSingEngineSeparating(SGSingEngine *engine);
 // The vocals' level from 0 (gone) through 1 (as the song has them) to 2 (the vocals alone, the rest gone).
@@ -68,6 +75,8 @@ void SGSingEngineSetLevel(SGSingEngine *engine, float level);
 // level above. Only a model that gives the drums and the bass can tell them apart (SGSingSeparator's stems): with another,
 // all of it is `other`. 1 each until set.
 void SGSingEngineSetInstruments(SGSingEngine *engine, float drums, float bass, float other);
+// Coherent atomic update of all five non-vocal stem gains (0..1); guitar/piano crossover bypasses when equal to `other`.
+void SGSingEngineSetSixStems(SGSingEngine *engine, float drums, float bass, float guitar, float piano, float other);
 // Where the parts sound, and the venue: its setters from any thread, the rest is the engine's own.
 SGSingStage *SGSingEngineStage(SGSingEngine *engine);
 
@@ -110,9 +119,10 @@ void SGSingEngineSetPlaybackPaused(SGSingEngine *engine, bool paused);
 void SGSingEngineSetLeadCap(SGSingEngine *engine, double seconds);
 // A stretch with no vocals to take out (nothing sung, or only another singer's part), in seconds ahead of what plays now
 // (`from` may be behind it): windows all inside it go by without the model, their vocals silence. One at a time, the last
-// one set; none with `to` not after `from`, and a flush ends it. Not for a level or a place given to anything but the vocals, which the model alone can tell.
+// one set; none with `to` not after `from`, and a flush ends it. Without a separator what is
+// not kept rests too from kSGSingEngineRestEdge seconds before it until what is kept goes on. Not for a level or a place given to anything but the vocals, which the model alone can tell.
+#define kSGSingEngineRestEdge 0.5
 void SGSingEngineSetBreak(SGSingEngine *engine, double from, double to);
-// Drops the sound held ahead, at the next render; the lead reads as dropped from now.
 void SGSingEngineFlush(SGSingEngine *engine);
 // Seconds of Spotify's sound held ahead of what plays, as the render thread left it.
 double SGSingEngineLead(SGSingEngine *engine);

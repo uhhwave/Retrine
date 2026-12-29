@@ -289,7 +289,7 @@ static BOOL readZIP(FILE *zip, uint64_t length, NSURL *app, BOOL inspecting, NSP
         uint32_t crc = 0;
         BOOL ok = method ? expand(zip, file, stored, plain, progress, &crc) : copyBytes(zip, file, stored, progress, &crc);
         if (file && (fclose(file) || chmod(dest.fileSystemRepresentation, (mode & 0111) ? 0755 : 0644))) return NO;
-        if (!ok || crc != u32(c + 16)) return NO;
+        if (!ok || progress.cancelled || crc != u32(c + 16)) return NO;
     }
     [ranges sortUsingComparator:^NSComparisonResult(NSValue *a, NSValue *b) {
         return [@(a.rangeValue.location) compare:@(b.rangeValue.location)];

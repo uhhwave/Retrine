@@ -33,6 +33,8 @@
 // PlaylistRows.x: the curation row's page; this check hands PlaylistMenu.x none through a cell.
 UIView *SGRPlaylistPageOf(UIView *view) { return nil; }
 BOOL SGRPlaylistPageEditInfo(UIView *page, NSString **uri, NSString **spotifyName, NSString **spotifyDescription, UIView **anchor) { return NO; }
+BOOL SGRPlaylistClosesCuration(void) { return NO; }
+BOOL SGRPlaylistSelecting(UIView *chip) { return NO; }
 
 // The accent hook (SGRAccent.x): Spotify's green.
 #import "../shared/plain-check-stubs.h"

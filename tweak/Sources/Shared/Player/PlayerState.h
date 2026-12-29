@@ -71,3 +71,10 @@ BOOL SGPlayerPlaybackIsRemote(void);
 FOUNDATION_EXPORT NSNotificationName const SGPlayerPlaybackLocationDidChangeNotification;
 // The SPTEsperantoPlayer the mod observes, nil until the app has added its first observer.
 id SGPlayer(void);
+// Spotify's now playing platform (StatefulPlayerImplementation, an SPTStatefulPlayer): what its bar and player page ask
+// for the position. Nil until it has been told a state. Main thread.
+@protocol SGNowPlayingPlayer <NSObject>
+@property (nonatomic, readonly) SPTPlayerState *playerState;
+@property (nonatomic, readonly) double position, duration;
+@end
+id<SGNowPlayingPlayer> SGNowPlayingPlayer(void);

@@ -2,9 +2,14 @@
 #import "../reduce-motion-fixture.h"
 #import <objc/runtime.h>
 #import "Redesigned/Navigation/PageZoom.h"
+#import "Redesigned/Home/Home.h"
 #import "../harness-fail.h"
 
 BOOL SGRedesignedUI(void) { return YES; }
+static char largeCoverKey;
+UIImageView *SGRHomeLargeCardCover(UIView *card) {
+    return objc_getAssociatedObject(card, &largeCoverKey);
+}
 BOOL SGFlag(NSString *key, BOOL fallback) {
     id value = [NSUserDefaults.standardUserDefaults objectForKey:key];
     return value ? [value boolValue] : fallback;
@@ -158,6 +163,38 @@ void SGRequireClasses(NSArray *names) {
 @property (nonatomic) BOOL started;
 @end
 @implementation SourcePage
+- (void)checkTopPicks:(UIButton *)button {
+    UINavigationController *nav = self.testedNavigation;
+    AlbumPage *page = [AlbumPage new];
+    BOOL (^prepared)(void) = ^BOOL{
+        SGRPageZoomPrepare(nav, page, YES);
+        return [nav.delegate navigationController:nav animationControllerForOperation:UINavigationControllerOperationPush
+            fromViewController:self toViewController:page] != nil;
+    };
+    UIView *native = self.artwork.superview;
+    UIImageView *cover = [[UIImageView alloc] initWithImage:self.artwork.image];
+    cover.frame = CGRectMake(15, 10, 60, 60);
+    [button addSubview:cover];
+    objc_setAssociatedObject(button, &largeCoverKey, cover, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SGRPageZoomCapture(button);
+    native.alpha = 0;
+    HARNESS_CHECK(prepared());
+    SGRPageZoomCapture(button);
+    cover.alpha = 0;
+    HARNESS_CHECK(!prepared());
+    SGRPageZoomCapture(button);
+    cover.alpha = native.alpha = 1;
+    HARNESS_CHECK(!prepared());
+    cover.hidden = YES;
+    SGRPageZoomCapture(button);
+    HARNESS_CHECK(prepared());
+    button.hidden = YES;
+    SGRPageZoomCapture(button);
+    button.hidden = NO;
+    HARNESS_CHECK(!prepared());
+    objc_setAssociatedObject(button, &largeCoverKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [cover removeFromSuperview];
+}
 - (void)checkTransientDelegate:(UIButton *)button {
     UINavigationController *nav = self.testedNavigation;
     AlbumPage *page = [AlbumPage new];
@@ -357,7 +394,9 @@ void SGRequireClasses(NSArray *names) {
     [button addSubview:holder];
     UIImageView *artwork = [[UIImageView alloc] initWithFrame:holder.bounds];
     self.artwork = artwork;
-    artwork.image = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(400, 400)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+    format.scale = 1;
+    artwork.image = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(400, 400) format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [UIColor.redColor setFill];
         UIRectFill(CGRectMake(0, 0, 400, 400));
     }];
@@ -398,7 +437,10 @@ void SGRequireClasses(NSArray *names) {
         [source.destination.view.window addSubview:source.testContainer];
         [source checkPush:0];
     };
-    if (enabled) [self checkTransientDelegate:button];
+    if (enabled) {
+        [self checkTransientDelegate:button];
+        [self checkTopPicks:button];
+    }
     // Real UIControl activation also covers the path used without a finger by accessibility.
     [button sendActionsForControlEvents:UIControlEventTouchUpInside];
     HARNESS_CHECK(self.navigationController.topViewController == self.destination);
@@ -406,6 +448,43 @@ void SGRequireClasses(NSArray *names) {
 @end
 
 #import "bar-pop.h"
+
+@interface _TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController : UIViewController
+@end
+@implementation _TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController
+@end
+
+static void checkPlaylistSearchTransition(void) {
+    UIViewController *playlist = [UIViewController new];
+    SPNavigationController *nav = [[SPNavigationController alloc] initWithRootViewController:playlist];
+    CALayer *layer = nav.view.layer;
+    UIViewController *search = [_TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController new];
+    CATransition *fade = [CATransition animation];
+    fade.type = kCATransitionFade;
+    fade.duration = 0.3;
+    [layer addAnimation:fade forKey:nil];
+    HARNESS_CHECK([layer animationForKey:kCATransition]);
+    [nav pushViewController:search animated:NO];
+    HARNESS_CHECK(nav.topViewController == search && ![layer animationForKey:kCATransition]);
+    [layer addAnimation:fade forKey:nil];
+    HARNESS_CHECK([layer animationForKey:kCATransition]);
+    HARNESS_CHECK([nav popViewControllerAnimated:NO] == search);
+    HARNESS_CHECK(nav.topViewController == playlist && ![layer animationForKey:kCATransition]);
+
+    [layer addAnimation:fade forKey:nil];
+    [nav pushViewController:[UIViewController new] animated:NO];
+    HARNESS_CHECK([layer animationForKey:kCATransition]);
+    [nav popViewControllerAnimated:NO];
+    HARNESS_CHECK([layer animationForKey:kCATransition]);
+
+    CATransition *slide = [CATransition animation];
+    slide.type = kCATransitionPush;
+    [layer addAnimation:slide forKey:nil];
+    [nav pushViewController:search animated:NO];
+    HARNESS_CHECK([layer animationForKey:kCATransition]);
+    [nav popViewControllerAnimated:NO];
+    HARNESS_CHECK([layer animationForKey:kCATransition]);
+}
 
 @interface App : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
@@ -415,8 +494,9 @@ void SGRequireClasses(NSArray *names) {
     harnessMotion = allowMotion;
     NSLog(@"[harness] page zoom launched");
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.traitOverrides.displayScale = 3;
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"checkBar"]) {
-        self.window.traitOverrides.displayScale = 3;
+        checkPlaylistSearchTransition();
         self.window.rootViewController = [[BarPop alloc] initWithRootViewController:[BarRoot new]];
         return YES;
     }

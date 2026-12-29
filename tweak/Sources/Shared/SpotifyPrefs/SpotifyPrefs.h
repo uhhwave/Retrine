@@ -21,6 +21,7 @@
 // Only main probes readiness. Nil until Spotify has read its user's settings, about 3 s into a launch:
 // before that every user setting reads 0, which is not the user's.
 SPTPreferences *SGSpotifyPreferences(void);
+dispatch_queue_t SGSpotifyPreferencesQueue(void);   // serial
 
 // The DJ reads the last complete snapshot on main, without waiting for Spotify's audio thread.
 typedef struct { BOOL known, automix, crossfade; NSInteger milliseconds; } SGSpotifyBlends;

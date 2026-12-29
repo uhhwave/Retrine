@@ -683,8 +683,8 @@ SGLikedMarks *SGArtistSelection(UITableView *table) {
 %end
 
 %ctor {
-    Class list = NSClassFromString(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl25FTPPlaylistCollectionView");
-    Class legacy = NSClassFromString(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl32FTPTouchCancellingCollectionView");
+    Class list = SGFindClass(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl25FTPPlaylistCollectionView");
+    Class legacy = SGFindClass(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl32FTPTouchCancellingCollectionView");
     if (list) {
         %init(LikedPlaylist, SGLikedPlaylistList = list);
     }

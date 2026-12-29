@@ -18,6 +18,9 @@
 
 static const CFTimeInterval SGRFlowRecolorDuration = 1.2;
 
+// Smoother color motion on the Player page, off by default: 30 steps a second, in place of 15. Read as the discs start.
+#define SGRKeyFlowSmooth @"spotifyglass.redesign.player.smoothColors"
+
 NS_ASSUME_NONNULL_BEGIN
 @interface SGRFlowLayer : CALayer <SGRInkSurface>
 // Five colors, as -[SGRPalette flowColors] gives them: top left, top right, bottom left, bottom right,

@@ -30,6 +30,15 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cach
 @end
 @interface _TtC18Profile_CommonImpl11ProfileView : UIView @end
 @implementation _TtC18Profile_CommonImpl11ProfileView @end
+@interface Placeholder : UIView
+@property BOOL inspected;
+@end
+@implementation Placeholder
+- (NSArray<UIView *> *)subviews {
+    self.inspected = YES;
+    return super.subviews;
+}
+@end
 @interface _TtC32CreativeWorkPlatform_TemplateKit12TemplateView : UIView @end
 @implementation _TtC32CreativeWorkPlatform_TemplateKit12TemplateView @end
 @interface FTPViewController : UIViewController @end
@@ -247,6 +256,24 @@ int main(void) {
             [title didMoveToWindow];
             checkMask(title, NO);
         }
+        Placeholder *placeholder = [Placeholder new];
+        [home.view addSubview:placeholder];
+        [large layoutSubviews];
+        CHECK(placeholder.inspected);
+        placeholder.inspected = NO;
+        [large layoutSubviews];
+        CHECK(!placeholder.inspected);
+        UIView *detail = [_TtC18Profile_CommonImpl11ProfileView new];
+        [placeholder addSubview:detail];
+        [small layoutSubviews];
+        checkMask(small, NO);
+        [large layoutSubviews];
+        checkMask(large, YES);
+        [detail removeFromSuperview];
+        [large layoutSubviews];
+        checkMask(large, NO);
+        [placeholder removeFromSuperview];
+        home.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
         Page *album = [Page new];
         album.restorationIdentifier = @"spotify:album:fixture";
         album.view.accessibilityIdentifier = @"CreativeWorkPlatform.CreativeWorkTemplateView";

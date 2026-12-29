@@ -10,6 +10,7 @@
 #import "Settings/SGPageStyle.h"
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
 #import "Shared/Account/SGAccountScope.h"
+#import "Shared/SGRowMenu.h"
 
 @interface SGDJLearned : SGModPage
 @end
@@ -86,6 +87,22 @@ static void (^forThisAccount(void (^does)(void)))(void) {
     return ^{ if (account && account == SGAccountScope.current) does(); };
 }
 
+// A row whose tap opens `menu`: `value`, when there is one, before the up and down arrows of a pull-down.
+static SGModRow *menuRow(NSString *title, NSString *subtitle, NSString *value, UIMenu *menu) {
+    SGModRow *row = SGActionRow(title, subtitle, nil);
+    row.cell = ^UITableViewCell *(UITableView *table) {
+        UITableViewCell *cell = SGDequeueCell(table, @"djMenu");
+        SGFillCell(cell, title, subtitle, nil, nil);
+        UIButton *end = SGMenuButton(title, value ?: @"", NO, @[]);
+        end.userInteractionEnabled = NO;   // the whole row opens the menu
+        if (value) SGEndWithMenu(cell, end, value);
+        else cell.accessoryView = end;
+        SGRowMenu(cell, subtitle.length ? [NSString stringWithFormat:@"%@, %@", title, subtitle] : title, value, menu);
+        return cell;
+    };
+    return row;
+}
+
 @implementation SGDJLearned
 
 - (instancetype)init {
@@ -112,13 +129,13 @@ static void (^forThisAccount(void (^does)(void)))(void) {
     NSMutableArray<SGModRow *> *likes = [NSMutableArray array], *skips = [NSMutableArray array], *told = [NSMutableArray array];
     __weak SGDJLearned *page = self;
     for (SGDJThought *thought in [taste thoughtsAt:NSDate.date.timeIntervalSince1970]) {
-        SGModRow *row = SGActionRow(nameOf(thought.subject, thought.name), evidence(thought), ^{ [page ask:thought.subject name:thought.name]; });
+        SGModRow *row = menuRow(nameOf(thought.subject, thought.name), evidence(thought), nil, [self menuFor:thought.subject name:thought.name]);
         [thought.likes ? likes : skips addObject:row];
     }
     NSDictionary<NSString *, NSDictionary *> *words = SGDJTold();
     for (NSString *subject in [words keysSortedByValueUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [b[@"at"] compare:a[@"at"]]; }]) {
         NSString *name = words[subject][@"name"], *word = titleOf(subject, [words[subject][@"word"] integerValue]);
-        [told addObject:SGStatActionRow(nameOf(subject, name), nil, ^NSString *{ return word; }, ^{ [page ask:subject name:name]; })];
+        [told addObject:menuRow(nameOf(subject, name), nil, word, [self menuFor:subject name:name])];
     }
     SGModRow *add = SGWithSymbol(SGActionRow(SGL(@"settings.dj.retrine.add_an_artist", @"Add an artist"), nil, ^{ [page askArtist]; }), @"plus");
     add.color = SGGreen();
@@ -142,8 +159,7 @@ static void (^forThisAccount(void (^does)(void)))(void) {
     NSMutableArray<SGModRow *> *hidden = [NSMutableArray array];
     for (SGDJNote *note in taste.hiddenNotes) {
         // A line of an older version has no title.
-        SGModRow *row = SGActionRow(note.title ?: note.artistName ?: SGL(@"settings.dj.retrine.unknown_song", @"Unknown song"), note.title ? note.artistName : nil, ^{ [page askSong:note]; });
-        [hidden addObject:row];
+        [hidden addObject:menuRow(note.title ?: note.artistName ?: SGL(@"settings.dj.retrine.unknown_song", @"Unknown song"), note.title ? note.artistName : nil, nil, [self menuForSong:note])];
     }
     if (hidden.count) [sections addObject:SGNotedSection(SGL(@"settings.dj.retrine.songs_the_dj_no_longer_picks", @"Songs the DJ no longer picks"), hidden,
         SGL(@"settings.dj.retrine.you_hid_these_songs_or_tapped_the_x_on_them_the_dj_still_plays_one_when_you_ask_for_the_song_or_its_album_tap_one_to_change_it", @"You hid these songs or tapped the X on them. The DJ still plays one when you ask for the song or its album. Tap one to change it."))];
@@ -170,50 +186,53 @@ static void (^forThisAccount(void (^does)(void)))(void) {
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, [NSString stringWithFormat:@"%@, %@", name, word]);
 }
 
-// For what the DJ thinks, and for what it was told.
-- (void)ask:(NSString *)subject name:(NSString *)name {
+// For what the DJ thinks, and for what it was told. The account is the one whose taste the row showed.
+- (UIMenu *)menuFor:(NSString *)subject name:(NSString *)name {
     NSString *shown = nameOf(subject, name);
     SGDJWord now = [SGDJTold()[subject][@"word"] integerValue];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:shown message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    void (^add)(NSString *, UIAlertActionStyle, void (^)(void)) = ^(NSString *title, UIAlertActionStyle style, void (^does)(void)) {
+    __weak SGDJLearned *page = self;
+    NSMutableArray<UIAction *> *actions = [NSMutableArray array];
+    UIAction *(^add)(NSString *, void (^)(void)) = ^UIAction *(NSString *title, void (^does)(void)) {
         void (^chosen)(void) = forThisAccount(^{
             does();
-            [self done:shown word:title];
+            [page done:shown word:title];
         });
-        [sheet addAction:[UIAlertAction actionWithTitle:title style:style handler:^(UIAlertAction *action) { chosen(); }]];
+        UIAction *action = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *picked) { chosen(); }];
+        [actions addObject:action];
+        return action;
     };
     for (NSNumber *one in @[@(SGDJWordMore), @(SGDJWordLess), @(SGDJWordWrong), @(SGDJWordNone)]) {
         SGDJWord word = one.integerValue;
-        if (word != now) add(titleOf(subject, word), UIAlertActionStyleDefault, ^{ SGDJTell(subject, name, word); });
+        UIAction *action = add(titleOf(subject, word), ^{ if (word != now) SGDJTell(subject, name, word); });
+        action.state = word == now ? UIMenuElementStateOn : UIMenuElementStateOff;
     }
-    if (!now) add(SGL(@"settings.dj.retrine.forget_this", @"Forget this"), UIAlertActionStyleDestructive, ^{ SGDJForget(subject); });
-    [self show:sheet];
+    if (!now) add(SGL(@"settings.dj.retrine.forget_this", @"Forget this"), ^{ SGDJForget(subject); }).attributes = UIMenuElementAttributesDestructive;
+    return [UIMenu menuWithTitle:shown children:actions];
 }
 
-- (void)askSong:(SGDJNote *)note {
+- (UIMenu *)menuForSong:(SGDJNote *)note {
     NSString *name = note.title ?: note.artistName ?: SGL(@"settings.dj.retrine.unknown_song", @"Unknown song"), *again = SGL(@"settings.dj.retrine.let_the_dj_pick_it_again", @"Let the DJ pick it again");
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:name message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     __weak SGDJLearned *page = self;
     void (^back)(void) = forThisAccount(^{ SGDJTakeBack(note.song, ^{ [page done:name word:again]; }); });
-    [sheet addAction:[UIAlertAction actionWithTitle:again style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { back(); }]];
-    [self show:sheet];
+    UIAction *action = [UIAction actionWithTitle:again image:nil identifier:nil handler:^(UIAction *picked) { back(); }];
+    return [UIMenu menuWithTitle:name children:@[action]];
 }
 
 - (void)askAll {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.dj.retrine.forget_everything_confirm", @"Forget everything?")
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.dj.retrine.forget_everything_confirm", @"Forget Everything?")
                                                                   message:SGL(@"settings.dj.retrine.this_deletes_what_the_dj_learned_and_what_you_told_it_this_cannot_be_undone", @"This deletes what the DJ learned and what you told it. This cannot be undone.")
                                                            preferredStyle:UIAlertControllerStyleAlert];
     void (^forget)(void) = forThisAccount(^{
         SGDJForgetAll();
         [self fill];
     });
-    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.dj.retrine.forget_everything", @"Forget everything") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) { forget(); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.dj.retrine.forget_everything.action", @"Forget Everything") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) { forget(); }]];
     [self show:alert];
 }
 
 - (void)askArtist {
     SGAccountScope *account = SGAccountScope.current;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.dj.retrine.add_an_artist", @"Add an artist") message:nil preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.dj.retrine.add_an_artist.alert_title", @"Add an Artist") message:nil preferredStyle:UIAlertControllerStyleAlert];
     __weak UIAlertController *shown = alert;
     for (NSNumber *one in @[@(SGDJWordMore), @(SGDJWordLess)]) {
         SGDJWord word = one.integerValue;
@@ -238,8 +257,8 @@ static void (^forThisAccount(void (^does)(void)))(void) {
 // The artist shows with Spotify's name, so a wrong one is seen and can be changed.
 - (void)find:(NSString *)words word:(SGDJWord)word {
     SGSpotifySearch(@"artist", words, SGDJArtistFeedback(word, ^(BOOL answered, SGDJFound *artist) {
-        if (!answered) SGPresentInformation(self, SGL(@"settings.dj.retrine.no_answer", @"Spotify did not answer"), nil);
-        else if (!artist) SGPresentInformation(self, [SGL(@"settings.dj.retrine.no_artist", @"No artist called “%@”") stringByReplacingOccurrencesOfString:@"%@" withString:words], nil);
+        if (!answered) SGPresentInformation(self, SGL(@"settings.dj.retrine.no_answer", @"Spotify Did Not Answer"), SGL(@"settings.dj.retrine.check_connection", @"Check your connection, then try again."));
+        else if (!artist) SGPresentInformation(self, [SGL(@"settings.dj.retrine.no_artist", @"No Artist Called “%@”") stringByReplacingOccurrencesOfString:@"%@" withString:words], nil);
         else [self done:artist.name word:titleOf(artist.uri, word)];
     }));
 }

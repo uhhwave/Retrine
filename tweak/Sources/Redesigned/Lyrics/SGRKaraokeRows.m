@@ -671,6 +671,19 @@ static double secant(SGSweepKnot *knots, NSUInteger i) {
 
 #pragma mark - a line
 
+// The artist's quote beside a line. A tap on it is the page's; VoiceOver presses it here.
+@interface SGRMeaningBubble : UIImageView
+@property (nonatomic, copy) void (^activate)(void);
+@end
+
+@implementation SGRMeaningBubble
+- (BOOL)accessibilityActivate {
+    if (!self.activate) return NO;
+    self.activate();
+    return YES;
+}
+@end
+
 @implementation SGRKaraokeLineView {
     SGRLyricsLook _look;
     CGFloat _backingAlpha;
@@ -679,7 +692,7 @@ static double secant(SGSweepKnot *knots, NSUInteger i) {
     NSArray<SGRKaraokeWordView *> *_words;   // every word of both
     NSArray<SGRKaraokeWordView *> *_lyricWords;
     NSArray<NSArray<UIView *> *> *_departing;
-    UIImageView *_bubble;
+    SGRMeaningBubble *_bubble;
     CAShapeLayer *_underline;
     UILabel *_translation, *_note;
     NSArray<UILabel *> *_furigana;   // the readings over the line's kanji, lit with the line
@@ -1310,6 +1323,10 @@ static void restyleSpring(UIView *view, NSString *key, CGFloat from, CGFloat to)
     [_backing showPlain];
 }
 
+- (UIView *)meaningBubble {
+    return _bubble;
+}
+
 - (CGRect)bubbleTarget {
     return _bubble ? CGRectInset(_bubble.frame, -kBubbleReach, -kBubbleReach) : CGRectNull;
 }
@@ -1345,7 +1362,7 @@ static void restyleSpring(UIView *view, NSString *key, CGFloat from, CGFloat to)
         UIImage *glyph = [UIImage systemImageNamed:@"quote.opening" withConfiguration:
                           [UIImageSymbolConfiguration configurationWithPointSize:kBubbleGlyph weight:UIImageSymbolWeightBold]];
         if (before) glyph = glyph.imageWithHorizontallyFlippedOrientation;
-        _bubble = [[UIImageView alloc] initWithImage:glyph];
+        _bubble = [[SGRMeaningBubble alloc] initWithImage:glyph];
         _bubble.contentMode = UIViewContentModeCenter;
         _bubble.tintColor = UIColor.blackColor;
         _bubble.backgroundColor = UIColor.whiteColor;
@@ -1354,6 +1371,8 @@ static void restyleSpring(UIView *view, NSString *key, CGFloat from, CGFloat to)
         _bubble.frame = CGRectMake(x, last.center.y - kBubbleSide / 2, kBubbleSide, kBubbleSide);
         _bubble.isAccessibilityElement = YES;
         _bubble.accessibilityLabel = SGL(@"settings.lyricstools.meaning.artist", @"Meaning from the artist");
+        _bubble.accessibilityTraits = UIAccessibilityTraitButton;
+        _bubble.activate = ^{ SGRShowMeaningsRedactingQuote(text, meanings, redact); };
         [self addSubview:_bubble];
         return;
     }

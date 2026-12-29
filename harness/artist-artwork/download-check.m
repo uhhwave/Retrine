@@ -3,10 +3,44 @@
 #import <objc/runtime.h>
 #import "../album-notes/catalog-boundary.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import <AVFoundation/AVFoundation.h>
+#import "../harness-wait.h"
 static NSURL *root;
+static NSData *video;
 static BOOL lowData;
 static NSMutableDictionary<NSString *, NSNumber *> *attempts;
 BOOL SGFlag(NSString *key, BOOL fallback) { return lowData; }
+
+static NSData *makeVideo(void) {
+    NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mp4"]]];
+    AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:nil];
+    const int side = 64;
+    AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
+        AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey: @(side), AVVideoHeightKey: @(side)
+    }];
+    AVAssetWriterInputPixelBufferAdaptor *adaptor = [AVAssetWriterInputPixelBufferAdaptor
+        assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input sourcePixelBufferAttributes:nil];
+    [writer addInput:input];
+    CHECK([writer startWriting]);
+    [writer startSessionAtSourceTime:kCMTimeZero];
+    CVPixelBufferRef frame = NULL;
+    CHECK(CVPixelBufferCreate(NULL, side, side, kCVPixelFormatType_32BGRA, NULL, &frame) == kCVReturnSuccess);
+    CHECK(CVPixelBufferLockBaseAddress(frame, 0) == kCVReturnSuccess);
+    memset(CVPixelBufferGetBaseAddress(frame), 255, CVPixelBufferGetBytesPerRow(frame) * side);
+    CVPixelBufferUnlockBaseAddress(frame, 0);
+    CHECK(HarnessRunUntil(^BOOL { return input.readyForMoreMediaData; }));
+    CHECK([adaptor appendPixelBuffer:frame withPresentationTime:kCMTimeZero]);
+    CVPixelBufferRelease(frame);
+    [writer endSessionAtSourceTime:CMTimeMake(1, 1)];
+    [input markAsFinished];
+    [writer finishWritingWithCompletionHandler:^{}];
+    CHECK(HarnessRunUntil(^BOOL { return writer.status != AVAssetWriterStatusWriting; }));
+    CHECK(writer.status == AVAssetWriterStatusCompleted);
+    NSData *data = [NSData dataWithContentsOfURL:url];
+    CHECK(data.length && [NSFileManager.defaultManager removeItemAtURL:url error:nil]);
+    return data;
+}
 
 @interface ClipProtocol : NSURLProtocol
 @property (atomic) BOOL stopped;
@@ -38,10 +72,18 @@ BOOL SGFlag(NSString *key, BOOL fallback) { return lowData; }
 }
 - (void)sendChunk {
     if (self.stopped) return;
-    NSUInteger length = [self.request.URL.lastPathComponent isEqual:@"exact"] ? 30000000 : 30000001;
+    BOOL exact = [self.request.URL.lastPathComponent isEqual:@"exact"];
+    NSUInteger length = exact ? 30000000 : 30000001;
     NSUInteger chunk = MIN((NSUInteger)1000000, length - self.sent);
     NSMutableData *data = [NSMutableData dataWithLength:chunk];
-    if (self.sent == 0 && chunk >= 16) {
+    if (self.sent == 0 && exact) {
+        uint32_t padding = CFSwapInt32HostToBig((uint32_t)(length - video.length));
+        CHECK(video.length + sizeof(padding) + 4 <= chunk);
+        memcpy(data.mutableBytes, video.bytes, video.length);
+        uint8_t *box = (uint8_t *)data.mutableBytes + video.length;
+        memcpy(box, &padding, sizeof(padding));
+        memcpy(box + sizeof(padding), "free", 4);
+    } else if (self.sent == 0 && chunk >= 16) {
         static const uint8_t kHeader[16] = {
             0x00, 0x00, 0x00, 0x10, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0x00, 0x00, 0x00, 0x00
         };
@@ -80,6 +122,7 @@ int main(void) {
         NSString *path = NSProcessInfo.processInfo.environment[@"RETRINE_TEST_ROOT"];
         CHECK(path.length > 0);
         root = [NSURL fileURLWithPath:path isDirectory:YES];
+        video = makeVideo();
         attempts = [NSMutableDictionary dictionary];
         method_exchangeImplementations(class_getClassMethod(NSURLSessionConfiguration.class, @selector(defaultSessionConfiguration)),
                                        class_getClassMethod(NSURLSessionConfiguration.class, @selector(fixtureConfiguration)));

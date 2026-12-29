@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import "PlaylistEditStore.h"
 
 @interface SGRPlaylistEditSheet : NSObject
 + (void)presentForURI:(NSString *)uri
@@ -8,8 +9,6 @@
      nativeEditAction:(dispatch_block_t)nativeEditAction;
 @end
 
-void SGRPlaylistSaveEdit(NSString *uri, NSString *name, NSString *description);
-void SGRPlaylistClearEdit(NSString *uri);
 void SGRPlaylistPresentEditSheet(NSString *uri, NSString *spotifyName, NSString *spotifyDescription,
                                  UIView *anchor, dispatch_block_t nativeEditAction);
 

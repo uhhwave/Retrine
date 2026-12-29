@@ -99,7 +99,7 @@ static SGModSection *contributeSection(void (^reload)(void)) {
         NSString *server = SGSponsorBlockServer();
         NSString *message = [NSString stringWithFormat:SGL(@"sponsorblock.paste_note", @"Paste your private SponsorBlock user ID. Keep it secret.\nServer: %@"),
                              SGSponsorBlockServerName(server)];
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:pasteTitle message:message preferredStyle:UIAlertControllerStyleAlert];
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"sponsorblock.paste.alert_title", @"Use an Existing ID") message:message preferredStyle:UIAlertControllerStyleAlert];
         __weak UIAlertController *weakAlert = alert;
         UIAlertAction *save = [UIAlertAction actionWithTitle:SGL(@"common.save", @"Save") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             if (!SGSponsorBlockSetUserID(weakAlert.textFields.firstObject.text, server))
@@ -173,7 +173,7 @@ static UIViewController *settingsPage(void) {
         SGSearchIdentified(SGStatRow(SGL(@"settings.sponsorblock.count", @"Segments skipped"),
             ^{ return @([store integerForKey:SGKeySponsorBlockCount]).stringValue; }), SGKeySponsorBlockCount),
         SGSearchIdentified(SGStatRow(SGL(@"settings.sponsorblock.saved", @"Time saved"),
-            ^{ return secondsText([store doubleForKey:SGKeySponsorBlockSaved]); }), SGKeySponsorBlockSaved),
+            ^{ return SGLTimeSaved([store doubleForKey:SGKeySponsorBlockSaved]); }), SGKeySponsorBlockSaved),
         SGSearchIdentified(SGEraseRow(SGL(@"settings.sponsorblock.reset", @"Reset statistics"), nil,
             ^{ SGSponsorBlockResetStats(store); }), @"sponsorblock.reset")
     ]);

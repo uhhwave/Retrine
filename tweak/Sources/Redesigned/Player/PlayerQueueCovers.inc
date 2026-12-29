@@ -48,14 +48,16 @@ static UIImage *coverPlaceholder(void) {
     }
     NSMutableDictionary *next = [NSMutableDictionary dictionary];
     NSMutableSet *sources = [NSMutableSet set];
+    CGFloat scale = self.tableView.traitCollection.displayScale ?: UIScreen.mainScreen.scale;
+    NSNumber *pixels = @(ceil((_musicStyle ? kMusicCoverSide : kCoverSide) * scale));
     [_groups enumerateObjectsUsingBlock:^(SGRQueueGroup *group, NSUInteger section, BOOL *stop) {
       [group.tracks enumerateObjectsUsingBlock:^(SPTPlayerTrack *track, NSUInteger row, BOOL *end) {
         NSIndexPath *path = [NSIndexPath indexPathForRow:row inSection:section];
         NSString *uid = queueValue(track, @"UID");
         NSString *key = [uid isKindOfClass:NSString.class] && uid.length ? historyKey(track) : SGURIString(track.URI);
         NSString *album = (key.length && [rowKeys countForObject:key] == 1 ? SGTrackAlbumURI(reported[key]) : nil) ?: SGTrackAlbumURI(track);
-        NSURL *url = SGRPlayerTrackCoverURL(track, album, YES);
-        NSArray *sourceSize = url ? @[url.absoluteString, @(self->_musicStyle ? kMusicCoverSide : kCoverSide)] : nil;
+        NSURL *url = SGRPlayerTrackCoverURL(track, album, YES) ?: self->_meta[SGURIString(track.URI)].coverURL;
+        NSArray *sourceSize = url ? @[url.absoluteString, pixels] : nil;
         SGRQueueArtwork *descriptor = self->_descriptors[path];
         if (descriptor.occurrence != track || !(descriptor.album == album || [album isEqual:descriptor.album]) ||
             !(descriptor.sourceSize == sourceSize || [sourceSize isEqual:descriptor.sourceSize])) {
@@ -85,7 +87,7 @@ static UIImage *coverPlaceholder(void) {
     SGRQueueCoverRequest *request = _coming[key];
     if (request) { [request.cells setObject:descriptor forKey:cell]; return nil; }
     // Only the read retains a leased still URL, not a recycled cell's descriptor.
-    NSURL *url = SGRPlayerTrackCoverURL(descriptor.occurrence, descriptor.album, YES);
+    NSURL *url = SGRPlayerTrackCoverURL(descriptor.occurrence, descriptor.album, YES) ?: _meta[SGURIString(descriptor.occurrence.URI)].coverURL;
     if (![url.absoluteString isEqual:key.firstObject]) return nil;
     request = [SGRQueueCoverRequest new];
     request.cells = [NSMapTable weakToStrongObjectsMapTable];
@@ -93,23 +95,46 @@ static UIImage *coverPlaceholder(void) {
     _coming[key] = request;
     __weak SGRQueueCoverRequest *weakRequest = request;
     __weak typeof(self) weakSelf = self;
-    request.progress = SGRLoadTrackCover(url, ^(UIImage *image) {
+    void (^finish)(UIImage *) = ^(UIImage *image) {
         typeof(self) self = weakSelf;
         SGRQueueCoverRequest *finished = weakRequest;
         if (!self || !finished || self->_coming[key] != finished) return;
         [self->_coming removeObjectForKey:key];
         if (!image) return;
+        CGImageRef bitmap = image.CGImage;
+        NSUInteger cost = bitmap ? CGImageGetBytesPerRow(bitmap) * CGImageGetHeight(bitmap) : 0;
+        BOOL cached = NO;
         for (UITableViewCell *target in finished.cells) {
             SGRQueueArtwork *bound = [finished.cells objectForKey:target];
             if (objc_getAssociatedObject(target, &kCellArtwork) != bound ||
                 self->_descriptors[bound.path] != bound) continue;
-            [self->_covers setObject:image forKey:key];
+            if (!cached) {
+                [self->_covers setObject:image forKey:key cost:cost];
+                cached = YES;
+            }
             if (self->_reordering || ![self queueIsVisible]) continue;
             NSIndexPath *path = [self.tableView indexPathForCell:target];
             if ([path isEqual:bound.path] && [self trackAt:path] == bound.occurrence) [self repaintCell:target atPath:path];
         }
+    };
+    CGFloat side = [key.lastObject doubleValue];
+    request.progress = SGRLoadTrackCover(url, ^(UIImage *image) {
+        void (^prepared)(UIImage *) = ^(UIImage *bitmap) {
+            dispatch_async(dispatch_get_main_queue(), ^{ finish(bitmap); });
+        };
+        if (MAX(image.size.width, image.size.height) * image.scale > side) {
+            [image prepareThumbnailOfSize:CGSizeMake(side, side) completionHandler:prepared];
+        } else if (image.CGImage && CGImageGetUTType(image.CGImage)) {
+            [image prepareForDisplayWithCompletionHandler:prepared];
+        } else {
+            finish(image);
+        }
     });
     return nil;
+}
+
+- (void)trimCovers {
+    [_covers removeAllObjects];
 }
 
 // Cancels the covers on their way for every track but those in `kept` (all of them for nil).

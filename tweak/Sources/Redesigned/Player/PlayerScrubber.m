@@ -32,6 +32,7 @@ NSString *SGRPlayerTimeText(double seconds) {
     BOOL _held;
     double _seekedTo;
     CFTimeInterval _seekedAt;
+    SGScrub _scrub;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -125,7 +126,7 @@ NSString *SGRPlayerTimeText(double seconds) {
     if (_duration <= 0) return NO;
     _grabX = [touch locationInView:self].x;
     _grabbedAt = _seconds;
-    if (SGEnabled(SGKeyControlHaptics)) SGScrubBegan(_seconds / _duration);
+    if (SGEnabled(SGKeyControlHaptics)) SGScrubBarBegan(&_scrub, _seconds / _duration, YES);
     [self setHeld:YES];
     return YES;
 }
@@ -134,7 +135,7 @@ NSString *SGRPlayerTimeText(double seconds) {
     if (!_held) return NO;
     CGFloat width = MAX(1, self.bounds.size.width);
     _seconds = MIN(MAX(0, _grabbedAt + ([touch locationInView:self].x - _grabX) / width * _duration), _duration);
-    if (SGEnabled(SGKeyControlHaptics)) SGScrubMoved(_seconds / _duration);
+    if (SGEnabled(SGKeyControlHaptics)) SGScrubBarMoved(&_scrub, _seconds / _duration);
     [self showSeconds];
     return YES;
 }

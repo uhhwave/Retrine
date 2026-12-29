@@ -427,14 +427,20 @@ void SGSpicyLyricsAskWith(NSString *key, SGLyricsQuery *query, void (^done)(SGLy
     NSURL *url = [NSURL URLWithString:[kAPI stringByAppendingString:trackID]];
     NSDictionary *headers = @{@"Authorization": [@"Bearer " stringByAppendingString:key], @"Accept": @"application/json", @"User-Agent": kAgent};
     NSUInteger generation = sg_keyGeneration;
-    SGLyricsGetJSONReplyIn(query.requestContext, url, headers, ^(id root, NSHTTPURLResponse *reply) {
+    SGLyricsRequestContext *context = query.requestContext;
+    BOOL (^current)(void) = ^BOOL {
+        if (context.cancelled) return NO;
         if (generation != sg_keyGeneration) {
             // This credential was retired, not an authoritative answer that the track has no lyrics.
             SGLyricsNoteReply(nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
-            [query.requestContext noteFailure:YES];
+            [context noteFailure:YES];
             done(nil);
-            return;
+            return NO;
         }
+        return YES;
+    };
+    SGLyricsGetJSONReplyIn(context, url, headers, ^(id root, NSHTTPURLResponse *reply) {
+        if (!current()) return;
         NSInteger status = reply.statusCode;
         NSTimeInterval wait = SGSpicyLyricsWait(reply, NSDate.date);
         if (wait > 0) {
@@ -442,8 +448,8 @@ void SGSpicyLyricsAskWith(NSString *key, SGLyricsQuery *query, void (^done)(SGLy
             SGLog(@"spicy lyrics: rate limited (%ld), leaving it alone for %.0fs", (long)status, wait);
         }
         if (status == 401 || status == 403) {
-            query.requestContext.credentialRejected = YES;
-            [query.requestContext noteFailure:YES];
+            context.credentialRejected = YES;
+            [context noteFailure:YES];
             sg_refused = errorCodeIn(root) ?: @"";
             sg_refusedUntil = uptime() + kRefusedWait;
             SGLog(@"spicy lyrics: the key was refused (%ld), not asking for %.0fs", (long)status, kRefusedWait);
@@ -451,15 +457,20 @@ void SGSpicyLyricsAskWith(NSString *key, SGLyricsQuery *query, void (^done)(SGLy
             return;
         }
         if (status == 200 || status == 404) sg_refused = nil;
-        if (status == 404) query.requestContext.definiteMiss = YES;
-        SGLyricsResult *result = status == 200 ? SGSpicyLyricsResult(root) : nil;
-        if (status == 200 && !result) [query.requestContext noteFailure:YES];
-        if (!query.requestContext.failed && (result || status == 404)) keepAnswer(trackID, result ?: NSNull.null);
-        SGLog(@"spicy lyrics: %@", result
-              ? [NSString stringWithFormat:@"has %lu %@ lines", (unsigned long)result.karaokeLines.count,
-                 result.wordTimed ? @"word timed" : result.synced ? @"line timed" : @"untimed"]
-              : [NSString stringWithFormat:@"has nothing (%ld)", (long)status]);
-        done(result);
+        if (status == 404) context.definiteMiss = YES;
+        void (^deliver)(SGLyricsResult *) = ^(SGLyricsResult *result) {
+            if (status == 200 && !result) [context noteFailure:YES];
+            if (!context.failed && (result || status == 404)) keepAnswer(trackID, result ?: NSNull.null);
+            SGLog(@"spicy lyrics: %@", result
+                  ? [NSString stringWithFormat:@"has %lu %@ lines", (unsigned long)result.karaokeLines.count,
+                     result.wordTimed ? @"word timed" : result.synced ? @"line timed" : @"untimed"]
+                  : [NSString stringWithFormat:@"has nothing (%ld)", (long)status]);
+            done(result);
+        };
+        if (status != 200) { deliver(nil); return; }
+        SGLyricsTransform(^id {
+            return context.cancelled ? nil : SGSpicyLyricsResult(root);
+        }, ^(id result) { if (current()) deliver(result); });
     });
 }
 

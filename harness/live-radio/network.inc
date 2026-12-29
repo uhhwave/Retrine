@@ -5,6 +5,7 @@
 #import <zlib.h>
 
 static nw_listener_t origin;
+static char networkQueueKey;
 static uint16_t originPort;
 static BOOL rejectDirectory;
 static NSString *directoryName;
@@ -166,6 +167,7 @@ static NSData *download(NSString *url) {
     __block BOOL finished = NO;
     __block NSData *data = nil;
     SGRRadioDownload([NSURL URLWithString:url], ^(NSData *bytes) {
+        HARNESS_CHECK(!NSThread.isMainThread && !dispatch_get_specific(&networkQueueKey));
         dispatch_async(dispatch_get_main_queue(), ^{ data = bytes; finished = YES; });
     });
     HARNESS_AWAIT(finished);
@@ -187,12 +189,14 @@ static void oversizedDownload(void) {
 
 static void playbackDestinations(void) {
     startFixture();
+    dispatch_queue_set_specific(SGRRadioNetworkQueue(), &networkQueueKey, &networkQueueKey, NULL);
     oversizedDownload();
     for (NSString *url in @[@"http://radio.example.org/live", @"https://10.0.0.2/live", @"https://server.local/live"])
         HARNESS_CHECK(![[SGRRadioTransport alloc] initWithURL:[NSURL URLWithString:url]]);
     for (NSString *alias in @[@"private",@"local",@"mapped",@"carrier",@"ula",@"translation",@"six",@"teredo"])
         HARNESS_CHECK(!download([NSString stringWithFormat:@"https://%@.example.org/icon", alias]));
     HARNESS_CHECK([download(@"https://v6.example.org:8443/icon") isEqual:utf8(@"logo")]);
+    HARNESS_CHECK(download(@"https://de1.api.radio-browser.info/json/stations/search?hidebroken=true").length);
     for (NSString *url in @[@"https://carrier.example.org/initial.mp3", @"https://radio.example.org/downgrade",
                 @"https://radio.example.org/local", @"https://radio.example.org/cycle",
                 @"https://radio.example.org/unsafe.m3u8", @"https://radio.example.org/private.m3u8"]) {
@@ -209,7 +213,10 @@ static void playbackDestinations(void) {
 
 static NSArray<SGRStation *> *lookup(void) {
     __block NSArray *result = nil;
-    SGRRadioDiscover(@"KR", ^(NSArray *catalog) { result = catalog; });
+    SGRRadioDiscover(@"KR", ^(NSArray *catalog) {
+        HARNESS_CHECK(NSThread.isMainThread);
+        result = catalog;
+    });
     HARNESS_AWAIT(result);
     return result;
 }
@@ -303,6 +310,11 @@ static NSData *localGet(NSURL *url, NSString *range, NSInteger expected) {
     return response;
 }
 
+@interface SGRRadioTransport (RouteChecks)
+- (NSString *)handle:(NSURL *)url playlist:(BOOL)playlist;
+- (NSURL *)destination:(NSString *)path;
+@end
+
 static void playlistRelay(void) {
     SGRRadioTransport *live = [[SGRRadioTransport alloc] initWithURL:[NSURL URLWithString:@"https://radio.example.org/master.m3u8"]];
     live.failed = ^{ HARNESS_FAIL(@"playlist relay failed"); };
@@ -326,7 +338,21 @@ static void playlistRelay(void) {
     NSURL *segment = [NSURL URLWithString:[text componentsSeparatedByString:@"\n"][4] relativeToURL:root].absoluteURL;
     HARNESS_CHECK([localGet(init, nil, 200) isEqual:utf8(@"abcde")]);
     HARNESS_CHECK([localGet(segment, @"bytes=1-3", 206) isEqual:utf8(@"bcd")]);
+    __block NSString *newest;
+    dispatch_sync(SGRRadioNetworkQueue(), ^{
+        for (NSUInteger i = 0; i < 8200; i++) {
+            NSString *url = [NSString stringWithFormat:@"https://radio.example.org/live/%lu.m4s", (unsigned long)i];
+            newest = [live handle:[NSURL URLWithString:url] playlist:NO];
+        }
+        HARNESS_CHECK([live destination:newest]);
+    });
+    localGet(segment, nil, 404);
+    localGet(list, nil, 200);
+    localGet(sound, nil, 200);
     [live close];
+    dispatch_sync(SGRRadioNetworkQueue(), ^{
+        HARNESS_CHECK(![live destination:root.path] && ![live destination:list.path] && ![live destination:newest]);
+    });
     localGet(root, nil, 0);
     puts("PASS opaque HLS master, media, map, segment, range and listener teardown");
 }

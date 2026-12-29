@@ -8,8 +8,9 @@
 //     SearchPage.x      the header the way Home has it: a large title, the avatar at the trailing edge, Spotify's camera
 //                       only when asked for, no scrim; and the page's layout pass, which measures that spacing
 //     SearchCards.x     a featured opening row over compact category cards, giving under a press
+//     SearchCovers.x    the covers of the rows and of the carousels' cards at the Kit's radii, an artist's circle left round
 //     SearchResultColor.x  the top result's cover colors the results list and the header behind it, the top result
-//                       stands on a card (SearchTopCard.inc), and SearchActions.inc completes the field and folds
+//                       is shown large with a Play button (SearchTopCard.inc), and SearchActions.inc completes the field and folds
 //                       the other suggestions into one row of pills
 //     SearchFilterGlass.x  filter chips on Liquid Glass from iOS 26
 //     SearchSettings.m  the redesign's Search settings page

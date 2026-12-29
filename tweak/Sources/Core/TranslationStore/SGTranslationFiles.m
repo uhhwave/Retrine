@@ -208,21 +208,42 @@ NSDictionary *SGTranslationEnvelope(NSString *space, NSString *key, NSDictionary
     // The v1 discriminator is part of the canonical bytes hashed into recovery filenames.
     return @{@"type":@"vitrine.saved-record", @"version":@1, @"namespace":space, @"key":key, @"lines":lines, @"recovery":@(recovery)};
 }
+BOOL SGTranslationBoolean(id value) {
+    return [value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
+}
+BOOL SGTranslationUnsignedInteger(id number) {
+    return [number isKindOfClass:NSNumber.class] && !SGTranslationBoolean(number) &&
+        !CFNumberIsFloatType((__bridge CFNumberRef)number) && [number compare:@0] != NSOrderedAscending;
+}
 BOOL SGTranslationEnvelopeValid(id record) {
     if (![record isKindOfClass:NSDictionary.class] || [record count] != 6 ||
         ![record[@"type"] isEqual:@"vitrine.saved-record"] ||
         ![record[@"version"] isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)record[@"version"]) == CFBooleanGetTypeID() ||
-        ![record[@"version"] isEqual:@1] || ![record[@"recovery"] isKindOfClass:NSNumber.class] ||
-        CFGetTypeID((__bridge CFTypeRef)record[@"recovery"]) != CFBooleanGetTypeID()) return NO;
+        ![record[@"version"] isEqual:@1] || !SGTranslationBoolean(record[@"recovery"])) return NO;
     return SGTranslationRecordKeyValid(record[@"key"]) && SGTranslationMapValid(record[@"lines"], record[@"namespace"]);
 }
 NSString *SGTranslationRecoveryKey(NSDictionary *record) {
     NSDictionary *canonical = SGTranslationEnvelope(record[@"namespace"], record[@"key"], record[@"lines"], YES);
     return [SGDataSHA256([NSJSONSerialization dataWithJSONObject:canonical options:NSJSONWritingSortedKeys error:nil]) stringByAppendingString:@".json"];
 }
+BOOL SGTranslationDigestValid(id value) {
+    if (![value isKindOfClass:NSString.class] || [value length] != 64) return NO;
+    NSCharacterSet *hex = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"];
+    return [value rangeOfCharacterFromSet:hex.invertedSet].location == NSNotFound;
+}
 NSString *SGTranslationRecordIdentity(NSDictionary *record) {
-    return [record[@"recovery"] boolValue] ? [@"recovery/" stringByAppendingString:record[@"recoveryKey"] ?: SGTranslationRecoveryKey(record)]
-        : [record[@"namespace"] stringByAppendingFormat:@"/%@", record[@"key"]];
+    if (![record isKindOfClass:NSDictionary.class] || !SGTranslationRecordKeyValid(record[@"key"]) ||
+        ![@[@"Translations", @"AI"] containsObject:record[@"namespace"]] ||
+        (record[@"recovery"] && !SGTranslationBoolean(record[@"recovery"]))) return nil;
+    NSString *key = record[@"recoveryKey"];
+    if (![record[@"recovery"] boolValue]) return key ? nil : [record[@"namespace"] stringByAppendingFormat:@"/%@", record[@"key"]];
+    if (key) {
+        if (!SGTranslationRecordKeyValid(key) || !SGTranslationDigestValid(key.stringByDeletingPathExtension)) return nil;
+    } else {
+        if (!SGTranslationEnvelopeValid(record)) return nil;
+        key = SGTranslationRecoveryKey(record);
+    }
+    return [@"recovery/" stringByAppendingString:key];
 }
 NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long long bytes) {
     NSMutableDictionary *descriptor = [@{@"namespace":record[@"namespace"], @"key":record[@"key"],
@@ -300,7 +321,7 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
     _metadata[@"suppressed"] = [state[@"suppressed"] mutableCopy];
     if ((state[@"deletedAt"] && ![state[@"deletedAt"] isKindOfClass:NSDictionary.class]) ||
         (state[@"deleteVersion"] && ![state[@"deleteVersion"] isKindOfClass:NSNumber.class]) ||
-        (state[@"allDeletedAt"] && ![state[@"allDeletedAt"] isKindOfClass:NSNumber.class]))
+        (state[@"allDeletedAt"] && !SGTranslationUnsignedInteger(state[@"allDeletedAt"])))
         return fail(error, @"Invalid deletion authority.");
     _metadata[@"deletedAt"] = [state[@"deletedAt"] mutableCopy] ?: [NSMutableDictionary dictionary];
     _rootDevice = root.st_dev;
@@ -313,12 +334,18 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
 - (NSNumber *)importAuthority:(NSError **)error {
     return [self prepare:error] ? _metadata[@"deleteVersion"] ?: @0 : nil;
 }
+- (BOOL)deleteAllSupersedesAuthority:(NSNumber *)authority {
+    return [_metadata[@"allDeletedAt"] unsignedLongLongValue] > authority.unsignedLongLongValue;
+}
 - (BOOL)permitsImport:(NSDictionary *)record authority:(NSNumber *)authority error:(NSError **)error {
     if (![self prepare:error]) return NO;
-    if (![authority isKindOfClass:NSNumber.class]) return fail(error, @"Import has no durable write authority.");
-    unsigned long long removed = [_metadata[@"deletedAt"][SGTranslationRecordIdentity(record)] unsignedLongLongValue];
-    removed = MAX(removed, [_metadata[@"allDeletedAt"] unsignedLongLongValue]);
-    return removed <= authority.unsignedLongLongValue;
+    if (!SGTranslationUnsignedInteger(authority)) return fail(error, @"Import has no durable write authority.");
+    if (![record isKindOfClass:NSDictionary.class] || !SGTranslationBoolean(record[@"recovery"]) ||
+        ([record[@"recovery"] boolValue] && !record[@"recoveryKey"])) return fail(error, @"Invalid translation descriptor.");
+    NSString *identity = SGTranslationRecordIdentity(record);
+    if (!identity) return fail(error, @"Invalid translation identity.");
+    unsigned long long removed = [_metadata[@"deletedAt"][identity] unsignedLongLongValue];
+    return removed <= authority.unsignedLongLongValue && ![self deleteAllSupersedesAuthority:authority];
 }
 - (NSData *)data:(NSURL *)url missing:(BOOL)missing error:(NSError **)error {
     struct stat st;
@@ -463,10 +490,14 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
     return value;
 }
 - (BOOL)installRecovery:(NSDictionary *)record grandfather:(BOOL)grandfather error:(NSError **)error {
-    if (![self prepare:error] || !SGTranslationEnvelopeValid(record)) return fail(error, @"Invalid recovery record.");
+    return [self installRecovery:record grandfather:grandfather allowed:nil error:error];
+}
+- (BOOL)installRecovery:(NSDictionary *)record grandfather:(BOOL)grandfather allowed:(BOOL (^)(void))allowed error:(NSError **)error {
+    if (![self prepare:error]) return NO;
+    if (!SGTranslationEnvelopeValid(record)) return fail(error, @"Invalid recovery record.");
     NSDictionary *copy = SGTranslationEnvelope(record[@"namespace"], record[@"key"], record[@"lines"], YES);
     NSURL *url = [[_root URLByAppendingPathComponent:@"TranslationRecovery"] URLByAppendingPathComponent:SGTranslationRecoveryKey(copy)];
-    return [self writeJSON:copy to:url grandfather:grandfather allowed:nil error:error];
+    return [self writeJSON:copy to:url grandfather:grandfather allowed:allowed error:error];
 }
 - (BOOL)save:(NSDictionary *)lines space:(NSString *)space key:(NSString *)key replace:(BOOL)replace
  preserveMissing:(BOOL)preserveMissing grandfather:(BOOL)grandfather allowed:(BOOL (^)(void))allowed error:(NSError **)error {
@@ -486,7 +517,7 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
     }
     if (!SGTranslationMapValid(merged, space)) return fail(error, @"Merged translation exceeds the record limit.");
     NSDictionary *recover = replace && !preserveMissing ? previous : conflicts;
-    if (recover.count && ![self installRecovery:SGTranslationEnvelope(space, key, recover, YES) grandfather:grandfather error:error]) return NO;
+    if (recover.count && ![self installRecovery:SGTranslationEnvelope(space, key, recover, YES) grandfather:grandfather allowed:allowed error:error]) return NO;
     NSURL *url = [[_root URLByAppendingPathComponent:space] URLByAppendingPathComponent:key];
     return [self writeJSON:merged to:url grandfather:grandfather allowed:allowed error:error];
 }
@@ -611,9 +642,10 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
         state[@"allSuppressed"] = @YES;
         state[@"allDeletedAt"] = version;
     } else for (NSDictionary *record in records) {
-        state[@"deletedAt"][SGTranslationRecordIdentity(record)] = version;
+        NSString *identity = SGTranslationRecordIdentity(record);
+        if (!identity) return fail(error, @"Invalid deletion identity.");
+        state[@"deletedAt"][identity] = version;
         if (!noMigration && ![record[@"recovery"] boolValue]) {
-            NSString *identity = [record[@"namespace"] stringByAppendingFormat:@"/%@", record[@"key"]];
             state[@"suppressed"][identity] = @YES;
             [state[@"receipts"] removeObjectForKey:identity];
             [state[@"receipts"] removeObjectForKey:[@"leftover/" stringByAppendingString:identity]];
@@ -637,8 +669,8 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
             if (!flushURL(base, error)) return NO;
         }
         [targets addObject:[_root URLByAppendingPathComponent:@"TranslationRecovery"]];
-        [targets addObject:[_root URLByAppendingPathComponent:@"TranslationImports"]];
         [targets addObject:[_root URLByAppendingPathComponent:@"TranslationState/import.json"]];
+        [targets addObject:[_root URLByAppendingPathComponent:@"TranslationImports"]];
     } else for (NSDictionary *record in records) {
         NSString *space = [record[@"recovery"] boolValue] ? @"TranslationRecovery" : record[@"namespace"];
         NSString *key = [record[@"recovery"] boolValue] ? record[@"recoveryKey"] ?: SGTranslationRecoveryKey(record) : record[@"key"];

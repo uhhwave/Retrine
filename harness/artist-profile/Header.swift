@@ -51,7 +51,7 @@ final class ElementContentView<Props>: UIView, UIContentView {
 @objc(ProfileStats)
 final class ProfileStats: NSObject {
     @objc(topArtistCells:uri:)
-    static func topArtistCells(_ frame: CGRect, uri: URL) -> [UICollectionViewCell] {
+    static func topArtistCells(_ makeCell: () -> UICollectionViewCell, uri: URL) -> [UICollectionViewCell] {
         let top = TopArtist(artist: .init(uri: uri))
         let configurations: [UIContentConfiguration] = [
             StatsConfiguration(props: StatsDetailsV2TopArtistElement.Props(topArtist: top)),
@@ -60,7 +60,7 @@ final class ProfileStats: NSObject {
                 socialTopArtist: .init(topArtist: top), isPlaceholder: false))
         ]
         return configurations.map {
-            let cell = UICollectionViewCell(frame: frame)
+            let cell = makeCell()
             cell.contentConfiguration = $0
             return cell
         }

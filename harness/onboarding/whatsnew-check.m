@@ -2,7 +2,10 @@
 #import <objc/runtime.h>
 #import "App/Onboarding/Onboarding.h"
 #import "Core/SGLocalize.h"
+#import "Core/SGPrefs.h"
 #import "../harness-wait.h"
+
+extern void SGShowLaunchOnboarding(void);
 
 // The caption in the order of the Language row's choices, which `-spotifyglass.language` picks from.
 static NSString *expectedCaption(void) {
@@ -16,7 +19,8 @@ static NSString *expectedCaption(void) {
              @"Запитання, допомога з установленням і новини про бета-версії",
              @"Pytania, pomoc w konfiguracji i nowości beta",
              @"Domande, aiuto per la configurazione e novità sulle beta",
-             @"提問、設定協助與測試版最新消息"][(NSUInteger)[NSUserDefaults.standardUserDefaults integerForKey:SGKeyLanguage] - 1];
+             @"提問、設定協助與測試版最新消息",
+             @"Fragen, Hilfe bei der Einrichtung und Beta-Neuigkeiten"][(NSUInteger)[NSUserDefaults.standardUserDefaults integerForKey:SGKeyLanguage] - 1];
 }
 
 static id onlyView(UIView *root, NSString *what, BOOL (^matches)(UIView *)) {
@@ -123,11 +127,16 @@ void CheckWhatsNew(UIWindow *window) {
         imp_implementationWithBlock(^(UIApplication *app, NSURL *url, NSDictionary *options, void (^completion)(BOOL)) {
             [opened addObject:url.absoluteString];
         }));
-    SGShowWhatsNew();
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    [store setObject:@"previous" forKey:SGKeyWhatsNewSeen];
+    SGSetEnabled(SGKeyOnboardingSeen, YES);
+    SGShowLaunchOnboarding();
+    HARNESS_CHECK([[store stringForKey:SGKeyWhatsNewSeen] isEqual:@"previous"]);
     HarnessWhen(@"the What's New sheet on screen", ^BOOL {
         UIViewController *sheet = host.presentedViewController;
         return sheet.viewIfLoaded.window && !sheet.isBeingPresented;
     }, ^{
+        HARNESS_CHECK([[store stringForKey:SGKeyWhatsNewSeen] isEqual:@(SG_VERSION)]);
         UIView *root = host.presentedViewController.view;
         checkSheet(root, YES);
         [linkButton(root, @"Discord") sendActionsForControlEvents:UIControlEventTouchUpInside];
@@ -135,8 +144,15 @@ void CheckWhatsNew(UIWindow *window) {
         HarnessWhen(@"both community links", ^BOOL { return opened.count == 2; }, ^{
             HARNESS_CHECK(([opened isEqual:@[@"https://discord.gg/mWHvvFhBrz", @"https://t.me/RetrineChat"]]));
             HARNESS_CHECK(SGWhatsNewShowing());
-            fputs("PASS What's New layout and community links\n", stderr);
-            exit(0);
+            [host dismissViewControllerAnimated:NO completion:^{
+                SGSetEnabled(SGKeyOnboardingSeen, NO);
+                [store removeObjectForKey:SGKeyWhatsNewSeen];
+                SGShowLaunchOnboarding();
+                HARNESS_CHECK([[store stringForKey:SGKeyWhatsNewSeen] isEqual:@(SG_VERSION)]);
+                HARNESS_CHECK([host.presentedViewController isKindOfClass:NSClassFromString(@"SGOnboardingController")]);
+                fputs("PASS What's New layout and community links\n", stderr);
+                exit(0);
+            }];
         });
     });
 }

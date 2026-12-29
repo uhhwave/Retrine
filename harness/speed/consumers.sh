@@ -27,3 +27,4 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -g -fsanitize=
     -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox -framework Accelerate -framework CoreML -framework MediaPlayer \
     -o "$out/check-sing"
 CFFIXED_USER_HOME="$out" "$out/check-sing"
+sh "$here/disposal.sh"

@@ -10,6 +10,12 @@ if [ -n "${OUT:-}" ]; then mkdir -p "$OUT"; else OUT=$(mktemp -d /tmp/home-podca
 APP=$OUT/HomePodcastsCheck.app
 mkdir -p "$APP/Contents/MacOS"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Home/HomeHeader.x" > "$OUT/HomeHeader.gen.m"
+sed -n -e '/^static const CGFloat kStripVerticalInset /,/^static const CGFloat kPillMinHeight /p' \
+    -e '/^static const CGFloat kTileMinHeight /,/^static const CGFloat kItemGap /p' \
+    -e '/^NSArray.*\*SGRHomeCustomShortcuts(void) {$/,/^}/p' \
+    -e '/^NSInteger SGRHomeStoredShortcutRows(void) {$/,/^}/p' \
+    -e '/^@interface SGRHomeShortcutsStripView : UIView$/,$p' \
+    "$SRC/Redesigned/Home/HomeShortcuts.m" > "$OUT/strip.inc"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \

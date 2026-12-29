@@ -22,12 +22,12 @@ extern BOOL SGKaraokeLookupEnded(NSString *trackID);
         if (!name) {
             NSString *reason;
             switch (error.code) {
-                case SGLyricsImportErrorTooLarge: reason = SGL(@"settings.locallyrics.error.toolarge", @"The lyrics are larger than 1 MB."); break;
-                case SGLyricsImportErrorStorage: reason = SGL(@"settings.locallyrics.error.storage", @"The lyrics could not be saved. The ones it had are unchanged."); break;
-                case SGLyricsImportErrorUnreadableFile: reason = SGL(@"settings.locallyrics.error.unreadablefile", @"The file could not be read."); break;
-                default: reason = SGL(@"settings.locallyrics.error.unreadable", @"The lyrics could not be read as text."); break;
+                case SGLyricsImportErrorTooLarge: reason = SGL(@"settings.locallyrics.error.toolarge", @"The file is over 1 MB, too large for lyrics. Pick a smaller one."); break;
+                case SGLyricsImportErrorStorage: reason = SGL(@"settings.locallyrics.error.storage", @"The file could not be saved. Free some space on this device and try again."); break;
+                case SGLyricsImportErrorUnreadableFile: reason = SGL(@"settings.locallyrics.error.unreadablefile", @"The file could not be read. Download it to this iPhone, then pick it again."); break;
+                default: reason = SGL(@"settings.locallyrics.error.unreadable", @"The file is not UTF-8 or UTF-16 text. Save it as UTF-8, then pick it again."); break;
             }
-            SGPresentInformation(SGTopController(), SGL(@"settings.locallyrics.error.importfailed", @"Could not import the file"), reason);
+            SGPresentInformation(SGTopController(), SGL(@"settings.locallyrics.error.importfailed", @"Could Not Import the File"), reason);
             return;
         }
         // The keeper refreshes automatic playback on import, but honors an explicit choice or pin.

@@ -184,6 +184,8 @@ static CGFloat height(float rms) {
     _title.font = SGPageFont(20, YES);
     _artist = [SGMarqueeLabel new];
     _artist.font = SGPageFont(15, NO);
+    _title.partner = _artist;
+    _artist.partner = _title;
     _state = [UILabel new];
     _state.font = SGTitleFont();
     // The song element reads them out.
@@ -523,7 +525,7 @@ static CGFloat height(float rms) {
 #pragma mark - what it does
 
 - (void)playTapped {
-    id<SPTPlayer> player = SGKaraokePlayer();
+    id<SPTPlayer> player = SGPlayer();
     SPTPlayerState *state = SGPlayerState();
     if (!player || !state) return;
     if (state.isPaused) [player resume:nil];
@@ -555,7 +557,7 @@ static CGFloat height(float rms) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.karaoke.state.alert.title", @"Karaoke") message:detail preferredStyle:UIAlertControllerStyleAlert];
     BOOL retries = SGSingCanRetry();
     if (retries) {
-        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.karaoke.state.action.tryagain", @"Try again") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.karaoke.state.action.tryagain", @"Try Again") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             SGSetSingOn(NO);
             SGSetSingOn(YES);
         }]];

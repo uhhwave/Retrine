@@ -9,6 +9,13 @@
 - (BOOL)play;
 @end
 
+// Starts `context`, the spotify: address of an album, an artist or a playlist, from its beginning. NO when the player is not
+// there yet or this Spotify has no such command; YES says the command was sent.
+BOOL SGPlayContext(NSString *context);
+// Plays one song by its spotify: address, as a context of that song alone: with Repeat on it plays over and over, and otherwise
+// what follows it is Spotify's to choose. NO as SGPlayContext.
+BOOL SGPlaySong(NSString *song);
+
 // Reading -position on a stale snapshot moves Speed and pitch's clock backwards.
 static inline double SGReportedSeconds(SPTPlayerState *state) {
     double since = state.isPaused || !state.isPlaying ? 0 : -state.timestamp.timeIntervalSinceNow * state.playbackSpeed;

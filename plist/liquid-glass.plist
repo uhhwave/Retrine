@@ -39,6 +39,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find nearby speakers and devices for Spotify Connect and Cast.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Listen briefly to identify a song playing nearby, only when you start Music Recognition.</string>
 	<!-- Spotify's own ATS policy (NSAllowsArbitraryLoads off, NSAllowsLocalNetworking on) is kept by
 	     scripts/merge-overlay.py, which merges this dictionary into it. Since iOS 17 ATS refuses HTTP
 	     to a bare IP address even with local networking on, and an IP or CIDR range belongs in

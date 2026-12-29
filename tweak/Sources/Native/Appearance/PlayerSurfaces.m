@@ -6,9 +6,9 @@
     NSHashTable<CALayer *> *_hidden;
     NSMapTable<UIView *, NSNumber *> *_alphas;
 }
-- (void)rememberColor:(CALayer *)layer {
+- (void)rememberColor:(CGColorRef)color forLayer:(CALayer *)layer {
     if (!_colors) _colors = [NSMapTable weakToStrongObjectsMapTable];
-    [_colors setObject:(__bridge id)layer.backgroundColor forKey:layer];
+    if (![_colors objectForKey:layer]) [_colors setObject:(__bridge id)color forKey:layer];
 }
 - (void)rememberVisible:(CALayer *)layer {
     if (!_hidden) _hidden = [NSHashTable weakObjectsHashTable];
@@ -28,11 +28,11 @@
 }
 @end
 
-void SGStripPlayerSurface(UIView *view, SGCardPaint *original) {
-    if ([view isKindOfClass:UIVisualEffectView.class] || SGClassNamed(view.class, @"SGRKaraoke")) return;
+void SGStripPlayerSurface(UIView *view, SGCardPaint *original, UIView *excluded) {
+    if (view == excluded || [view isKindOfClass:UIVisualEffectView.class] || SGClassNamed(view.class, @"SGRKaraoke")) return;
     CALayer *layer = view.layer;
     if (layer.backgroundColor && !SGKeepsColor(view)) {
-        [original rememberColor:layer];
+        [original rememberColor:layer.backgroundColor forLayer:layer];
         layer.backgroundColor = NULL;
     }
     if (view.alpha != 0 && !view.hidden && ([layer isKindOfClass:CAGradientLayer.class] || SGClassNamed(view.class, @"GradientView"))) {
@@ -46,5 +46,5 @@ void SGStripPlayerSurface(UIView *view, SGCardPaint *original) {
             sub.hidden = YES;
         }
     }
-    for (UIView *child in view.subviews) SGStripPlayerSurface(child, original);
+    for (UIView *child in view.subviews) SGStripPlayerSurface(child, original, excluded);
 }

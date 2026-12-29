@@ -111,8 +111,11 @@ static void addButton(UIViewController *unit) {
 %hook SPTPlayerTrack
 - (NSDictionary *)metadata {
     NSDictionary *metadata = %orig;
-    NSString *uri = SGURIString(self.URI);
-    if (!SGLocalFileIs(uri) || [@"true" isEqual:metadata[@"has_lyrics"]] || !SGImportedLRCLinkedTo(uri)) return metadata;
+    // A track keeps its URI, so whether it is a local file is kept on it.
+    static char kLocalKey;
+    NSNumber *local = objc_getAssociatedObject(self, &kLocalKey);
+    if (!local) objc_setAssociatedObject(self, &kLocalKey, local = @(SGLocalFileIs(SGURIString(self.URI))), OBJC_ASSOCIATION_RETAIN);
+    if (!local.boolValue || [@"true" isEqual:metadata[@"has_lyrics"]] || !SGImportedLRCLinkedTo(SGURIString(self.URI))) return metadata;
     NSMutableDictionary *linked = metadata ? [metadata mutableCopy] : [NSMutableDictionary dictionary];
     linked[@"has_lyrics"] = @"true";
     return linked;

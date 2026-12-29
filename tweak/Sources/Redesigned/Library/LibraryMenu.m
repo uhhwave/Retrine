@@ -32,7 +32,7 @@ static NSString *const kClearChipMarker = @"ClearChip";
 static char kChipsKey, kSortSeenKey, kViewSeenKey, kFailedKey, kFilterRestoredKey, kLayoutSyncedKey;
 // On the chips' collection: whether a filter of theirs could be cleared at the page's last look. On the list: the
 // identifier of the sort row's control to fire once the list is back at its top.
-static char kClearableKey, kPendingKey;
+static char kClearableKey, kPendingKey, kRestoringKey, kSyncQueuedKey;
 // On the header: the menu button.
 static char kButtonKey;
 
@@ -62,11 +62,6 @@ static UICollectionView *chipsIn(UIView *filters) {
     return [found isKindOfClass:UICollectionView.class] ? (UICollectionView *)found : nil;
 }
 
-static BOOL shown(UIView *view, UIView *root) {
-    for (UIView *up = view; up && up != root; up = up.superview) if (up.hidden || up.alpha < 0.01) return NO;
-    return YES;
-}
-
 // One of the sort row's controls while it is on the page, looked for afresh each time and never under a hidden view:
 // a cell the list has put away for reuse stays in it, hidden, its control no longer the row's.
 static UIView *liveIn(UIView *root, BOOL (^match)(UIView *)) {
@@ -85,13 +80,6 @@ static UIView *liveControl(UIView *root, NSString *identifier) {
     });
 }
 
-static UICollectionViewCell *clearChipIn(UICollectionView *chips) {
-    for (UICollectionViewCell *cell in chips.visibleCells) {
-        if ([NSStringFromClass(cell.class) containsString:kClearChipMarker] && shown(cell, chips)) return cell;
-    }
-    return nil;
-}
-
 // A chip drawn as chosen: its cell selected, or a control or element inside it that says so.
 static BOOL selectedChip(UICollectionViewCell *cell) {
     __block BOOL chosen = cell.selected;
@@ -100,6 +88,14 @@ static BOOL selectedChip(UICollectionViewCell *cell) {
         chosen = (view.accessibilityTraits & UIAccessibilityTraitSelected) || ([view isKindOfClass:UIControl.class] && ((UIControl *)view).selected);
     });
     return chosen;
+}
+
+static BOOL shown(UIView *view, UIView *root) {
+    for (UIView *up = view; up; up = up.superview) {
+        if (up == root) return YES;
+        if (up.hidden || up.alpha < 0.01) return NO;
+    }
+    return NO;
 }
 
 static void themeControl(UIView *control, BOOL chip, BOOL selected) {
@@ -158,6 +154,83 @@ static void liveControls(UIView *root, UIView *__strong *sort, UIView *__strong 
     });
 }
 
+@interface SGRLibrarySortControls : NSObject
+@property (nonatomic, weak) UIView *sort, *toggle;
+@property (nonatomic, copy) NSIndexPath *path;
+@property (nonatomic, strong) NSMapTable<UIView *, NSHashTable<CALayer *> *> *misses;
+@end
+@implementation SGRLibrarySortControls
+@end
+
+static void discoverSortControls(SGRLibrarySortControls *cache, UIView *root, UIView *list,
+                                 UIView *__strong *sort, UIView *__strong *toggle) {
+    if (!cache.misses) cache.misses = NSMapTable.weakToStrongObjectsMapTable;
+    for (UIView *row in root == list ? list.subviews : @[root]) {
+        if (row.hidden || row.alpha < 0.01) {
+            [cache.misses removeObjectForKey:row];
+            continue;
+        }
+        // A cell can populate its content after the list has already laid out an empty row.
+        UIView *content = [row isKindOfClass:UICollectionViewCell.class] ? ((UICollectionViewCell *)row).contentView : row;
+        NSArray<CALayer *> *children = content.layer.sublayers;
+        NSHashTable<CALayer *> *previous = [cache.misses objectForKey:row];
+        if (previous && ![row.accessibilityIdentifier isEqual:kSortID] && ![row.accessibilityIdentifier isEqual:kViewID]) {
+            NSUInteger visible = 0;
+            BOOL changed = NO;
+            for (CALayer *layer in children) {
+                if (layer.hidden || layer.opacity < 0.01) continue;
+                if (![previous containsObject:layer]) { changed = YES; break; }
+                visible++;
+            }
+            if (!changed && visible == previous.count) continue;
+        }
+        liveControls(row, sort, toggle);
+        if ((*sort && [*sort isDescendantOfView:row]) || (*toggle && [*toggle isDescendantOfView:row])) {
+            [cache.misses removeObjectForKey:row];
+            if (*sort && *toggle) break;
+        } else {
+            NSHashTable<CALayer *> *snapshot = NSHashTable.weakObjectsHashTable;
+            for (CALayer *layer in children)
+                if (!layer.hidden && layer.opacity >= 0.01) [snapshot addObject:layer];
+            [cache.misses setObject:snapshot forKey:row];
+        }
+    }
+}
+
+static void themeSortRow(UIView *list) {
+    static char cacheKey;
+    SGRLibrarySortControls *cache = objc_getAssociatedObject(list, &cacheKey);
+    UIView *sort = cache.sort, *toggle = cache.toggle;
+    if (![sort.accessibilityIdentifier isEqual:kSortID] || !shown(sort, list) ||
+        ![toggle.accessibilityIdentifier isEqual:kViewID] || !shown(toggle, list)) {
+        UICollectionView *collection = [list isKindOfClass:UICollectionView.class] ? (id)list : nil;
+        UIView *root = list;
+        if (collection.dataSource && collection.contentOffset.y > -collection.adjustedContentInset.top) {
+            NSIndexPath *path = cache.path ?: [NSIndexPath indexPathForItem:0 inSection:0];
+            if (![collection.indexPathsForVisibleItems containsObject:path]) return;
+            if (cache.path) root = [collection cellForItemAtIndexPath:path];
+        }
+        if (!root) return;
+        if (!cache) {
+            cache = [SGRLibrarySortControls new];
+            objc_setAssociatedObject(list, &cacheKey, cache, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        sort = toggle = nil;
+        discoverSortControls(cache, root, list, &sort, &toggle);
+        if (!sort && !toggle) return;
+        cache.sort = sort;
+        cache.toggle = toggle;
+        cache.path = nil;
+        for (UIView *up = sort ?: toggle; up && up != list; up = up.superview) {
+            if (![up isKindOfClass:UICollectionViewCell.class]) continue;
+            cache.path = [collection indexPathForCell:(id)up];
+            break;
+        }
+    }
+    themeControl(sort, NO, NO);
+    themeControl(toggle, NO, NO);
+}
+
 void SGRLibraryThemeList(UIView *list) {
     if (!SGRThemeStyle || !list.window) return;
     UIColor *canvas = SGRThemeForPage(@"library").canvas;
@@ -167,10 +240,7 @@ void SGRLibraryThemeList(UIView *list) {
         for (UIView *v = list.superview; v != page.superview; v = v.superview)
             SGRThemeStyle(v, nil, canvas);
     }
-    UIView *sort = nil, *toggle = nil;
-    liveControls(list, &sort, &toggle);
-    themeControl(sort, NO, NO);
-    themeControl(toggle, NO, NO);
+    themeSortRow(list);
 }
 
 static BOOL filterOn(UICollectionView *chips) {
@@ -183,6 +253,13 @@ static BOOL filterOn(UICollectionView *chips) {
 
 static NSString *shownText(UIView *root);
 static NSString *readOut(UIView *chip);
+
+static UICollectionViewCell *clearChipIn(UICollectionView *chips) {
+    for (UICollectionViewCell *cell in chips.visibleCells) {
+        if ([NSStringFromClass(cell.class) containsString:kClearChipMarker] && shown(cell, chips)) return cell;
+    }
+    return nil;
+}
 
 static NSString *activeFilterTitle(UICollectionView *chips) {
     for (UICollectionViewCell *cell in chips.visibleCells) {
@@ -220,8 +297,11 @@ void SGRLibraryRestoreSavedFilter(UIView *page, UIView *filters) {
         return;
     }
     NSString *saved = SGRLibraryNormalizedFilterTitle([NSUserDefaults.standardUserDefaults stringForKey:SGRKeyLibrarySavedFilter]);
-    objc_setAssociatedObject(page, &kFilterRestoredKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (!saved.length) return;
+    if (!saved.length) {
+        objc_setAssociatedObject(page, &kFilterRestoredKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if (objc_getAssociatedObject(page, &kRestoringKey)) return;
     for (UICollectionViewCell *cell in chips.visibleCells) {
         if ([NSStringFromClass(cell.class) containsString:kClearChipMarker]) continue;
         NSString *candidate = shownText(cell) ?: readOut(cell);
@@ -229,12 +309,28 @@ void SGRLibraryRestoreSavedFilter(UIView *page, UIView *filters) {
         NSIndexPath *path = [chips indexPathForCell:cell];
         id<UICollectionViewDelegate> delegate = chips.delegate;
         if (!path || ![delegate respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)]) return;
+        NSObject *request = [NSObject new];
+        objc_setAssociatedObject(page, &kRestoringKey, request, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        __weak UIView *weakPage = page;
         __weak UICollectionView *weakChips = chips;
+        __weak id<UICollectionViewDelegate> weakDelegate = delegate;
         dispatch_async(dispatch_get_main_queue(), ^{
+            UIView *owner = weakPage;
+            if (objc_getAssociatedObject(owner, &kRestoringKey) != request) return;
+            objc_setAssociatedObject(owner, &kRestoringKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             UICollectionView *live = weakChips;
             id<UICollectionViewDelegate> liveDelegate = live.delegate;
-            if (!live || ![liveDelegate respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)]) return;
+            if (!owner.window || !live || live != chipsIn(filtersOf(owner)) || !liveDelegate || liveDelegate != weakDelegate ||
+                !SGRLibraryKeepFilter() || objc_getAssociatedObject(owner, &kFilterRestoredKey) || filterOn(live) ||
+                !SGRLibraryFilterMatches(saved, [NSUserDefaults.standardUserDefaults stringForKey:SGRKeyLibrarySavedFilter])) return;
             if (path.section >= live.numberOfSections || path.item >= [live numberOfItemsInSection:path.section]) return;
+            UICollectionViewCell *current = [live cellForItemAtIndexPath:path];
+            if (!current || ![live.indexPathsForVisibleItems containsObject:path] ||
+                !SGRLibraryFilterMatches(saved, shownText(current) ?: readOut(current))) {
+                SGRLibraryRestoreSavedFilter(owner, filtersOf(owner));
+                return;
+            }
+            objc_setAssociatedObject(owner, &kFilterRestoredKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [liveDelegate collectionView:live didSelectItemAtIndexPath:path];
         });
         return;
@@ -242,6 +338,7 @@ void SGRLibraryRestoreSavedFilter(UIView *page, UIView *filters) {
 }
 
 void SGRLibraryResetSavedFilterRestore(UIView *page) {
+    if (page) objc_setAssociatedObject(page, &kRestoringKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (page) objc_setAssociatedObject(page, &kFilterRestoredKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
@@ -355,17 +452,33 @@ static BOOL atTop(UIScrollView *list) {
     return list.contentOffset.y <= -list.adjustedContentInset.top + 0.5;
 }
 
+static void activateRow(UIView *page, UIView *control, NSString *identifier) {
+    if (![identifier isEqual:kViewID] || !SGRLibraryLayoutValid([NSUserDefaults.standardUserDefaults objectForKey:SGRKeyLibraryLayout])) {
+        SGRActivate(control);
+        return;
+    }
+    BOOL grid = SGRLibraryLayoutIsGrid(SGRLibraryLayoutStored());
+    SGRLibraryView target = grid ? SGRLibraryViewGrid : SGRLibraryViewList;
+    UIView *sort = liveControl(page, kSortID);
+    if (currentView(page, sort) != target) {
+        if (!SGRActivate(control)) return;
+        if (currentView(page, sort) != target) return;
+    }
+    objc_setAssociatedObject(page, &kLayoutSyncedKey, @(grid), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 // Fires the sort row's control `identifier`: in place while the row is on screen. The list reuses the row away once
 // it scrolls out of sight, so a row not on screen is brought back the way the user would bring it back: the list
 // scrolls to its top, in sight, and stays there, and the control fires once it is (SGRLibraryCollectionLaidOut), so
 // Spotify's sheet or its new view opens over the row it came from.
 static void fireRow(UIView *page, NSString *identifier) {
+    UIScrollView *list = SGRLibraryListIn(page);
+    if (list) objc_setAssociatedObject(list, &kPendingKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
     UIView *control = liveControl(page, identifier);
     if (control) {
-        SGRActivate(control);
+        activateRow(page, control, identifier);
         return;
     }
-    UIScrollView *list = SGRLibraryListIn(page);
     if (!list || atTop(list)) {
         giveUp(page, identifier);
         return;
@@ -385,16 +498,19 @@ static void firePending(UICollectionView *list) {
         return;
     }
     if (!atTop(list)) return;
-    objc_setAssociatedObject(list, &kPendingKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
     UIView *page = SGRLibraryPageAbove(list);
-    UIView *control = page ? liveControl(page, identifier) : nil;
-    if (!control) {
-        if (page) giveUp(page, identifier);
-        return;
-    }
+    objc_setAssociatedObject(list, &kPendingKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    if (!page) return;
     // Out of the list's pass: what the control does (a sheet, the list reloaded in its other view) is not done in
     // the middle of laying the list out.
-    dispatch_async(dispatch_get_main_queue(), ^{ SGRActivate(control); });
+    __weak UICollectionView *weakList = list;
+    __weak UIView *weakPage = page;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UICollectionView *live = weakList;
+        UIView *owner = weakPage;
+        if (!owner.window || !live || live.isTracking || !atTop(live) || SGRLibraryPageAbove(live) != owner) return;
+        fireRow(owner, identifier);
+    });
 }
 
 void SGRLibraryCollectionLaidOut(UICollectionView *view) {
@@ -450,18 +566,32 @@ void SGRLibrarySyncLayoutToggleIfNeeded(UIView *page) {
     BOOL wantGrid = SGRLibraryLayoutIsGrid(SGRLibraryLayoutFromObject(storedObj));
     NSNumber *synced = objc_getAssociatedObject(page, &kLayoutSyncedKey);
     if (synced && synced.boolValue == wantGrid) return;
+    UIScrollView *list = SGRLibraryListIn(page);
+    if (list.tracking || list.decelerating || objc_getAssociatedObject(list, &kPendingKey) ||
+        objc_getAssociatedObject(page, &kSyncQueuedKey)) return;
     UIView *sort = nil, *toggle = nil;
     liveControls(page, &sort, &toggle);
     if (!toggle) return;
     SGRLibraryView view = currentView(page, sort);
     if (view == SGRLibraryViewUnknown) return;
-    objc_setAssociatedObject(page, &kLayoutSyncedKey, @(wantGrid), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     BOOL isGrid = view == SGRLibraryViewGrid;
-    if (wantGrid == isGrid) return;
+    if (wantGrid == isGrid) {
+        objc_setAssociatedObject(page, &kLayoutSyncedKey, @(wantGrid), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    objc_setAssociatedObject(page, &kLayoutSyncedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(page, &kSyncQueuedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     __weak UIView *weakPage = page;
     dispatch_async(dispatch_get_main_queue(), ^{
         UIView *owner = weakPage;
-        if (owner) fireRow(owner, kViewID);
+        if (!owner) return;
+        objc_setAssociatedObject(owner, &kSyncQueuedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIScrollView *live = SGRLibraryListIn(owner);
+        id current = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeyLibraryLayout];
+        if (!owner.window || live.tracking || live.decelerating || objc_getAssociatedObject(live, &kPendingKey) ||
+            !SGRLibraryLayoutValid(current) || wantGrid != SGRLibraryLayoutIsGrid(SGRLibraryLayoutFromObject(current))) return;
+        UIView *button = liveControl(owner, kViewID);
+        if (button) activateRow(owner, button, kViewID);
     });
 }
 
@@ -539,7 +669,7 @@ NSArray<UIMenuElement *> *SGRLibraryMenuElements(UIView *page) {
                                                      handler:^(UIAction *a) {
                     if (current) return;
                     UIView *owner = weakPage;
-                    if (owner) objc_setAssociatedObject(owner, &kLayoutSyncedKey, @(SGRLibraryLayoutIsGrid(option)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    if (owner) objc_setAssociatedObject(owner, &kLayoutSyncedKey, needsToggle ? nil : @(currentlyGrid), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                     SGSetInt(SGRKeyLibraryLayout, option);
                     [NSNotificationCenter.defaultCenter postNotificationName:SGRLibraryLayoutDidChangeNotification object:nil];
                     if (owner && needsToggle) fireRow(owner, kViewID);

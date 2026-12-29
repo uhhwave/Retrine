@@ -7,9 +7,9 @@
 // Main thread, except where a function says otherwise.
 #import <Foundation/Foundation.h>
 
-// Posted on the main thread when a download moves on, ends, or a family is removed, and when the imported
-// family (Fonts.h) becomes registered (identifier @"custom"). userInfo: @"identifier".
+// Main thread, userInfo: @"identifier". Installation and registration changes include imported fonts (Fonts.h).
 #define SGFontLibraryChangedNotification @"SGFontLibraryChangedNotification"
+#define SGFontLibraryProgressNotification @"SGFontLibraryProgressNotification"
 
 @interface SGLibraryFont : NSObject
 @property (nonatomic, readonly, copy) NSString *identifier;   // Google Fonts' folder name: "nanumgothic"
@@ -28,7 +28,7 @@ SGLibraryFont *SGFontLibraryFont(NSString *identifier);
 void SGFontPinLaunchFiles(NSArray<NSString *> *customFiles, NSString *libraryIdentifier);
 BOOL SGFontLaunchFile(NSString *leaf);
 
-// Every file of the family is in its folder at its catalog size.
+// Cached after first inspection; registration and file changes refresh the family's catalog-size check.
 BOOL SGFontLibraryInstalled(NSString *identifier);
 // Registers the installed family's files with Core Text for this process and answers the family name the files
 // carry, or nil when the family is not installed or Core Text takes none of it. Calling it again is harmless.
@@ -47,10 +47,10 @@ void SGFontLibraryRegisterAsync(NSString *identifier, void (^done)(NSString *fam
 void SGFontLibraryRegisterInstalled(void);
 
 // One family downloads at a time. While it does, SGFontLibraryDownloading names it and SGFontLibraryProgress
-// reads 0...1; the notification above is posted as it moves on (at most every tenth of a second) and once
-// when it ends. `done` runs once on the main queue: nil when every file arrived and checked out, an empty string
-// when it was cancelled, else why not, in the person's language. Nothing is kept from a download that fails or is
-// cancelled. Starting one while another runs answers at once with why not.
+// reads 0...1; progress is posted at start, as it moves on (at most every tenth of a second), and on failure
+// or cancellation. Success posts a library change. `done` runs once on the main queue: nil when every file
+// arrived and checked out, an empty string when it was cancelled, else why not, in the person's language.
+// Nothing is kept from a failed or cancelled download. Starting one while another runs answers at once with why not.
 NSString *SGFontLibraryDownloading(void);
 double SGFontLibraryProgress(void);
 void SGFontLibraryDownload(NSString *identifier, void (^done)(NSString *error));

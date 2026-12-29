@@ -66,14 +66,17 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
     SGPrefsChanged();
     selectChip(following, NO);
     feed = @[@[@"shortcuts"], @[@"shelf", @[@"", @"First"]], @[@"shelf", @[@"More like", @"Artist"]]];
+    UICollectionViewCompositionalLayoutConfiguration *configuration = [UICollectionViewCompositionalLayoutConfiguration new];
+    if (focus) configuration.interSectionSpacing = 24;
     UICollectionViewLayout *layout = [[UICollectionViewCompositionalLayout alloc]
         initWithSectionProvider:^NSCollectionLayoutSection *(NSInteger section, id<NSCollectionLayoutEnvironment> env) {
             NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1]
                 heightDimension:[NSCollectionLayoutDimension estimatedDimension:84]];
             return [NSCollectionLayoutSection sectionWithGroup:[NSCollectionLayoutGroup verticalGroupWithLayoutSize:size
                 subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]]];
-        }];
+        } configuration:configuration];
     UICollectionView *list = addFeed(home, layout);
+    if (focus) list.frame = CGRectMake(0, 0, 390, 650);
     list.traitOverrides.displayScale = 2;
     list.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryAccessibilityLarge;
     list.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
@@ -83,18 +86,23 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
     FixtureTopCard *cards = [FixtureTopCard new];
     UICollectionViewDiffableDataSource *source = [[UICollectionViewDiffableDataSource alloc] initWithCollectionView:list
         cellProvider:^UICollectionViewCell *(UICollectionView *collection, NSIndexPath *path, id item) {
-            UICollectionViewCell *cell = [collection dequeueReusableCellWithReuseIdentifier:@"shelf" forIndexPath:path];
+            _TtC12Element_List18CollectionViewCell *cell = (id)[collection dequeueReusableCellWithReuseIdentifier:@"shelf" forIndexPath:path];
             [cell.contentView.subviews.firstObject removeFromSuperview];
             UIView *element = [[FixtureHome_EvoPageImpl13HomeStructure alloc] initWithFrame:CGRectMake(0, 0, 320, 84)];
             [cell.contentView addSubview:element];
             Class cls = path.section ? _TtC16Home_CarouselKit29TouchCancellingCollectionView.class : UICollectionView.class;
-            BOOL carousel = path.section == 1 && feed.count > 3;
+            BOOL recents = focus && [feed[path.section][0] isEqual:@"recents"];
+            BOOL carousel = recents || (path.section == 1 && (focus ? feed.count == 3 : feed.count > 3));
+            cell.naturalHeight = focus && carousel ? 244 : 84;
+            if (focus && carousel) element.frame = CGRectMake(0, 0, 390, 244);
             UICollectionViewLayout *inner = carousel ? [[UICollectionViewCompositionalLayout alloc]
                 initWithSectionProvider:^NSCollectionLayoutSection *(NSInteger section, id<NSCollectionLayoutEnvironment> env) {
-                    NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension absoluteDimension:100]
-                        heightDimension:[NSCollectionLayoutDimension absoluteDimension:84]];
-                    return [NSCollectionLayoutSection sectionWithGroup:[NSCollectionLayoutGroup horizontalGroupWithLayoutSize:size
+                    NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension absoluteDimension:focus ? 98 : 100]
+                        heightDimension:[NSCollectionLayoutDimension absoluteDimension:focus ? 144 : 84]];
+                    NSCollectionLayoutSection *row = [NSCollectionLayoutSection sectionWithGroup:[NSCollectionLayoutGroup horizontalGroupWithLayoutSize:size
                         subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]]];
+                    if (focus) row.contentInsets = NSDirectionalEdgeInsetsMake(39, 0, recents ? 0 : 17, 0);
+                    return row;
                 }] : [UICollectionViewFlowLayout new];
             UICollectionView *shelf = [[cls alloc] initWithFrame:element.bounds collectionViewLayout:inner];
             shelf.backgroundColor = UIColor.blackColor;
@@ -197,6 +205,7 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
             return [options().menu.children.firstObject.title isEqual:@"Use Spotify’s order"];
         });
         HARNESS_CHECK([SGRHomeTopPicksFrom() isEqual:@"First"]);
+        HARNESS_CHECK([layout layoutAttributesForItemAtIndexPath:slot(1)].size.height == 233);
         UIAction *hideShelf = (UIAction *)options().menu.children.lastObject;
         HARNESS_CHECK([hideShelf.title isEqual:@"Hide shelf"]);
         [hideShelf performWithSender:menu target:nil];
@@ -211,6 +220,26 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
         HARNESS_CHECK([restoreShelf.title isEqual:@"First"]);
         [restoreShelf performWithSender:list target:nil];
         expectTop(1);
+        SGRHomePinShelf(list, @"First");
+        selectChip(music, YES);
+        feed = @[@[@"shortcuts"], @[@"musicPreview", @[@"", @"Preview"]], @[@"recents", @[@"", @"First"]],
+                 @[@"musicPreview", @[@"", @"Second"]], @[@"musicPreview", @[@"", @"Third"]], feed[2]];
+        apply(10);
+        waitFor(@"Music pinned Recents fits its cards and collapsed previews take no space", ^BOOL{
+            [list layoutIfNeeded];
+            return [layout layoutAttributesForItemAtIndexPath:slot(1)].size.height == 0 &&
+                [layout layoutAttributesForItemAtIndexPath:slot(2)].size.height == 233 &&
+                [layout layoutAttributesForItemAtIndexPath:slot(3)].size.height == 0 &&
+                [layout layoutAttributesForItemAtIndexPath:slot(4)].size.height == 0 &&
+                layout.collectionViewContentSize.height == 449;
+        });
+        CGRect pinned = [layout layoutAttributesForItemAtIndexPath:slot(2)].frame;
+        CGRect grid = [layout layoutAttributesForItemAtIndexPath:slot(0)].frame;
+        CGRect next = [layout layoutAttributesForItemAtIndexPath:slot(5)].frame;
+        HARNESS_CHECK(CGRectGetMinY(grid) - CGRectGetMaxY(pinned) == 24);
+        // The swap lifts both blocks 2pt and leaves the following section in place.
+        HARNESS_CHECK(CGRectGetMinY(next) - CGRectGetMaxY(grid) == 26);
+        HARNESS_CHECK(CGRectGetMaxY(next) == 449);
         return;
     }
     UIView *button = headingButton(list, 2);

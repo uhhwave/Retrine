@@ -18,6 +18,7 @@
 #import <CoreText/CoreText.h>
 #import <CoreText/SFNTLayoutTypes.h>
 #import <UIKit/UIKit.h>
+#import "Core/SGViewTree.h"
 #import "Redesigned/Kit/SGRRefinements.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRRestyle.h"
@@ -46,6 +47,7 @@ const NSTimeInterval SGRCrossfade = 0.35;
 const CGFloat SGRRadiusArtwork = 12;
 UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
 UIColor *SGRSecondary(void) { return [UIColor colorWithWhite:1 alpha:0.65]; }
+UIColor *SGRTertiary(void) { return [UIColor colorWithWhite:1 alpha:0.4]; }
 // The redesign's own green, in place of Spotify's.
 UIColor *SGRAccent(void) { return [UIColor colorWithRed:0x37 / 255.0 green:0xF2 / 255.0 blue:0 alpha:1]; }
 UIFont *SGMonospacedDigitsFont(UIFont *font) { return [UIFont monospacedDigitSystemFontOfSize:font.pointSize weight:UIFontWeightRegular]; }
@@ -57,6 +59,9 @@ UIFont *SGMonospacedDigitsFont(UIFont *font) { return [UIFont monospacedDigitSys
 
 @interface _TtC10DJModeImpl32DJMInformationUnitViewController : UIViewController @end
 @implementation _TtC10DJModeImpl32DJMInformationUnitViewController @end
+
+@interface FixtureStateMicroInteractionView : UIView @end
+@implementation FixtureStateMicroInteractionView @end
 
 static CFTimeInterval digitTime = 1000;
 static char savedIcon, plusIcon;
@@ -422,11 +427,26 @@ static void checkAddMapping(void) {
         CHECK(got == cases[i].want, @"add glyph %@: got %ld, want %ld", cases[i].what, (long)got, (long)cases[i].want);
     }
 
-    // What the launch read (SGRPlainCheck.x), the settings being the launch arguments of the mode.
+    // What the launch read (SGRPlainCheck.x), the settings being the launch arguments of the mode. Mutate both stored
+    // keys in memory before the first call here to prove %ctor already snapshotted them at launch.
     NSDictionary<NSString *, NSNumber *> *chosen = @{@"both": @(star), @"plain": @(off), @"dot": @(off), @"off": @(off), @"heart": @(heart), @"native-rows": @(heart), @"spotify": @(native), @"saved-heart": @(native)};
+    NSDictionary<NSString *, NSNumber *> *chosenMark = @{@"both": @(plain), @"plain": @(plain), @"dot": @(dot), @"off": @(plain), @"heart": @(dot), @"native-rows": @(spotify), @"spotify": @(plain), @"saved-heart": @(SGRSavedMarkHeart)};
     SGRPlayerAddStyle want = chosen[sg_mode].integerValue;
+    SGRSavedMark wantMark = chosenMark[sg_mode].integerValue;
+    SGRPlayerAddStyle mutatedStyle = want == star ? off : star;
+    SGRSavedMark mutatedMark = wantMark == dot ? SGRSavedMarkHeart : dot;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSDictionary *launchArgs = [defaults volatileDomainForName:NSArgumentDomain];
+    NSMutableDictionary *mutatedArgs = [launchArgs mutableCopy] ?: [NSMutableDictionary dictionary];
+    mutatedArgs[SGRKeyPlayerAddStyle] = @(mutatedStyle);
+    mutatedArgs[SGRKeySavedMark] = @(mutatedMark);
+    [defaults setVolatileDomain:mutatedArgs forName:NSArgumentDomain];
+    CHECK(SGInt(SGRKeyPlayerAddStyle, -1) == mutatedStyle && SGInt(SGRKeySavedMark, -1) == mutatedMark,
+          @"post-launch preference mutation did not take effect in defaults");
     CHECK(SGRPlayerAddStyleChosen() == want, @"the launch's add style: got %ld, want %ld", (long)SGRPlayerAddStyleChosen(), (long)want);
+    CHECK(SGRSavedMarkChosen() == wantMark, @"the launch's saved mark: got %ld, want %ld", (long)SGRSavedMarkChosen(), (long)wantMark);
     CHECK(SGRStarAddOn() == (want != off), @"the add button beside the title is %@ with style %ld", SGRStarAddOn() ? @"kept" : @"put away", (long)want);
+    [defaults setVolatileDomain:launchArgs ?: @{} forName:NSArgumentDomain];
 }
 
 // Spotify's add button: a UIButton whose Lottie animation sits in a child view.
@@ -602,6 +622,26 @@ static void checkAddButtons(UIWindow *window) {
     [rowButton addSubview:newState];
     expectShown(rowButton, replacement, YES, mark, @"a reused row with a new state view");
     CHECK(rowAnimation.superview == oldState, @"reuse fixture lost the detached state view");
+    [newState removeFromSuperview];
+    UIView *still = [[FixtureStateMicroInteractionView alloc] initWithFrame:rowButton.bounds];
+    [rowButton addSubview:still];
+    expectShown(rowButton, still, YES, mark, @"saved row without a mounted Lottie view");
+    rowButton.accessibilityIdentifier = @"Components.UI.AddToButton.saved";
+    expectShown(rowButton, still, NO, rowPlus, @"reused suffixed row unsaved");
+    expectShown(rowButton, still, YES, mark, @"reused suffixed row saved");
+    if (savedHeart) {
+        UIButton *undo = [UIButton buttonWithType:UIButtonTypeCustom];
+        undo.frame = rowButton.frame;
+        undo.accessibilityIdentifier = @"Components.UI.CurateUndoButton";
+        [undo setImage:[UIImage systemImageNamed:@"checkmark.circle.fill"] forState:UIControlStateNormal];
+        [row addSubview:undo];
+        [undo layoutIfNeeded];
+        UIImageView *heart = (id)SGFirstView(undo, ^BOOL(UIView *v) {
+            return [v.accessibilityIdentifier isEqual:SGRPlainCheckIdentifier];
+        });
+        CHECK(undo.imageView.alpha == 0 && heart.alpha == 1 && [heart.image.description containsString:@"heart.fill"],
+              @"saved undo button shows the native tick instead of Heart");
+    }
     [unit.view removeFromSuperview];
     [row removeFromSuperview];
 }
@@ -669,6 +709,7 @@ static void checkCurationButton(UIWindow *window) {
 }
 
 static void run(UIWindow *window) {
+    window.traitOverrides.displayScale = 2;
     checkDigitRules();
     // Hold the concrete weak-table method only for this check. After detachment
     // alpha/hidden must not even snapshot an empty subscriber list.

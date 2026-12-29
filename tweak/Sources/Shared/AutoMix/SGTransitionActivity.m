@@ -25,11 +25,6 @@ NSNotificationName const SGAutoMixActivityDidChangeNotification = @"SGAutoMixAct
 }
 @end
 
-static BOOL matches(SPTPlayerTrack *track, NSString *uri, NSString *uid) {
-    if (!uri || ![track isKindOfClass:NSClassFromString(@"SPTPlayerTrack")] || ![SGURIString(track.URI) isEqual:uri]) return NO;
-    return !uid || ([track respondsToSelector:@selector(UID)] && [track.UID isEqual:uid]);
-}
-
 static BOOL canPlay(SPTPlayerState *state) {
     return SGPlayerPlaybackIsLocal() && state.isPlaying && !state.isPaused && !state.isLoading &&
         !([state respondsToSelector:@selector(isBuffering)] && state.isBuffering) &&
@@ -162,7 +157,7 @@ static BOOL usablePlan(SGTransitionFacts *plan) {
 
 - (void)arrive:(SPTPlayerState *)state {
     SGTransitionFacts *plan = _upcoming;
-    if (!plan || !matches(state.track, plan.toURI, plan.toUID) ||
+    if (!plan || !SGTransitionMatches(state.track, plan.toURI, plan.toUID) ||
         ![SGURIString(state.contextURI) isEqual:SGURIString(_report.contextURI)] ||
         !state.timestamp || !_report.timestamp) return;
     double elapsed = [state.timestamp timeIntervalSinceDate:_report.timestamp];
@@ -190,8 +185,8 @@ static BOOL usablePlan(SGTransitionFacts *plan) {
     SGTransitionFacts *plan = SGAutoMixCurrentTransition();
     SGTransitionSettings settings;
     if (plan && SGTransitionSettingsRead(&settings) && !settings.automix && !settings.crossfade) plan = nil;
-    _upcoming = usablePlan(plan) && matches(_report.track, plan.fromURI, plan.fromUID) && [_report.future isKindOfClass:NSArray.class] &&
-        matches(_report.future.firstObject, plan.toURI, plan.toUID) ? plan : nil;
+    _upcoming = usablePlan(plan) && SGTransitionMatches(_report.track, plan.fromURI, plan.fromUID) &&
+        SGTransitionMatches(SGTransitionNext(_report), plan.toURI, plan.toUID) ? plan : nil;
     [self evaluate];
 }
 
@@ -209,8 +204,7 @@ static BOOL usablePlan(SGTransitionFacts *plan) {
     }
     SGTransitionObserveActivityClock(state);
     if (_interrupted) {
-        NSString *uid = [_interrupted respondsToSelector:@selector(UID)] ? _interrupted.UID : nil;
-        if (matches(state.track, SGURIString(_interrupted.URI), uid)) {
+        if (SGTransitionMatches(state.track, SGURIString(_interrupted.URI), SGTrackUID(_interrupted))) {
             uint64_t command = _command;
             SGAutoMixRefreshTransition();
             if (!_enabled || _inactive || !_interrupted || state != SGPlayerState() || !canPlay(state)) return;
@@ -220,9 +214,9 @@ static BOOL usablePlan(SGTransitionFacts *plan) {
         }
         _interrupted = nil;
     }
-    if (_incoming && (!matches(state.track, _incoming.toURI, _incoming.toUID) ||
+    if (_incoming && (!SGTransitionMatches(state.track, _incoming.toURI, _incoming.toUID) ||
         ![SGURIString(state.contextURI) isEqual:SGURIString(_report.contextURI)])) _incoming = nil;
-    if (_upcoming && !matches(state.track, _upcoming.fromURI, _upcoming.fromUID)) [self arrive:state];
+    if (_upcoming && !SGTransitionMatches(state.track, _upcoming.fromURI, _upcoming.fromUID)) [self arrive:state];
     _report = state;
     [self factsChanged];
 }

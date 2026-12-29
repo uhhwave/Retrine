@@ -165,6 +165,18 @@ static NSArray *nextRequest(SPTPlayerState *state) {
     });
 }
 
+- (void)rearmFirstSound {
+    uint64_t life = 0;
+    if ([self observeSource:&life] == SGPlayerSourceStateSounding)
+        [self scheduleFirstSoundReconcile:life epoch:SGPlayerSourceEpoch()];
+}
+
+- (void)deactivateAtEpoch:(uint64_t)epoch {
+    _eligible = NO;
+    _epoch = epoch;
+    [self stopReconcileTimer];
+}
+
 - (void)armRetryTimerForDelay:(double)delay authorizedLife:(uint64_t)life authorizedEpoch:(uint64_t)authEpoch {
     if (_retryTimer) return;
     double interval = fmax(0.0, delay);
@@ -272,15 +284,9 @@ static NSArray *nextRequest(SPTPlayerState *state) {
             || curLife != authorizedLife
             || epoch != authorizedEpoch) {
             [self reset:NO];
-            _eligible = NO;
-            _epoch = epoch;
-            [self stopReconcileTimer];
+            [self deactivateAtEpoch:epoch];
             if (curState == SGPlayerSourceStateUnknown) {
-                uint64_t nextLife = 0;
-                SGPlayerSourceState nextState = [self observeSource:&nextLife];
-                if (nextState == SGPlayerSourceStateSounding) {
-                    [self scheduleFirstSoundReconcile:nextLife epoch:SGPlayerSourceEpoch()];
-                }
+                [self rearmFirstSound];
             } else if (curState == SGPlayerSourceStateSilent) {
                 if ([self observeSource:NULL] == SGPlayerSourceStateSounding) [self cancelWait];
             } else {
@@ -315,9 +321,7 @@ static NSArray *nextRequest(SPTPlayerState *state) {
                 if (st == SGPlayerSourceStateSilent) {
                     [self reset:NO];
                 }
-                _eligible = NO;
-                _epoch = SGPlayerSourceEpoch();
-                [self stopReconcileTimer];
+                [self deactivateAtEpoch:SGPlayerSourceEpoch()];
                 return;
             }
         }
@@ -339,9 +343,7 @@ static NSArray *nextRequest(SPTPlayerState *state) {
         } else {
             [self cancelRetry];
         }
-        _eligible = NO;
-        _epoch = curEpoch;
-        [self stopReconcileTimer];
+        [self deactivateAtEpoch:curEpoch];
         return;
     }
     _eligible = YES;
@@ -364,17 +366,11 @@ static NSArray *nextRequest(SPTPlayerState *state) {
         if (keepSilent) [self observeSource:NULL];
         SGLosslessCancel(token, NO);
         [self reset:NO];
-        _eligible = NO;
-        _epoch = SGPlayerSourceEpoch();
-        [self stopReconcileTimer];
+        [self deactivateAtEpoch:SGPlayerSourceEpoch()];
         if (keepSilent && SGPlayerSourceStatus(NULL) == SGPlayerSourceStateSounding) {
             [self cancelWait];
         } else if (rearm) {
-            uint64_t nextLife = 0;
-            SGPlayerSourceState nextState = [self observeSource:&nextLife];
-            if (nextState == SGPlayerSourceStateSounding) {
-                [self scheduleFirstSoundReconcile:nextLife epoch:SGPlayerSourceEpoch()];
-            }
+            [self rearmFirstSound];
         }
         return;
     }

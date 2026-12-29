@@ -10,10 +10,111 @@ static int sg_wrong;
 
 static void start(NSDictionary *stored) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    for (NSString *key in defaults.dictionaryRepresentation.allKeys) if ([key hasPrefix:@"spotifyglass.sing"]) [defaults removeObjectForKey:key];
+    for (NSString *key in defaults.dictionaryRepresentation.allKeys)
+        if ([key hasPrefix:@"spotifyglass.sing"] || [key hasPrefix:@"retrine.sing.stage."]) [defaults removeObjectForKey:key];
     for (NSString *key in stored) [defaults setObject:stored[key] forKey:key];
     SGPrefsChanged();
     takeOverSpatialVoice();
+}
+
+static void checkStageMix(void) {
+    SGSingEngine *engine = SGSingEngineCreate();
+    SGSingStage *stage = SGSingEngineStage(engine);
+    SGToggleStageSolo(SGStageBass);
+    SGSetStageGain(SGStageDrums, .3f);
+    applyStage(engine);
+    SAY(!stageActs() && !SGSingStageActs(stage), @"hidden stem mix does not change Voice-only");
+    SGSetStageGain(SGStageBand, 1.5f);
+    applyStage(engine);
+    SAY(stageActs() && needsInstruments() && !canRest() && SGSingChangesSound() &&
+        SGSingStageMixLevel(stage, SGStageOther) == 1.5f, @"standalone Band level wakes AI and uses Other");
+    SGSetStageGain(SGStageBand, 1);
+    SGToggleStageMute(SGStageBand);
+    applyStage(engine);
+    SAY(stageActs() && needsInstruments() && !canRest() && SGSingStageMixLevel(stage, SGStageOther) == 0, @"Band mute alone needs separation");
+    SGToggleStageSolo(SGStageBand);
+    applyStage(engine);
+    SAY(!SGStageMuted(SGStageBand) && SGStageSoloed(SGStageBand) && stageActs() && needsInstruments() && !canRest() &&
+        SGSingStageMixLevel(stage, SGStageVoice) == 0 && SGSingStageMixLevel(stage, SGStageOther) == 1, @"Band solo clears its mute");
+    SGToggleStageMute(SGStageBand);
+    SAY(!SGStageSoloed(SGStageBand) && SGStageMuted(SGStageBand), @"mute clears same-part solo");
+    SGSetEnabled(SGKeyStageBands, YES);
+    applyStage(engine);
+    SAY(SGSingStageBands(stage) && SGSingChangesSound() && SGSingStageMixLevel(stage, SGStageBass) == 1 &&
+        SGSingStageMixLevel(stage, SGStageVoice) == 0, @"bands restore the visible bass solo");
+    SGToggleStageSolo(SGStageDrums);
+    applyStage(engine);
+    SAY(SGSingStageMixLevel(stage, SGStageDrums) == .3f && SGSingStageMixLevel(stage, SGStageBass) == 1 &&
+        levelNow() == 1 && instrumentNow(SGKeySingDrums) == 1, @"two solos with independent Stage levels, no Karaoke leakage");
+    SGSetEnabled(SGKeyStage, NO);
+    applyStage(engine);
+    SAY(!SGSingStageActs(stage) && !stageActs(), @"Stage off delivers neutral targets");
+    SGSetEnabled(SGKeyStage, YES);
+    SGSetEnabled(SGKeyStageBands, NO);
+    SGStageResetAll();
+    applyStage(engine);
+    SAY(!stageActs() && !SGSingStageActs(stage) && !SGStageMuted(SGStageBand) && !SGStageSoloed(SGStageBass) &&
+        SGStageGainOf(SGStageDrums) == 1, @"reset clears visible and hidden mix state");
+    SGSetInt(SGKeySingModel, SGSingModelCombined);
+    for (SGStagePlace part = SGStageDrums; part <= SGStageBass; ++part) {
+        SGSetStageGain(part, .5f);
+        SGToggleStageSolo(part);
+        sg_bandWhole = YES;
+        applyStage(engine);
+        SAY(needsInstruments() && !SGSingStageActs(stage) && SGSingStageMixLevel(stage, SGStageVoice) == 1 &&
+            SGSingStageMixLevel(stage, SGStageOther) == 1, @"Combined: waiting for solo %d keeps vocals and backing audible", part);
+        sg_bandWhole = NO;
+        applyStage(engine);
+        SAY(SGSingStageMixLevel(stage, part) == .5f && SGSingStageMixLevel(stage, SGStageVoice) == 0 &&
+            SGSingStageMixLevel(stage, SGStageOther) == 0, @"Combined: solo %d and its gain resume with instruments", part);
+        SGToggleStageMute(part);
+        sg_bandWhole = YES;
+        applyStage(engine);
+        SAY(!SGSingStageActs(stage), @"Combined: unavailable part %d sends neither mute nor gain", part);
+        sg_bandWhole = NO;
+        SGStageResetAll();
+    }
+    SGSetInt(SGKeySingModel, SGSingModelFull);
+    SGSingEngineDestroy(engine);
+}
+
+static void checkPresets(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    SGApplyStageSeat(SGStageSeatFrontRow);
+    SGSetStageSpot(SGStageBand, (SGStageSpot){-27, 4});
+    SGSetStageSpread(SGStageBass, 1.5);
+    SGSetStageGain(SGStageVoice, 1.25);
+    SGSaveStagePreset(2, @"  Desk ");
+    SGStageResetAll();
+    SAY(SGStageActivePreset() == -1 && SGStageHasPreset(2) && [SGStagePresetName(2) isEqual:@"Desk"], @"reset retains named saved slots");
+    SGApplyStagePreset(2);
+    SAY(SGStageSeatNow() == SGStageSeatCustom && SGStageActivePreset() == 2 &&
+        SGStageSpotOf(SGStageBand).degrees == -27 && SGStageSpotOf(SGStageBand).meters == 4 &&
+        SGStageSpreadOf(SGStageBass) == 1.5f && SGStageGainOf(SGStageVoice) == 1.25f &&
+        SGStageNumber(SGKeyStageWidth) == 120 && SGStageNumber(SGKeyStageRoom) == 35 &&
+        SGStageNumber(SGKeyStageReverb) == 25 && SGStageVenueNow() == SGStageVenueClub, @"saved layout restores all fields");
+    SGSetStageGain(SGStageVoice, 8);
+    SAY(SGStageActivePreset() == -1 && SGStageGainOf(SGStageVoice) == 2, @"manual gain invalidates the slot and clamps");
+    SGApplyStagePreset(2);
+    SGApplyStageSeat(SGStageSeatCenter);
+    SAY(SGStageActivePreset() == -1 && SGStageSeatNow() == SGStageSeatCenter, @"built-in seat replaces active slot");
+    SGApplyStagePreset(2);
+    SGDeleteStagePreset(2);
+    SAY(!SGStageHasPreset(2) && SGStageActivePreset() == -1 && SGStageGainOf(SGStageVoice) == 1.25f, @"delete leaves current sound intact");
+    SGSaveStagePreset(0, nil);
+    SGStageResetAll();
+    NSString *key = @"retrine.sing.stage.preset.0";
+    NSMutableDictionary *layout = [[defaults dictionaryForKey:key] mutableCopy];
+    for (id bad in @[@"loud", @(NAN), @3, @YES]) {
+        layout[@"retrine.sing.stage.voice.gain"] = bad;
+        [defaults setObject:layout forKey:key];
+        SGApplyStagePreset(0);
+        SAY(!SGStageHasPreset(0) && SGStageActivePreset() == -1 && SGStageVenueNow() == SGStageVenueOff &&
+            SGStageGainOf(SGStageVoice) == 1, @"corrupt slot (%@) never partially applied", bad);
+    }
+    [defaults setObject:@(INFINITY) forKey:@"retrine.sing.stage.voice.gain"];
+    SAY(SGStageGainOf(SGStageVoice) == 1, @"nonfinite stored gain is neutral");
+    SGStageResetAll();
 }
 
 static BOOL sounds(double meters, double room, double width, SGStageVenue venue, BOOL head) {
@@ -28,6 +129,7 @@ int main(void) {
         SAY(sounds(1, 50, 100, SGStageVenueOff, NO), @"and has nothing set");
         SGSetEnabled(SGKeyStage, YES);
         SAY(SGSingRuns() && !stageActs() && onlyTheVocals(), @"switched on, the engine is wanted, nothing changes the song and the model may rest");
+        SAY(!SGSingMenuOffered(), @"with no voice model the player's menu has no Karaoke");
 
         start(@{SGKeyStage: @YES, SGKeySing: @YES});
         SAY(SGStageOn() && sounds(1.5, 25, 110, SGStageVenueVoice, YES), @"Spatial voice on with Karaoke, nothing else stored: on, with the sound it had by default");
@@ -44,6 +146,8 @@ int main(void) {
 
         start(@{SGKeyStage: @YES, SGKeyStageVenue: @(SGStageVenueOff), SGKeySingModel: @(SGSingModelFull), SGKeySingDrums: @0, SGKeySingLevel: @0});
         SAY(levelNow() == 1 && instrumentNow(SGKeySingDrums) == 1, @"with Karaoke off, its levels are not heard");
+        checkStageMix();
+        checkPresets();
         SGStageSpot aside = {40, 3};
         SGSetStageSpot(SGStageDrums, aside);
         SAY(!stageActs(), @"the drums moved with a model that cannot tell them apart: nothing to do");

@@ -31,6 +31,7 @@ typedef void (^SGArtistError)(NSError *);
 @protocol SGArtistCancellation <NSObject>
 - (void)cancel;
 @end
+typedef id<SGArtistCancellation> (^SGArtistSubscription)(SGTracksUpdate, SGArtistError);
 @protocol SGArtistLoader <NSObject>
 - (id)subscribeArtistTracksForArtistURL:(NSURL *)artist withPolicyProtocols:(NSArray *)fields
     options:(id<SGArtistFetchOptions>)options completion:(SGTracksUpdate)update onError:(SGArtistError)error;
@@ -41,13 +42,15 @@ typedef void (^SGArtistError)(NSError *);
 @optional
 - (id<SGArtistCancellation>)subscribeAllTracksWithPolicyProtocols:(NSArray *)fields
     options:(id<SGArtistFetchOptions>)options completion:(SGTracksUpdate)update onError:(SGArtistError)error;
+- (void)fetchAllTracksWithPolicyProtocols:(NSArray *)fields options:(id<SGArtistFetchOptions>)options
+    replyOnMainThread:(BOOL)main completion:(SGTracksUpdate)update onError:(SGArtistError)error;
 @end
 
 static Class responseClass, metadataClass;
 static Protocol *albumFields, *pageFields, *urlField, *artistsField, *offlineField, *nameField, *albumNameField;
 static char profileKey, pendingPagesKey, feedsKey;
 static NSHashTable *activePages;
-static BOOL hasLibrarySubscription;
+static enum { ArtistOnly, LibraryStream, LibraryFetch } libraryMode;
 
 static BOOL configureArtistLoader(Class loader, Protocol *requestToken) {
     if (!responseClass || !metadataClass || !albumFields || !pageFields || !urlField || !artistsField ||
@@ -56,7 +59,11 @@ static BOOL configureArtistLoader(Class loader, Protocol *requestToken) {
         ![loader instancesRespondToSelector:@selector(subscribeArtistAlbumsMetadataForArtistURL:withPolicyProtocols:options:completion:onError:)] ||
         ![loader instancesRespondToSelector:@selector(subscribeArtistViewForArtistURL:withMetadataProtocols:andTracksProtocols:options:completion:onError:)])
         return NO;
-    hasLibrarySubscription = [loader instancesRespondToSelector:@selector(subscribeAllTracksWithPolicyProtocols:options:completion:onError:)];
+    if ([loader instancesRespondToSelector:@selector(subscribeAllTracksWithPolicyProtocols:options:completion:onError:)])
+        libraryMode = LibraryStream;
+    else if ([loader instancesRespondToSelector:@selector(fetchAllTracksWithPolicyProtocols:options:replyOnMainThread:completion:onError:)])
+        libraryMode = LibraryFetch;
+    else libraryMode = ArtistOnly;
     activePages = [NSHashTable weakObjectsHashTable];
     return YES;
 }
@@ -207,6 +214,7 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
 @interface SGArtistFeed : NSObject
 @property (nonatomic, strong) NSMutableSet<SGArtistScope *> *listeners;
 @property (nonatomic, strong) id<SGArtistCancellation> upstream;
+@property (nonatomic, copy) NSString *watchedArtist;
 @property (nonatomic, copy) NSArray *policy;
 @property (nonatomic) NSTimeInterval interval;
 @property (nonatomic, strong) id<SGArtistResponse> latest;
@@ -318,18 +326,21 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
     [self disconnect];
 }
 
-+ (SGArtistFeed *)feedFor:(id<SGArtistLoader>)loader policy:(NSArray *)policy interval:(NSTimeInterval)interval {
++ (SGArtistFeed *)feedFor:(id<SGArtistLoader>)loader policy:(NSArray *)policy interval:(NSTimeInterval)interval
+            watchedArtist:(NSString *)artist {
     NSHashTable<SGArtistFeed *> *feeds = objc_getAssociatedObject(loader, &feedsKey);
     if (!feeds) {
         feeds = [NSHashTable weakObjectsHashTable];
         objc_setAssociatedObject(loader, &feedsKey, feeds, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     for (SGArtistFeed *candidate in feeds) {
+        if (candidate.watchedArtist != artist && ![candidate.watchedArtist isEqual:artist]) continue;
         if (candidate.upstream && candidate.interval == interval && [candidate.policy isEqualToArray:policy]) return candidate;
     }
     SGArtistFeed *feed = [SGArtistFeed new];
     feed.listeners = [NSMutableSet set];
     feed.policy = policy;
+    feed.watchedArtist = artist;
     feed.interval = interval;
     feed.filterQueue = dispatch_queue_create("spotifyglass.liked.artist", DISPATCH_QUEUE_SERIAL);
     [feeds addObject:feed];
@@ -337,7 +348,8 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
 }
 
 + (SGArtistToken *)subscribe:(SGArtistScope *)scope loader:(id<SGArtistLoader>)loader
-                      policy:(NSArray *)policy options:(id<SGArtistFetchOptions>)options {
+                      policy:(NSArray *)policy options:(id<SGArtistFetchOptions>)options
+                       watch:(SGArtistSubscription)watch {
     id<SGArtistFetchOptions> fresh = [[options class] new];
     fresh.minimumUpdateInterval = options.minimumUpdateInterval;
     __block SGArtistFeed *feed;
@@ -352,7 +364,7 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!scope.tracksToken.cleanup) return;
         if (scope.context) [activePages addObject:scope];
-        feed = [self feedFor:loader policy:policy interval:fresh.minimumUpdateInterval];
+        feed = [self feedFor:loader policy:policy interval:fresh.minimumUpdateInterval watchedArtist:watch ? scope.artist : nil];
         [feed.listeners addObject:scope];
         if (feed.upstream) {
             [feed filterGeneration:feed.generation for:scope];
@@ -360,23 +372,38 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
         }
         __weak SGArtistFeed *weakFeed = feed;
         dispatch_queue_t filterQueue = feed.filterQueue;
-        feed.upstream = [loader subscribeAllTracksWithPolicyProtocols:policy options:fresh
-            completion:^(id<SGArtistResponse> response) {
-                BOOL hasSnapshot = response != nil;
-                // Empty the shared capture on filterQueue even if the feed vanished before delivery.
-                __block id<SGArtistResponse> pending = response;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    SGArtistFeed *active = weakFeed;
-                    if (!active.upstream) active = nil;
-                    dispatch_async(filterQueue, ^{
-                        active.latest = pending;
-                        pending = nil;
-                    });
-                    [active receiveUpdate:hasSnapshot error:nil];
+        void (^deliver)(id<SGArtistResponse>, NSError *, NSUInteger) = ^(id<SGArtistResponse> response, NSError *error, NSUInteger request) {
+            BOOL hasSnapshot = response != nil;
+            // Empty the shared capture on filterQueue even if the feed vanished before delivery.
+            __block id<SGArtistResponse> pending = response;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SGArtistFeed *active = weakFeed;
+                if (!active.upstream || (request && request != active.generation)) active = nil;
+                dispatch_async(filterQueue, ^{
+                    active.latest = pending;
+                    pending = nil;
                 });
-            } onError:^(NSError *error) {
-                dispatch_async(dispatch_get_main_queue(), ^{ [weakFeed receiveUpdate:NO error:error]; });
-            }];
+                [active receiveUpdate:hasSnapshot error:error];
+            });
+        };
+        SGArtistError failed = ^(NSError *error) { deliver(nil, error, 0); };
+        if (!watch) {
+            feed.upstream = [loader subscribeAllTracksWithPolicyProtocols:policy options:fresh
+                completion:^(id<SGArtistResponse> response) { deliver(response, nil, 0); } onError:failed];
+            return;
+        }
+        // The one-shot fetch has no cancellation token. Native artist updates invalidate
+        // earlier requests, but never decide which credits belong in the list.
+        feed.upstream = watch(^(id<SGArtistResponse> ignored) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SGArtistFeed *active = weakFeed;
+                if (!active.upstream) return;
+                NSUInteger request = ++active.generation;
+                [loader fetchAllTracksWithPolicyProtocols:policy options:fresh replyOnMainThread:NO
+                    completion:^(id<SGArtistResponse> response) { deliver(response, nil, request); }
+                    onError:^(NSError *error) { deliver(nil, error, request); }];
+            });
+        }, failed);
     });
     return token;
 }
@@ -384,20 +411,21 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
 
 static id<SGArtistCancellation> subscribeArtistTracks(id<SGArtistLoader> loader, NSURL *artist, NSArray *fields,
         id<SGArtistFetchOptions> options, SGTracksUpdate completion, SGArtistError error,
-        id<SGArtistCancellation> (^subscribe)(SGTracksUpdate, SGArtistError)) {
+        SGArtistSubscription subscribe) {
     BOOL page = fields.count == 1 && fields.firstObject == pageFields;
-    BOOL profile = hasLibrarySubscription && fields.count == 2 && [fields containsObject:urlField] && [fields containsObject:offlineField];
+    BOOL profile = libraryMode != ArtistOnly && fields.count == 2 && [fields containsObject:urlField] && [fields containsObject:offlineField];
     if (!artist || (!page && !profile)) return subscribe(completion, error);
     SGArtistScope *scope = [SGArtistScope new];
     scope.update = completion;
     if (page) scope.context = artist;
-    if (hasLibrarySubscription) {
+    if (libraryMode != ArtistOnly) {
         NSString *uri = options ? artistURI(artist) : nil;
         if (!uri || (profile && ![uri isEqual:objc_getAssociatedObject(options, &profileKey)])) return subscribe(completion, error);
         if (profile) objc_setAssociatedObject(options, &profileKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         scope.artist = uri;
         scope.error = error;
-        return [SGArtistFeed subscribe:scope loader:loader policy:trackPolicy(fields) options:options];
+        return [SGArtistFeed subscribe:scope loader:loader policy:trackPolicy(fields) options:options
+                                 watch:libraryMode == LibraryFetch ? subscribe : NULL];
     }
     // The native artist policy already includes title, album, credits and playback fields.
     // Its membership and counts belong to the host, not the library-wide credit filter.
@@ -432,7 +460,7 @@ static id<SGArtistCancellation> subscribeArtistTracks(id<SGArtistLoader> loader,
 %hook _TtC25Collection_DataLoaderImpl29CollectionEsperantoDataLoader
 - (id)subscribeArtistAlbumsMetadataForArtistURL:(NSURL *)artist withPolicyProtocols:(NSArray *)fields
                                       options:(id)options completion:(id)completion onError:(id)error {
-    if (!hasLibrarySubscription) return %orig;
+    if (libraryMode == ArtistOnly) return %orig;
     NSString *uri = fields.count == 1 && fields.firstObject == albumFields ? artistURI(artist) : nil;
     if (options) objc_setAssociatedObject(options, &profileKey, uri, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return %orig;
@@ -448,7 +476,7 @@ static id<SGArtistCancellation> subscribeArtistTracks(id<SGArtistLoader> loader,
 
 - (id)subscribeArtistViewForArtistURL:(NSURL *)artist withMetadataProtocols:(NSArray *)fields
                     andTracksProtocols:(NSArray *)tracks options:(id)options completion:(SGMetadataUpdate)completion onError:(SGArtistError)error {
-    if (!hasLibrarySubscription || tracks.count != 1 || tracks.firstObject != pageFields) return %orig;
+    if (libraryMode == ArtistOnly || tracks.count != 1 || tracks.firstObject != pageFields) return %orig;
     SGArtistScope *scope = takePage(self, artistURI(artist));
     if (!scope) return %orig;
     SGArtistToken *token = [SGArtistToken new];

@@ -10,11 +10,12 @@ trap 'rm -rf "$OUT"' EXIT
 APP=$OUT/Check.app
 mkdir -p "$APP/Contents/MacOS"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Player/PlayerFooter.x" > "$OUT/PlayerFooter.m"
+"$LOGOS" -c generator=internal "$SRC/Redesigned/Player/PlayerScroll.x" > "$OUT/PlayerScroll.m"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -I"$SRC" -I"$SRC/Redesigned/Player" -I"$HERE" -Wall -Wno-unused-parameter -Wno-deprecated-declarations \
-    "$HERE/../catalyst-start.c" "$OUT/PlayerFooter.m" "$HERE/footer-disc-check.m" "$SRC/Shared/Navigation/TabIcons.m" \
+    "$HERE/../catalyst-start.c" "$OUT/PlayerFooter.m" "$OUT/PlayerScroll.m" "$HERE/footer-disc-check.m" "$SRC/Shared/Navigation/TabIcons.m" \
     "$SRC/Diagnostics/SGPlayerLayout.m" "$SRC/Core/SGDataRoot.m" \
     "$SRC/Redesigned/Player/PlayerRouteModel.m" -framework CoreBluetooth \
     "$SRC/Redesigned/Kit/SGRGlyph.m" "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Redesigned/Kit/SGRPress.m" \

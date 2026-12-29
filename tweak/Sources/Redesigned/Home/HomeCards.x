@@ -276,6 +276,10 @@ static void markCardBranch(UIView *view, BOOL inside) {
     }
     if ((objc_getAssociatedObject(view, &kInHomeCard) != nil) == inside) return;
     objc_setAssociatedObject(view, &kInHomeCard, inside ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // A replacement branch can arrive already populated, before either setter had a card to notify.
+    if (inside && (([view isKindOfClass:UILabel.class] && isHomeCardLabel(view)) ||
+                   ([view isKindOfClass:UIImageView.class] && [view.superview.accessibilityIdentifier isEqual:@"Encore.ImageView"])))
+        relayoutButtonAround(view);
     if ([view isKindOfClass:sg_indicator]) {
         if (inside) {
             [sg_indicators addObject:view];

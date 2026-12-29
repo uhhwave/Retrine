@@ -421,6 +421,7 @@ static const CGFloat kSnapDistance = 200;
     if (!_returning) return;
     _returning = NO;
     [self applyHeldTracks];
+    [self presentPendingMetadata];
 }
 
 - (void)applyHeldTracks {
@@ -446,6 +447,7 @@ static const CGFloat kSnapDistance = 200;
         [self reportScroll];
         return;
     }
+    [self resetSwipe];
     _returning = YES;
     [table setContentOffset:CGPointMake(0, rest) animated:YES];
     // Should UIKit not report the move's end, the reports held are not held for good.
@@ -459,6 +461,7 @@ static const CGFloat kSnapDistance = 200;
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
     if (!_musicStyle) return;
+    [self closeSwipe];
     [self endReturning];
     _dragStart = scrollView.contentOffset.y;
     SGRPrepareHaptic(SGRHapticImpact);

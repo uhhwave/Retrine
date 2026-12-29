@@ -83,22 +83,29 @@ static inline SGRArtistLikedStyle SGRArtistLikedStyleNow(void) {
 
 // ArtistSections.x -> ArtistHeader.x coordination for the Liked Songs header pill (zero cross-TU link dependency).
 #define SGRArtistLikedRowDidUpdate @"SGRArtistLikedRowDidUpdate"
+// ArtistHeader.x. Nil until the header has laid out on this page.
+NSString *SGRArtistPageArtist(UIView *page, NSString **name);
+@interface SGRArtistLikedSnapshot : NSObject
+@property (nonatomic, copy) NSString *artist;
+@property (nonatomic, copy) NSString *label;
+@property (nonatomic, weak) UIView *row;
+@property (nonatomic, weak) UICollectionViewCell *cell;
+@property (nonatomic, weak) UICollectionViewCell *popularCell;
+@property (nonatomic, copy) NSArray<UIImage *> *covers;
+@end
+static inline const void *SGRArtistLikedSnapshotKey(void) { return sel_registerName("sgr_artistLikedSnapshot"); }
+static inline void SGRArtistClearLikedForPage(UIView *page) {
+    if (page) objc_setAssociatedObject(page, SGRArtistLikedSnapshotKey(), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static inline SGRArtistLikedSnapshot *SGRArtistLikedForPage(UIView *page) {
+    SGRArtistLikedSnapshot *snap = objc_getAssociatedObject(page, SGRArtistLikedSnapshotKey());
+    return snap.artist && [snap.artist isEqual:SGRArtistPageArtist(page, NULL)] ? snap : nil;
+}
 static inline NSString *SGRArtistLikedLabelForPage(UIView *page) {
-    return page ? objc_getAssociatedObject(page, sel_registerName("sgr_artistLikedLabel")) : nil;
+    return SGRArtistLikedForPage(page).label;
 }
 static inline UIView *SGRArtistLikedRowForPage(UIView *page) {
-    if (!page) return nil;
-    NSHashTable<UIView *> *box = objc_getAssociatedObject(page, sel_registerName("sgr_artistLikedRow"));
-    return box.anyObject;
-}
-static inline void SGRArtistSetLikedForPage(UIView *page, NSString *label, UIView *row) {
-    if (!page) return;
-    objc_setAssociatedObject(page, sel_registerName("sgr_artistLikedLabel"), label, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    if (row) {
-        NSHashTable<UIView *> *box = [NSHashTable weakObjectsHashTable];
-        [box addObject:row];
-        objc_setAssociatedObject(page, sel_registerName("sgr_artistLikedRow"), box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    return SGRArtistLikedForPage(page).row;
 }
 // The logo's effect, an SGRLogoEffect (ArtistLogoEffect.h), off until picked, and whether the device's tilt moves its
 // light, on until switched off. Read as the header lays out, so both apply to the pages open.
@@ -127,9 +134,6 @@ UIColor *SGRArtistFieldColor(UIView *view);
 void SGRArtistSetArtwork(UIView *view, UIImage *image);
 
 NSString *SGRArtistURI(UIView *page, NSString *moreIdentifier);
-// ArtistHeader.x. The artist of the page `page` (an SGRArtistPageOf), by SGRArtistURI from its header's ⋯, and the
-// name the header shows in `name` when asked; nil until the header has laid out on this page.
-NSString *SGRArtistPageArtist(UIView *page, NSString **name);
 void SGRArtistSupplyBiography(UIView *page, NSString *biography);
 // Posted, with the page as the object, when the header's pass finds SGRArtistPageArtist's answer changed, from nil too.
 #define SGRArtistPageArtistDidChange @"SGRArtistPageArtistDidChange"

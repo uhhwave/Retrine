@@ -84,23 +84,73 @@ static NSArray<SGPlay *> *localHistory(NSDictionary *root) {
     return plays;
 }
 
-NSData *SGHistoryJSON(NSArray<SGPlay *> *plays, NSError **error) {
+static BOOL exportHistoryJSON(NSArray<SGPlay *> *plays, NSMutableData *buffer, NSFileHandle *file, NSError **error) {
     if (plays.count > SGHistoryPlayLimit) {
         if (error) *error = [NSError errorWithDomain:@"RetrineHistory" code:1 userInfo:@{NSLocalizedDescriptionKey:
             SGL(@"settings.stats.error.export_play_limit", @"History exceeds the one-million-play export limit. Your history on this phone is unchanged.")}];
-        return nil;
+        return NO;
     }
-    NSMutableArray *rows = [NSMutableArray arrayWithCapacity:plays.count];
-    for (SGPlay *p in plays) [rows addObject:@{@"end": @(p.end), @"ms": @(p.ms), @"uri": p.uri ?: @"",
-        @"title": p.title ?: @"", @"artist": p.artist ?: @"", @"album": p.album ?: @""}];
-    NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"format": @"retrine.listening-history", @"version": @1, @"plays": rows}
-                                                 options:0 error:error];
-    if (data.length > SGHistoryFileLimit) {
-        if (error) *error = [NSError errorWithDomain:@"RetrineHistory" code:2 userInfo:@{NSLocalizedDescriptionKey:
-            SGL(@"settings.stats.error.export_size_limit", @"History exceeds the 64 MiB JSON export limit. Your history on this phone is unchanged.")}];
-        return nil;
+    __block NSUInteger remaining = SGHistoryFileLimit;
+    __block NSError *failure;
+    BOOL (^emit)(const void *, NSUInteger) = ^BOOL(const void *bytes, NSUInteger length) {
+        if (length > remaining) {
+            failure = [NSError errorWithDomain:@"RetrineHistory" code:2 userInfo:@{NSLocalizedDescriptionKey:
+                SGL(@"settings.stats.error.export_size_limit", @"History exceeds the 64 MiB JSON export limit. Your history on this phone is unchanged.")}];
+            return NO;
+        }
+        remaining -= length;
+        [buffer appendBytes:bytes length:length];
+        if (file && buffer.length >= 65536) {
+            if (![file writeData:buffer error:&failure]) return NO;
+            buffer.length = 0;
+        }
+        return YES;
+    };
+    const char prefix[] = "{\"format\":\"retrine.listening-history\",\"version\":1,\"plays\":[";
+    emit(prefix, sizeof(prefix) - 1);
+    NSArray *keys = @[@",\"uri\":\"", @",\"title\":\"", @",\"artist\":\"", @",\"album\":\""];
+    for (NSUInteger i = 0; i < plays.count && !failure; i++) @autoreleasepool {
+        SGPlay *p = plays[i];
+        NSString *numbers = [NSString stringWithFormat:@"%s{\"end\":%lld,\"ms\":%lld", i ? "," : "", p.end, p.ms];
+        if (!emit(numbers.UTF8String, numbers.length)) break;
+        NSArray *fields = @[p.uri ?: @"", p.title ?: @"", p.artist ?: @"", p.album ?: @""];
+        for (NSUInteger j = 0; j < fields.count; j++) {
+            NSString *key = keys[j], *text = fields[j];
+            if (!emit(key.UTF8String, key.length)) break;
+            // Bound even a single oversized legacy TSV field without splitting a surrogate pair.
+            for (NSUInteger start = 0; start < text.length;) @autoreleasepool {
+                NSUInteger end = MIN(start + SGHistoryFieldLimit, text.length);
+                if (end < text.length && CFStringIsSurrogateHighCharacter([text characterAtIndex:end - 1])) end--;
+                NSString *part = [text substringWithRange:NSMakeRange(start, end - start)];
+                NSData *json = [NSJSONSerialization dataWithJSONObject:part options:NSJSONWritingFragmentsAllowed error:&failure];
+                if (!json || !emit((const char *)json.bytes + 1, json.length - 2)) break;
+                start = end;
+            }
+            if (failure || !emit("\"", 1)) break;
+        }
+        if (!failure) emit("}", 1);
     }
-    return data;
+    if (!failure && emit("]}", 2) && file && buffer.length) [file writeData:buffer error:&failure];
+    if (failure && error) *error = failure;
+    return !failure;
+}
+
+NSData *SGHistoryJSON(NSArray<SGPlay *> *plays, NSError **error) {
+    NSMutableData *data = [NSMutableData data];
+    return exportHistoryJSON(plays, data, nil, error) ? data : nil;
+}
+
+BOOL SGWriteHistoryJSON(NSArray<SGPlay *> *plays, NSURL *url, NSError **error) {
+    int fd = open(url.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) {
+        if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+        return NO;
+    }
+    NSFileHandle *file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+    BOOL saved = exportHistoryJSON(plays, [NSMutableData data], file, error);
+    if (![file closeAndReturnError:saved ? error : nil]) saved = NO;
+    if (!saved) unlink(url.fileSystemRepresentation);
+    return saved;
 }
 
 BOOL SGPlayCounts(double listened, double duration) {
@@ -128,24 +178,33 @@ static NSString *stringIn(id value) {
     return [value isKindOfClass:NSString.class] && [value length] ? value : nil;
 }
 
-// Both shapes are UTC. sscanf and timegm rather than NSDateFormatter: an extended export runs to 100k
-// rows and more, and the formatter costs microseconds a row.
+// Days from 1970 to the first of the month, `month` from 0 and past 11 for a later year.
+static int64_t daysTo(int64_t year, int64_t month) {
+    year += month / 12;
+    month %= 12;
+    // Counted in years that begin in March, so that a leap day is a year's last.
+    int64_t from = month < 2 ? year - 1 : year, era = (from >= 0 ? from : from - 399) / 400, of = from - era * 400;
+    return era * 146097 + of * 365 + of / 4 - of / 100 + (153 * ((month + 10) % 12) + 2) / 5 - 719468;
+}
+
+// Both shapes are UTC. Arithmetic rather than NSDateFormatter or timegm: an extended export runs to 100k
+// rows and more. The formatter costs microseconds a row, and timegm was half of reading a file.
 static int64_t timeIn(NSString *text, BOOL seconds) {
-    struct tm tm = {0};
     const char *shape = seconds ? "dddd-dd-ddTdd:dd:ddZ" : "dddd-dd-dd dd:dd";
     if (text.length != strlen(shape)) return 0;
     const char *c = text.UTF8String;
     for (NSUInteger i = 0; shape[i]; i++)
         if (shape[i] == 'd' ? (c[i] < '0' || c[i] > '9') : c[i] != shape[i]) return 0;
-    if (seconds) sscanf(c, "%4d-%2d-%2dT%2d:%2d:%2d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec);
-    else sscanf(c, "%4d-%2d-%2d %2d:%2d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min);
-    if (tm.tm_mon < 1 || tm.tm_mon > 12 || tm.tm_mday < 1 || tm.tm_mday > 31 ||
-        tm.tm_hour > 23 || tm.tm_min > 59 || tm.tm_sec > 59) return 0;
-    tm.tm_year -= 1900;
-    tm.tm_mon -= 1;
-    int day = tm.tm_mday;
-    time_t end = timegm(&tm);
-    return tm.tm_mday == day ? end : 0;
+    int64_t year = (c[0] - '0') * 1000 + (c[1] - '0') * 100 + (c[2] - '0') * 10 + (c[3] - '0');
+    int64_t mon = (c[5] - '0') * 10 + (c[6] - '0');
+    int64_t mday = (c[8] - '0') * 10 + (c[9] - '0');
+    int64_t hour = (c[11] - '0') * 10 + (c[12] - '0');
+    int64_t min = (c[14] - '0') * 10 + (c[15] - '0');
+    int64_t sec = seconds ? (c[17] - '0') * 10 + (c[18] - '0') : 0;
+    if (mon < 1 || mon > 12 || mday < 1 || mday > 31 || hour > 23 || min > 59 || sec > 59) return 0;
+    int64_t monthStart = daysTo(year, mon - 1);
+    if (mday > daysTo(year, mon) - monthStart) return 0;
+    return ((monthStart + mday - 1) * 24 + hour) * 3600 + min * 60 + sec;
 }
 
 // ponytail: the export has no track lengths, so an imported play counts from 30 s only; a full play of
@@ -376,13 +435,30 @@ SGHistoryImport *SGReadHistoryURLs(NSArray<NSURL *> *urls) {
 
 static NSString *field(NSString *text) {
     if (!text) return @"";
-    NSArray *parts = [text componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\t\r\n"]];
+    static NSCharacterSet *tabsAndLines;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ tabsAndLines = [NSCharacterSet characterSetWithCharactersInString:@"\t\r\n"]; });
+    if ([text rangeOfCharacterFromSet:tabsAndLines].location == NSNotFound) return text;
+    NSArray *parts = [text componentsSeparatedByCharactersInSet:tabsAndLines];
     return [parts componentsJoinedByString:@" "];
 }
 
+static void appendLine(NSMutableString *lines, SGPlay *play, BOOL persistSource) {
+    char numbers[48];
+    snprintf(numbers, sizeof numbers, "%lld\t%lld", play.end, play.ms);
+    [lines appendString:@(numbers)];
+    NSString *fields[4] = {play.uri ?: @"", play.title ?: @"", play.artist ?: @"", play.album ?: @""};
+    for (int i = 0; i < 4; i++) {
+        [lines appendString:@"\t"];
+        [lines appendString:field(fields[i])];
+    }
+    [lines appendString:persistSource && play.fromSpotify ? @"\tspotify\n" : @"\n"];
+}
+
 static NSString *lineOf(SGPlay *play, BOOL persistSource) {
-    return [NSString stringWithFormat:@"%lld\t%lld\t%@\t%@\t%@\t%@%@\n", play.end, play.ms, field(play.uri), field(play.title),
-            field(play.artist), field(play.album), persistSource && play.fromSpotify ? @"\tspotify" : @""];
+    NSMutableString *line = [NSMutableString stringWithCapacity:96];
+    appendLine(line, play, persistSource);
+    return line;
 }
 
 NSString *SGTrackKey(SGPlay *play) {
@@ -433,6 +509,7 @@ static NSData *privateHistoryData(NSString *path, NSError **error) {
     _Atomic(NSUInteger) _generation;
     NSUInteger _workerGeneration;
     NSUInteger _appliedGeneration; // recorder queue: advances only after erase has run
+    NSError *_eraseError; // paired with _appliedGeneration until the next erase
     NSError *_writerError; // recorder queue only
     // IO queue only.
     SGMappedHistory *_plays;
@@ -444,6 +521,7 @@ static NSData *privateHistoryData(NSString *path, NSError **error) {
     SGMappedHistory *_visible;
     NSMutableArray<SGPlay *> *_tail;
     NSMutableArray<NSDictionary *> *_pending;
+    BOOL _foldQueued;
     NSError *_publishedError;
     NSUInteger _playsGeneration;
 }
@@ -695,10 +773,22 @@ static BOOL sameHistory(struct stat a, struct stat b) {
         else if (last != '\n') written = [handle writeData:[NSData dataWithBytes:"\n" length:1] error:&writeError];
     }
     if (written && rows.length) written = [handle writeData:[rows dataUsingEncoding:NSUTF8StringEncoding] error:&writeError];
-    for (SGPlay *play in plays) {
-        if (!written) break;
-        @autoreleasepool {
-            written = [handle writeData:[lineOf(play, YES) dataUsingEncoding:NSUTF8StringEncoding] error:&writeError];
+    if (written && plays.count) {
+        NSMutableString *batch = [NSMutableString stringWithCapacity:65536];
+        for (SGPlay *play in plays) {
+            appendLine(batch, play, YES);
+            if (batch.length >= 65536) {
+                @autoreleasepool {
+                    written = [handle writeData:[batch dataUsingEncoding:NSUTF8StringEncoding] error:&writeError];
+                }
+                [batch setString:@""];
+                if (!written) break;
+            }
+        }
+        if (written && batch.length) {
+            @autoreleasepool {
+                written = [handle writeData:[batch dataUsingEncoding:NSUTF8StringEncoding] error:&writeError];
+            }
         }
     }
     if (written) written = [handle synchronizeAndReturnError:&writeError];
@@ -820,14 +910,19 @@ static BOOL sameHistory(struct stat a, struct stat b) {
 - (BOOL)load {
     __block NSUInteger generation;
     // Readers include completed recorder writes and cannot race an earlier queued erase.
-    dispatch_sync(_writer, ^{ generation = self->_appliedGeneration; });
+    __block NSError *eraseError;
+    dispatch_sync(_writer, ^{
+        generation = self->_appliedGeneration;
+        eraseError = self->_eraseError;
+    });
     if (generation != _workerGeneration) {
         _workerGeneration = generation;
         _ready = NO;
         _plays = nil;
         _folded = [NSMutableSet set];
-        _loadError = nil;
+        _loadError = eraseError;
     }
+    if (eraseError) return NO;
     if (_ready) return YES;
     NSError *error;
     NSArray *stages = [self ownedFilesOfKind:SGHistoryStage error:&error];
@@ -877,6 +972,23 @@ static BOOL sameHistory(struct stat a, struct stat b) {
     return YES;
 }
 
+- (void)scheduleJournalFold {
+    if (_foldQueued || _pending.count < SGHistoryPageRows) return;
+    _foldQueued = YES;
+    NSUInteger generation = _generation;
+    dispatch_async(_io, ^{
+        NSError *error;
+        BOOL loaded = [self load];
+        BOOL current = generation == self->_workerGeneration && generation == self->_generation;
+        BOOL folded = current && loaded && [self foldJournal:&error] && self->_folded.count != 0;
+        if (error) NSLog(@"[spotifyglass] history: journal fold failed: %@", error);
+        [self publishWithCompletion:^{
+            self->_foldQueued = NO;
+            if (folded || generation != self->_generation) [self scheduleJournalFold];
+        } announce:current];
+    });
+}
+
 - (void)record:(SGPlay *)play {
     NSString *identifier = NSUUID.UUID.UUIDString;
     NSString *line = lineOf(play, NO);
@@ -885,7 +997,8 @@ static BOOL sameHistory(struct stat a, struct stat b) {
     dispatch_block_t finishTask = beginHistoryWriteTask();
     dispatch_async(_writer, ^{
         NSError *error;
-        [self writeRecordRow:row generation:generation error:&error];
+        if (self->_eraseError) error = self->_eraseError;
+        else [self writeRecordRow:row generation:generation error:&error];
         if (generation == self->_generation) self->_writerError = error;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation == self->_generation) {
@@ -894,6 +1007,7 @@ static BOOL sameHistory(struct stat a, struct stat b) {
                 } else {
                     [self->_pending addObject:@{@"id":identifier, @"play":play}];
                     [self->_tail addObject:play];
+                    [self scheduleJournalFold];
                 }
                 [self changed];
             }
@@ -1077,7 +1191,6 @@ static void pairCompilationRows(NSArray<SGPlay *> *incoming, NSDictionary *byTit
     _visible = nil;
     [_tail removeAllObjects];
     [_pending removeAllObjects];
-    [NSNotificationCenter.defaultCenter postNotificationName:SGPlayLogDidEraseNotification object:self];
     dispatch_block_t finishTask = beginHistoryWriteTask();
     dispatch_async(_writer, ^{
         NSError *failure;
@@ -1091,6 +1204,7 @@ static void pairCompilationRows(NSArray<SGPlay *> *incoming, NSDictionary *byTit
             self->_journalPrepared = NO;
         }
         self->_writerError = failure;
+        self->_eraseError = failure;
         self->_appliedGeneration = generation;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation == self->_generation) {
@@ -1101,6 +1215,7 @@ static void pairCompilationRows(NSArray<SGPlay *> *incoming, NSDictionary *byTit
             finishTask();
         });
     });
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPlayLogDidEraseNotification object:self];
     [self changed];
 }
 

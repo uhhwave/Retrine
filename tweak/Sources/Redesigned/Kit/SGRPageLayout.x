@@ -7,6 +7,7 @@
 // before UIKit chooses its scroll anchor, not after PCFF has propagated the new offset to its overlay.
 @interface SGRPageRowSizes ()
 @property (nonatomic, strong) NSMutableDictionary<NSIndexPath *, NSNumber *> *fittedChanges;
+@property (nonatomic) BOOL awaitingUpdates;
 @end
 @implementation SGRPageRowSizes @end
 
@@ -63,6 +64,8 @@ static BOOL pageList(UICollectionView *list, UICollectionViewCell *cell) {
     UICollectionViewLayout *layout = (id)self;
     SGRPageRowSizes *rows = SGRPageMeasurements(layout);
     if (rows && !rows.preparing) {
+        // A counts invalidation can prepare the new layout before UIKit supplies the index changes.
+        if (rows.updateRows && context.invalidateDataSourceCounts) rows.awaitingUpdates = YES;
         // UIKit applies fitted sizes before invalidating. A rebuild can later move the end by
         // exactly the same amount, so only acknowledge changes already applied at this boundary.
         CGFloat fitted = 0;
@@ -82,7 +85,7 @@ static BOOL pageList(UICollectionView *list, UICollectionViewCell *cell) {
     UICollectionViewLayout *layout = (id)self;
     UICollectionView *list = layout.collectionView;
     SGRPageRowSizes *rows = SGRPageMeasurements(layout);
-    if (!rows || rows.preparing) return;
+    if (!rows || rows.preparing || rows.awaitingUpdates) return;
     if (rows.width != list.bounds.size.width || ![rows.category isEqual:list.traitCollection.preferredContentSizeCategory]) {
         objc_setAssociatedObject(layout, @selector(sgr_pageRowHeights), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
@@ -99,12 +102,15 @@ static BOOL pageList(UICollectionView *list, UICollectionViewCell *cell) {
 }
 - (void)prepareForCollectionViewUpdates:(NSArray<UICollectionViewUpdateItem *> *)updates {
     SGRPageRowSizes *rows = SGRPageMeasurements((id)self);
+    rows.awaitingUpdates = NO;
     NSMutableDictionary *heights = rows.sgr_pageRowHeights;
     if (heights && updates.count) {
         [rows.fittedChanges removeAllObjects];
-        NSIndexPath *first = SGRFirstChangedItem(updates);
-        for (NSIndexPath *path in heights.allKeys)
-            if (!first || [path compare:first] != NSOrderedAscending) [heights removeObjectForKey:path];
+        if (!rows.updateRows || !rows.updateRows(((UICollectionViewLayout *)self).collectionView, updates)) {
+            NSIndexPath *first = SGRFirstChangedItem(updates);
+            for (NSIndexPath *path in heights.allKeys)
+                if (!first || [path compare:first] != NSOrderedAscending) [heights removeObjectForKey:path];
+        }
     }
     %orig;
 }

@@ -33,7 +33,9 @@ SGMotionTicket *SGMotionRequestFile(NSURL *remote, void (^done)(NSURL *)) {
     fileRequests++;
     SGMotionTicket *ticket = [SGMotionTicket new];
     fileTicket = ticket;
-    if (!holdFile) dispatch_async(dispatch_get_main_queue(), ^{ if (!ticket.cancelled) done(remote); });
+    if (!holdFile) dispatch_async(dispatch_get_main_queue(), ^{
+        if (!ticket.cancelled) done([remote.lastPathComponent isEqual:@"corrupt.mp4"] ? nil : remote);
+    });
     return ticket;
 }
 SGMotionTicket *SGMotionRequestSongCover(NSString *artist, NSString *album, NSString *song, NSString *albumURI, NSString *trackURI, CGFloat pixels, void (^done)(NSURL *)) {
@@ -292,6 +294,17 @@ int main(void) {
         waitFor(^BOOL { return delivered == 3; });
         CHECK([lookup(@"spotify:track:held").absoluteString isEqual:@"https://fixture.invalid/second.mp4"]);
         CHECK(delivered == 3 && heldRequests == 1);
+        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGKeyMotionSources: @[@"canvas", @"applemusic"]} forName:NSArgumentDomain];
+        allowAlbum = YES;
+        __block BOOL recovered = NO;
+        SGMotionRequestClip(@"spotify:track:corrupt", [NSURL URLWithString:@"https://fixture.invalid/corrupt.mp4"],
+            nil, nil, 720, ^(NSURL *file, NSString *source) {
+                CHECK([source isEqual:@"applemusic"] && [file.lastPathComponent isEqual:@"album.mp4"]);
+                recovered = YES;
+            });
+        waitFor(^BOOL { return recovered; });
+        allowAlbum = NO;
+        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGKeyMotionSources: @[@"canvas"]} forName:NSArgumentDomain];
         holdFile = YES;
         SGMotionTicket *walk = SGMotionRequestClip(@"spotify:track:cancel", [NSURL URLWithString:@"https://fixture.invalid/held.mp4"],
             nil, nil, 720, ^(NSURL *file, NSString *source) { CHECK(NO); });

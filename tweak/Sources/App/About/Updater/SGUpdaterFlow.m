@@ -108,8 +108,10 @@ static UIStackView *card(NSArray *views) {
 
 static UILabel *detail(void) {
     UILabel *label = SGUpdateLabel(nil, 15, UIFontWeightRegular, UIColor.secondaryLabelColor);
-    label.textAlignment = SGAccessibilityTextSize() ? NSTextAlignmentNatural : NSTextAlignmentRight;
-    [label setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    BOOL rtl = UIApplication.sharedApplication.userInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    label.textAlignment = SGAccessibilityTextSize() ? NSTextAlignmentNatural : (rtl ? NSTextAlignmentLeft : NSTextAlignmentRight);
+    label.lineBreakMode = NSLineBreakByWordWrapping;
+    [label setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh - 1 forAxis:UILayoutConstraintAxisHorizontal];
     return label;
 }
 
@@ -120,17 +122,45 @@ static UIStackView *settingsRow(NSString *title, NSString *symbol, UIView *acces
     [icon.widthAnchor constraintEqualToConstant:20].active = YES;
     UILabel *name = SGUpdateLabel(title, 15, UIFontWeightRegular, UIColor.whiteColor);
     UIStackView *labels = SGUpdateStack(warning ? @[name, warning] : @[name], 2);
-    UIStackView *pair = across(@[labels, accessory], 10);
-    if ([accessory isKindOfClass:UILabel.class]) {
-        if (SGAccessibilityTextSize()) {
-            pair.axis = UILayoutConstraintAxisVertical;
-            pair.spacing = 3;
-            pair.alignment = UIStackViewAlignmentFill;
-        } else {
-            [labels.widthAnchor constraintLessThanOrEqualToAnchor:pair.widthAnchor multiplier:0.48].active = YES;
-            [accessory setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
+    UIView *pair;
+    if ([accessory isKindOfClass:UILabel.class] && !SGAccessibilityTextSize()) {
+        // A horizontal UIStackView injects UISV-text-width-disambiguation (951) capping a multi-line value label at 50%.
+        pair = [UIView new];
+        labels.translatesAutoresizingMaskIntoConstraints = NO;
+        accessory.translatesAutoresizingMaskIntoConstraints = NO;
+        [pair addSubview:labels];
+        [pair addSubview:accessory];
+        [labels setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+        [name setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+        [name setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh + 1 forAxis:UILayoutConstraintAxisHorizontal];
+        [warning setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+        [warning setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh + 1 forAxis:UILayoutConstraintAxisHorizontal];
+        [accessory setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
+        NSLayoutConstraint *hugHeight = [pair.heightAnchor constraintEqualToConstant:0];
+        hugHeight.priority = UILayoutPriorityFittingSizeLevel;
+        [NSLayoutConstraint activateConstraints:@[
+            hugHeight,
+            [labels.leadingAnchor constraintEqualToAnchor:pair.leadingAnchor],
+            [labels.topAnchor constraintGreaterThanOrEqualToAnchor:pair.topAnchor],
+            [labels.bottomAnchor constraintLessThanOrEqualToAnchor:pair.bottomAnchor],
+            [labels.centerYAnchor constraintEqualToAnchor:pair.centerYAnchor],
+            [labels.widthAnchor constraintLessThanOrEqualToAnchor:pair.widthAnchor multiplier:0.48],
+            [accessory.leadingAnchor constraintEqualToAnchor:labels.trailingAnchor constant:10],
+            [accessory.trailingAnchor constraintEqualToAnchor:pair.trailingAnchor],
+            [accessory.topAnchor constraintGreaterThanOrEqualToAnchor:pair.topAnchor],
+            [accessory.bottomAnchor constraintLessThanOrEqualToAnchor:pair.bottomAnchor],
+            [accessory.centerYAnchor constraintEqualToAnchor:pair.centerYAnchor],
+        ]];
+    } else {
+        UIStackView *stack = across(@[labels, accessory], 10);
+        if ([accessory isKindOfClass:UILabel.class]) {
+            stack.axis = UILayoutConstraintAxisVertical;
+            stack.spacing = 3;
+            stack.alignment = UIStackViewAlignmentFill;
         }
+        pair = stack;
     }
+    [pair setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
     UIStackView *row = across(@[icon, pair], 12);
     row.layoutMarginsRelativeArrangement = YES;
     row.layoutMargins = UIEdgeInsetsMake(10, 0, 10, 0);
@@ -145,7 +175,12 @@ static UIButton *choice(NSString *title, NSString *symbol, UILabel *value, UILab
     UIStackView *row = settingsRow(title, symbol, value, warning);
     UIImageView *end = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:picker ? @"chevron.up.chevron.down" : @"chevron.forward"
         withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]]];
+    end.contentMode = UIViewContentModeScaleAspectFit;
     end.tintColor = UIColor.tertiaryLabelColor;
+    [end setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [end setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [end setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
+    [end setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     [row addArrangedSubview:end];
     row.userInteractionEnabled = NO;
     row.translatesAutoresizingMaskIntoConstraints = NO;
@@ -713,7 +748,7 @@ static BOOL validBundle(NSString *bundle) {
     dispatch_async(updateQueue(), ^{
         __block NSString *version;
         readDocument(url, ^BOOL(NSURL *local) {
-            version = SGUpdaterIPAVersion(local);
+            version = SGUpdaterIPAVersion(local, progress);
             return version.length > 0;
         });
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -855,14 +890,11 @@ static BOOL validBundle(NSString *bundle) {
             return;
         }
         __block NSURL *app;
-        BOOL readable = YES;
-        if (ipa) {
-            readable = readDocument(ipa, ^BOOL(NSURL *local) {
-                if (![spotifyVersion isEqual:SGUpdaterIPAVersion(local)]) return NO;
-                if (!progress.cancelled) app = SGUpdaterStage(version, local, bundle, extensions, widgets, work, progress);
-                return YES;
-            });
-        } else if (!progress.cancelled) app = SGUpdaterStage(version, nil, bundle, extensions, widgets, work, progress);
+        BOOL (^stage)(NSURL *) = ^BOOL(NSURL *local) {
+            app = SGUpdaterStage(version, local, spotifyVersion, bundle, extensions, widgets, work, progress);
+            return YES;
+        };
+        BOOL readable = ipa ? readDocument(ipa, stage) : stage(nil);
         if (!app || progress.cancelled) {
             if (mayRefresh && !progress.cancelled && progress.userInfo[SGUpdaterRejectedDigestsKey]) {
                 BOOL removed = removeWork(work);
@@ -882,7 +914,7 @@ static BOOL validBundle(NSString *bundle) {
         }
         [self phase:SGL(@"updater.signing", @"Signing Retrine…")];
         BOOL signedApp = [certificate withCredentials:^BOOL(NSData *p12, NSString *password, NSData *profile) {
-            return !progress.cancelled && SGUpdaterSign(app, p12, password, profile, bundle, extensions);
+            return SGUpdaterSign(app, p12, password, profile, bundle, extensions, progress);
         }];
         if (!signedApp || progress.cancelled) {
             [self cleanup:work error:progress.cancelled ? nil : SGL(@"updater.sign_error", @"Signing failed. Check the certificate, profile and bundle ID.")];

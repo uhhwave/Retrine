@@ -19,6 +19,7 @@ compile -DSG_LYRICS_TEST_STORE -DSGMusixmatchMinute=0.1 \
     "$SRC/Redesigned/BulkTranslation/BulkProvider.m" "$SRC/Redesigned/BulkTranslation/BulkTracks.m" \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" "$HERE/../native-glass-mode.m" \
     "$SRC/Core/TranslationStore/SGTranslationFiles.m" "$SRC/Core/TranslationStore/SGTranslationTransfer.m" \
+    "$SRC/Core/TranslationStore/SGTranslationStage.m" "$SRC/Core/TranslationStore/SGTranslationZIP.m" \
     "$SRC/Redesigned/Lyrics/AutoTranslation.m" "$SRC/Shared/LyricsTranslation/ConnectionTest.m" "$SRC/Shared/LyricsTranslation/ClaudeTranslate.m" "${AI_SERVICES_SOURCE:-$SRC/Shared/LyricsTranslation/AIServices.m}" \
     "$SRC/Shared/LyricsTranslation/SavedTranslations.m" "$SRC/Shared/LyricsTranslation/TranslatedTitles.m" "$SRC/Shared/LyricsTranslation/CredentialSettings.m" \
     "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/Lyrics/LyricsLanguage.m" "$SRC/Shared/Lyrics/Romanise.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGFileHash.m" "$SRC/Shared/AdBlock/Protobuf.m" "$SRC/Shared/LocalFiles/LocalFiles.m" \

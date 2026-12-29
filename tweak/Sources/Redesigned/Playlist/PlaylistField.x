@@ -93,36 +93,65 @@ static SGRArtworkField *putFieldUnder(UIView *page) {
 }
 %end
 
-static char kMarginsKey, kFromSafeAreaKey;
+static char kColumnKey, kFromSafeAreaKey;
 static BOOL sWritingMargins;
 
-static NSDirectionalEdgeInsets songMargins(UIView *list, NSDirectionalEdgeInsets margins) {
-    UIView *page = SGRPlaylistPageOf(list);
-    if (![SGRWidePane on:page]) {
-        objc_setAssociatedObject(list, &kMarginsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        return margins;
-    }
-    objc_setAssociatedObject(list, &kMarginsKey, [NSValue valueWithDirectionalEdgeInsets:margins], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    return NSDirectionalEdgeInsetsMake(0, 0, 0, SGRRightToLeft(list) ? page.safeAreaInsets.left : page.safeAreaInsets.right);
+// FTP centers the toolbar's readable mask on the list, not on the entire page.
+// During a side-player transition the list can extend beyond the page's safe edges.
+static UIEdgeInsets songMargins(UIView *list, UIView *page, CGFloat top, CGFloat bottom) {
+    CGRect room = [page convertRect:UIEdgeInsetsInsetRect(page.bounds, page.safeAreaInsets) toView:list];
+    CGFloat left = MAX(0, CGRectGetMinX(room) - CGRectGetMinX(list.bounds));
+    CGFloat right = MAX(0, CGRectGetMaxX(list.bounds) - CGRectGetMaxX(room));
+    CGFloat inset = MAX(0, (list.bounds.size.width - left - right - SGRHeaderColumn) / 2);
+    // Compositional sections read the physical pair as leading/trailing, then mirror their frames.
+    if (SGRRightToLeft(list) && [list isKindOfClass:UICollectionView.class] &&
+        [((UICollectionView *)list).collectionViewLayout isKindOfClass:UICollectionViewCompositionalLayout.class])
+        return UIEdgeInsetsMake(top, right + inset, bottom, left + inset);
+    return UIEdgeInsetsMake(top, left + inset, bottom, right + inset);
 }
+
+@interface SGRPlaylistColumn : NSObject
+@property(nonatomic) CGFloat width, left, right;
+@end
+@implementation SGRPlaylistColumn @end
 
 void SGRPlaylistWideMargins(UIScrollView *list) {
     if (!list.window) return;
-    NSValue *before = objc_getAssociatedObject(list, &kMarginsKey);
+    UIView *page = SGRPlaylistPageOf(list);
+    if (!page) return;
     NSNumber *safe = objc_getAssociatedObject(list, &kFromSafeAreaKey);
-    if (![SGRWidePane on:SGRPlaylistPageOf(list)]) {
+    if ([SGRWidePane on:page]) {
+        if (!safe) objc_setAssociatedObject(list, &kFromSafeAreaKey, @(list.insetsLayoutMarginsFromSafeArea), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (list.insetsLayoutMarginsFromSafeArea) list.insetsLayoutMarginsFromSafeArea = NO;
+    } else if (safe) {
         if (safe.boolValue) list.insetsLayoutMarginsFromSafeArea = YES;
         objc_setAssociatedObject(list, &kFromSafeAreaKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if (before) list.directionalLayoutMargins = before.directionalEdgeInsetsValue;
-        return;
+    } else if (list.traitCollection.userInterfaceIdiom != UIUserInterfaceIdiomPad) return;
+    UIEdgeInsets margins = list.layoutMargins;
+    UIEdgeInsets wanted = songMargins(list, page, margins.top, margins.bottom);
+    UIEdgeInsets minimum = list.insetsLayoutMarginsFromSafeArea ? list.safeAreaInsets : UIEdgeInsetsZero;
+    if (margins.left != MAX(wanted.left, minimum.left) || margins.right != MAX(wanted.right, minimum.right)) {
+        sWritingMargins = YES;
+        list.layoutMargins = wanted;
+        sWritingMargins = NO;
+        margins = list.layoutMargins;
     }
-    if (!safe) objc_setAssociatedObject(list, &kFromSafeAreaKey, @(list.insetsLayoutMarginsFromSafeArea), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (list.insetsLayoutMarginsFromSafeArea) list.insetsLayoutMarginsFromSafeArea = NO;
-    NSDirectionalEdgeInsets wide = songMargins(list, before ? before.directionalEdgeInsetsValue : list.directionalLayoutMargins);
-    if (NSDirectionalEdgeInsetsEqualToDirectionalEdgeInsets(list.directionalLayoutMargins, wide)) return;
-    sWritingMargins = YES;
-    list.directionalLayoutMargins = wide;
-    sWritingMargins = NO;
+    if (![list isKindOfClass:UICollectionView.class]) return;
+    UICollectionViewLayout *layout = ((UICollectionView *)list).collectionViewLayout;
+    if (![layout isKindOfClass:UICollectionViewCompositionalLayout.class]) return;
+    SGRPlaylistColumn *column = objc_getAssociatedObject(list, &kColumnKey);
+    if (!column) {
+        column = [SGRPlaylistColumn new];
+        objc_setAssociatedObject(list, &kColumnKey, column, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGFloat width = list.bounds.size.width;
+    if (column.width == width && column.left == margins.left && column.right == margins.right) return;
+    // A reversed player animator restores bounds without necessarily discarding
+    // the expanded section attributes. Publish the new inputs before invalidating.
+    column.width = width;
+    column.left = margins.left;
+    column.right = margins.right;
+    [layout invalidateLayout];
 }
 
 // The list paints itself the base surface from its own pass rather than through a layer that the repaint
@@ -134,7 +163,15 @@ void SGRPlaylistWideMargins(UIScrollView *list) {
 %hook SGRPlaylistList
 - (void)setDirectionalLayoutMargins:(NSDirectionalEdgeInsets)margins {
     BOOL writing = sWritingMargins;
-    if (!writing) margins = songMargins((UIView *)self, margins);
+    if (!writing) {
+        UIView *list = (UIView *)self, *page = SGRPlaylistPageOf(list);
+        if ([SGRWidePane on:page]) {
+            UIEdgeInsets own = songMargins(list, page, margins.top, margins.bottom);
+            BOOL rtl = SGRRightToLeft(list);
+            margins.leading = rtl ? own.right : own.left;
+            margins.trailing = rtl ? own.left : own.right;
+        }
+    }
     sWritingMargins = YES;
     %orig(margins);
     sWritingMargins = writing;
@@ -143,11 +180,8 @@ void SGRPlaylistWideMargins(UIScrollView *list) {
 - (void)setLayoutMargins:(UIEdgeInsets)margins {
     BOOL writing = sWritingMargins;
     if (!writing) {
-        BOOL rtl = SGRRightToLeft((UIView *)self);
-        NSDirectionalEdgeInsets own = NSDirectionalEdgeInsetsMake(margins.top, rtl ? margins.right : margins.left,
-                                                                  margins.bottom, rtl ? margins.left : margins.right);
-        own = songMargins((UIView *)self, own);
-        margins = UIEdgeInsetsMake(own.top, rtl ? own.trailing : own.leading, own.bottom, rtl ? own.leading : own.trailing);
+        UIView *list = (UIView *)self, *page = SGRPlaylistPageOf(list);
+        if ([SGRWidePane on:page]) margins = songMargins(list, page, margins.top, margins.bottom);
     }
     sWritingMargins = YES;
     %orig(margins);
@@ -157,6 +191,11 @@ void SGRPlaylistWideMargins(UIScrollView *list) {
 - (void)layoutSubviews {
     // On 9.1.x Spotify adds the notch to margins that already hold the songs in a column.
     if (SGRAppTurns()) ((UIView *)self).insetsLayoutMarginsFromSafeArea = NO;
+    // The header sets the leading constraint before Auto Layout gives the list its new width.
+    UIView *view = (UIView *)self;
+    if (objc_getAssociatedObject(self, &kFromSafeAreaKey) || view.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
+        SGRPlaylistWideMargins((UIScrollView *)view);
+    }
     %orig;
     UIScrollView *list = (UIScrollView *)self;
     if (list.backgroundColor && SGIsBaseSurface(list.backgroundColor.CGColor)) list.backgroundColor = UIColor.clearColor;

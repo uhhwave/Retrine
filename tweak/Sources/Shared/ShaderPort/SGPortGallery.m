@@ -1,6 +1,6 @@
 #import "SGPortGallery.h"
 #import "SGPortRenderer.h"
-#import "SGPortPerformance.h"
+#import "SGPortRenderPolicy.h"
 #import "Core/SGCore.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import <Metal/Metal.h>
@@ -18,6 +18,7 @@ NSString *const SGPortGalleryFilterHDR       = @"hdr";
 
 static const NSUInteger kSGPortGalleryMaxRecents = 16;
 static const NSUInteger kSGPortGalleryMaxLiveCards = 4;
+static const NSUInteger kSGPortGalleryTextureBudgetBytes = 2 * 1024 * 1024;
 static const int kSGPortGalleryThumbWidth = 160;
 static const int kSGPortGalleryThumbHeight = 100;
 
@@ -282,42 +283,66 @@ NSArray<SGPortShader *> *SGPortGalleryFilterShaders(NSArray<SGPortShader *> *sha
 #pragma mark - Offscreen Metal Preview Renderer
 
 @interface SGPortGalleryPreviewEngine : NSObject
-+ (instancetype)shared;
+@property (nonatomic, readonly) NSUInteger revision;
+- (instancetype)initWithEligibility:(BOOL (^)(void))eligible;
+- (void)invalidate;
 - (UIImage *)cachedThumbnailForShader:(SGPortShader *)shader;
 - (void)renderThumbnailForShader:(SGPortShader *)shader time:(float)time completion:(void (^)(UIImage *image))completion;
 @end
 
 @implementation SGPortGalleryPreviewEngine {
     dispatch_queue_t _queue;
-    NSCache<NSString *, UIImage *> *_thumbnails;
-    NSCache<NSString *, SGPortRenderer *> *_renderers;
-    NSMutableSet<NSString *> *_inFlight;
+    NSProgress *_generation;
+    BOOL (^_eligible)(void);
+    NSCache<NSArray *, UIImage *> *_thumbnails;
+    NSMutableSet<NSArray *> *_inFlight;
+    NSMutableDictionary<NSArray *, SGPortRenderer *> *_renderers;
+    NSMutableArray<NSArray *> *_recent;
     id<MTLTexture> _target;
     NSMutableData *_pixelBuffer;
 }
 
-+ (instancetype)shared {
-    static SGPortGalleryPreviewEngine *engine;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ engine = [self new]; });
-    return engine;
-}
-
-- (instancetype)init {
+- (instancetype)initWithEligibility:(BOOL (^)(void))eligible {
     if (!(self = [super init])) return nil;
     _queue = dispatch_queue_create("app.retrine.shader-gallery-preview", DISPATCH_QUEUE_SERIAL);
+    _generation = [NSProgress discreteProgressWithTotalUnitCount:1];
+    NSUInteger revision = _revision = SGShaderPortImports();
+    _eligible = ^BOOL{ return revision == SGShaderPortImports() && !SGShaderPortLibraryLoading() && eligible(); };
     _thumbnails = [NSCache new];
     _thumbnails.countLimit = 64;
-    _renderers = [NSCache new];
-    _renderers.countLimit = 8;
+    _renderers = [NSMutableDictionary dictionary];
+    _recent = [NSMutableArray array];
     _inFlight = [NSMutableSet set];
     _pixelBuffer = [NSMutableData dataWithLength:(NSUInteger)(kSGPortGalleryThumbWidth * kSGPortGalleryThumbHeight * 4)];
     return self;
 }
 
+- (void)invalidate {
+    SGPortCancelPreparation(_generation);
+}
+
+- (NSArray *)keyForShader:(SGPortShader *)shader {
+    return @[@(shader.spot), shader.identifier, @(_revision), shader];
+}
+
 - (UIImage *)cachedThumbnailForShader:(SGPortShader *)shader {
-    if (!shader.identifier.length) return nil;
-    return [_thumbnails objectForKey:shader.identifier];
+    if (!shader.identifier.length || _generation.cancelled || !_eligible()) return nil;
+    return [_thumbnails objectForKey:[self keyForShader:shader]];
+}
+
+- (void)cacheRenderer:(SGPortRenderer *)renderer forKey:(NSArray *)key {
+    NSUInteger bytes = _target.allocatedSize + renderer.previewTextureBytes;
+    for (SGPortRenderer *cached in _renderers.objectEnumerator) bytes += cached.previewTextureBytes;
+    while (_recent.count && (_recent.count >= 2 * kSGPortGalleryMaxLiveCards || bytes > kSGPortGalleryTextureBudgetBytes)) {
+        NSArray *oldest = _recent.firstObject;
+        bytes -= _renderers[oldest].previewTextureBytes;
+        [_renderers removeObjectForKey:oldest];
+        [_recent removeObjectAtIndex:0];
+    }
+    if (bytes <= kSGPortGalleryTextureBudgetBytes) {
+        _renderers[key] = renderer;
+        [_recent addObject:key];
+    }
 }
 
 static UIImage *renderLockCardThumbnail(SGPortShader *shader) {
@@ -357,84 +382,78 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
     return image;
 }
 
-- (void)renderThumbnailForShader:(SGPortShader *)shader time:(float)time completion:(void (^)(UIImage *image))completion {
-    if (!shader || !shader.identifier.length || shader.problem.length) {
-        if (completion) completion(nil);
-        return;
+- (UIImage *)drawPreview:(SGPortRenderer *)renderer time:(float)time {
+    if (!_target || _target.device != renderer.device) {
+        MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+            width:kSGPortGalleryThumbWidth height:kSGPortGalleryThumbHeight mipmapped:NO];
+        desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModeShared;
+        _target = [renderer.device newTextureWithDescriptor:desc];
     }
+    if (!_target || _generation.cancelled) return nil;
+    SGPortFrame frame = {0};
+    frame.size = CGSizeMake(kSGPortGalleryThumbWidth, kSGPortGalleryThumbHeight);
+    frame.scale = 1.0f;
+    frame.time = time;
+    frame.delta = 1.0f / 30.0f;
+    frame.playing = YES;
+    frame.bass = 0.45f + 0.25f * sinf(time * 2.1f);
+    frame.mid = 0.35f + 0.20f * cosf(time * 1.5f);
+    frame.treble = 0.25f;
+    frame.beat = 0.5f + 0.5f * sinf(time * 3.0f);
+    frame.focusX = 0.5f;
+    frame.focusY = 0.5f;
+    frame.focusRadius = 0.35f;
+    frame.rail.rect = (simd_float4){0, 0, kSGPortGalleryThumbWidth, kSGPortGalleryThumbHeight};
+    frame.rail.selection = (simd_float4){0, 1, 0.5f, 0.5f};
+    id<MTLCommandBuffer> cmd = [renderer draw:frame into:_target opaque:YES];
+    if (!cmd || !SGPortRenderCheck(_generation, _eligible, cmd)) return nil;
+    [cmd waitUntilCompleted];
+    if (_generation.cancelled || cmd.status != MTLCommandBufferStatusCompleted) return nil;
+    [_target getBytes:_pixelBuffer.mutableBytes bytesPerRow:(NSUInteger)kSGPortGalleryThumbWidth * 4
+           fromRegion:MTLRegionMake2D(0, 0, kSGPortGalleryThumbWidth, kSGPortGalleryThumbHeight) mipmapLevel:0];
+    return imageFromBGRA(_pixelBuffer.bytes, kSGPortGalleryThumbWidth, kSGPortGalleryThumbHeight);
+}
+
+- (void)renderThumbnailForShader:(SGPortShader *)shader time:(float)time completion:(void (^)(UIImage *image))completion {
+    if (!shader.identifier.length || shader.problem.length || _generation.cancelled || !_eligible()) return;
+    NSArray *key = [self keyForShader:shader];
     if (shader.lockStyle && !shader.source.length) {
-        UIImage *card = [_thumbnails objectForKey:shader.identifier];
-        if (!card) {
-            card = renderLockCardThumbnail(shader);
-            if (card) [_thumbnails setObject:card forKey:shader.identifier];
-        }
+        UIImage *card = [_thumbnails objectForKey:key] ?: renderLockCardThumbnail(shader);
+        if (card) [_thumbnails setObject:card forKey:key];
         if (completion) completion(card);
         return;
     }
-    NSString *key = shader.identifier;
-    @synchronized (_inFlight) {
-        if ([_inFlight containsObject:key]) return;
-        [_inFlight addObject:key];
-    }
-    dispatch_async(_queue, ^{
-        @autoreleasepool {
-            UIImage *result = nil;
-            SGPortRenderer *renderer = [self->_renderers objectForKey:key];
-            if (!renderer) {
-                renderer = [[SGPortRenderer alloc] initWithShader:shader];
-                if (renderer && !renderer.problem) [self->_renderers setObject:renderer forKey:key];
-                else renderer = nil;
+    if ([_inFlight containsObject:key]) return;
+    [_inFlight addObject:key];
+    __weak typeof(self) weak = self;
+    dispatch_async(_queue, ^{ @autoreleasepool {
+        SGPortGalleryPreviewEngine *engine = weak;
+        if (!engine || engine->_generation.cancelled) return;
+        UIImage *result = nil;
+        NSString *problem = nil;
+        if (SGPortRenderCheck(engine->_generation, engine->_eligible, nil) && !shader.problem) {
+            SGPortRenderer *renderer = engine->_renderers[key];
+            if (renderer) {
+                [engine->_renderers removeObjectForKey:key];
+                [engine->_recent removeObject:key];
+            } else {
+                renderer = [[SGPortRenderer alloc] initWithShader:shader job:engine->_generation
+                    previewMaxPixelSize:MAX(kSGPortGalleryThumbWidth, kSGPortGalleryThumbHeight)];
             }
-            if (renderer && renderer.device) {
-                if (!self->_target || self->_target.device != renderer.device) {
-                    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
-                                                                                                      width:kSGPortGalleryThumbWidth
-                                                                                                     height:kSGPortGalleryThumbHeight
-                                                                                                  mipmapped:NO];
-                    desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-                    desc.storageMode = MTLStorageModeShared;
-                    self->_target = [renderer.device newTextureWithDescriptor:desc];
-                }
-                if (self->_target) {
-                    SGPortFrame frame = {0};
-                    frame.size = CGSizeMake(kSGPortGalleryThumbWidth, kSGPortGalleryThumbHeight);
-                    frame.scale = 1.0f;
-                    frame.time = time;
-                    frame.delta = 1.0f / 30.0f;
-                    frame.playing = YES;
-                    frame.bass = 0.45f + 0.25f * sinf(time * 2.1f);
-                    frame.mid = 0.35f + 0.20f * cosf(time * 1.5f);
-                    frame.treble = 0.25f;
-                    frame.beat = 0.5f + 0.5f * sinf(time * 3.0f);
-                    frame.focusX = 0.5f;
-                    frame.focusY = 0.5f;
-                    frame.focusRadius = 0.35f;
-                    frame.rail.rect = (simd_float4){0, 0, kSGPortGalleryThumbWidth, kSGPortGalleryThumbHeight};
-                    frame.rail.selection = (simd_float4){0, 1, 0.5f, 0.5f};
-
-                    id<MTLCommandBuffer> cmd = [renderer draw:frame into:self->_target opaque:YES];
-                    if (cmd) {
-                        [cmd commit];
-                        [cmd waitUntilCompleted];
-                        if (cmd.status == MTLCommandBufferStatusCompleted) {
-                            [self->_target getBytes:self->_pixelBuffer.mutableBytes
-                                        bytesPerRow:(NSUInteger)kSGPortGalleryThumbWidth * 4
-                                         fromRegion:MTLRegionMake2D(0, 0, kSGPortGalleryThumbWidth, kSGPortGalleryThumbHeight)
-                                        mipmapLevel:0];
-                            result = imageFromBGRA(self->_pixelBuffer.bytes, kSGPortGalleryThumbWidth, kSGPortGalleryThumbHeight);
-                            if (result) [self->_thumbnails setObject:result forKey:key];
-                        }
-                    }
-                }
-            }
-            @synchronized (self->_inFlight) {
-                [self->_inFlight removeObject:key];
-            }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (completion) completion(result);
-            });
+            if (renderer.failure == SGPortFailurePermanent) problem = renderer.problem;
+            if (renderer && !renderer.problem && !engine->_generation.cancelled)
+                result = [engine drawPreview:renderer time:time];
+            if (result) [engine cacheRenderer:renderer forKey:key];
         }
-    });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [engine->_inFlight removeObject:key];
+            if (engine->_generation.cancelled || !engine->_eligible() || shader.problem) return;
+            if (problem) shader.problem = problem;
+            if (result) [engine->_thumbnails setObject:result forKey:key];
+            if (completion) completion(result);
+        });
+    }});
 }
 
 @end
@@ -487,7 +506,7 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
 @end
 
 @interface SGPortGalleryCardCell : UICollectionViewCell
-@property (nonatomic, copy) NSString *shaderIdentifier;
+@property (nonatomic, strong) SGPortShader *shader;
 @property (nonatomic, copy) dispatch_block_t onToggleFavorite;
 - (void)configureOffSelected:(BOOL)selected;
 - (void)configureShader:(SGPortShader *)shader selected:(BOOL)selected favorite:(BOOL)favorite thumbnail:(UIImage *)thumbnail;
@@ -601,7 +620,7 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
 }
 
 - (void)configureOffSelected:(BOOL)selected {
-    self.shaderIdentifier = @"off";
+    self.shader = nil;
     _preview.image = nil;
     _offIcon.hidden = NO;
     _favButton.hidden = YES;
@@ -612,7 +631,7 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
 }
 
 - (void)configureShader:(SGPortShader *)shader selected:(BOOL)selected favorite:(BOOL)favorite thumbnail:(UIImage *)thumbnail {
-    self.shaderIdentifier = shader.identifier;
+    self.shader = shader;
     _preview.image = thumbnail;
     _offIcon.hidden = YES;
     _favButton.hidden = NO;
@@ -656,6 +675,9 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
     UISearchController *_searchController;
     NSArray<SGPortShader *> *_displayedShaders;
     NSArray<NSDictionary *> *_chipItems;
+    SGPortGalleryPreviewEngine *_previews;
+    SGPortRenderState _renderState;
+    BOOL _appeared;
     CADisplayLink *_liveLink;
     CFTimeInterval _liveStarted;
     NSUInteger _liveCursor;
@@ -664,6 +686,7 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
 }
 
 - (void)dealloc {
+    [_previews invalidate];
     [_liveLink invalidate];
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
@@ -810,10 +833,9 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
     ]];
 
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    for (NSString *name in @[UIApplicationDidBecomeActiveNotification, UIApplicationWillResignActiveNotification,
-                             UIApplicationDidEnterBackgroundNotification, NSProcessInfoPowerStateDidChangeNotification,
-                             NSProcessInfoThermalStateDidChangeNotification, UIAccessibilityReduceMotionStatusDidChangeNotification]) {
-        [center addObserver:self selector:@selector(updateLiveAnimation) name:name object:nil];
+    SGPortObserveRenderState(self, @selector(renderStateChanged:));
+    for (NSString *name in @[UIApplicationDidReceiveMemoryWarningNotification, UIAccessibilityReduceMotionStatusDidChangeNotification]) {
+        [center addObserver:self selector:@selector(renderStateChanged:) name:name object:nil];
     }
 
     [self reloadGallery];
@@ -934,11 +956,20 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    [self updateLiveAnimation];
+    _appeared = YES;
+    _renderState.sceneInactive = NO;
+    [self updateLiveAnimationReloadingGrid:YES];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
+    _appeared = NO;
+    [self stopPreviews];
     [super viewWillDisappear:animated];
+}
+
+- (void)stopPreviews {
+    [_previews invalidate];
+    _previews = nil;
     [_liveLink invalidate];
     _liveLink = nil;
 }
@@ -950,18 +981,33 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
     } completion:nil];
 }
 
-- (void)updateLiveAnimation {
-    BOOL allowed = self.isViewLoaded && self.view.window != nil &&
-        !UIAccessibilityIsReduceMotionEnabled() &&
-        !NSProcessInfo.processInfo.lowPowerModeEnabled &&
-        !SGCloverPaused() &&
-        UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
-    if (!allowed) {
-        [_liveLink invalidate];
-        _liveLink = nil;
+- (BOOL)previewEligible {
+    UIWindow *window = self.viewIfLoaded.window;
+    return _appeared && window && SGPortRenderAllowed(_renderState, window) && SGPortVisible(self.view);
+}
+
+- (void)renderStateChanged:(NSNotification *)note {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self renderStateChanged:note]; });
         return;
     }
-    if (!_liveLink) {
+    if (!SGPortUpdateRenderState(&_renderState, self.viewIfLoaded.window, note)) return;
+    if ([note.name isEqual:UIApplicationDidReceiveMemoryWarningNotification]) {
+        [self stopPreviews];
+        return;
+    }
+    if ([note.name isEqual:UIAccessibilityReduceMotionStatusDidChangeNotification]) [self stopPreviews];
+    [self updateLiveAnimationReloadingGrid:YES];
+}
+
+- (void)updateLiveAnimationReloadingGrid:(BOOL)reload {
+    if (![self previewEligible]) { [self stopPreviews]; return; }
+    if (!_previews) {
+        __weak typeof(self) weak = self;
+        _previews = [[SGPortGalleryPreviewEngine alloc] initWithEligibility:^BOOL{ return [weak previewEligible]; }];
+        if (reload) [_gridView reloadData];
+    }
+    if (!_liveLink && !UIAccessibilityIsReduceMotionEnabled()) {
         _liveStarted = CACurrentMediaTime();
         _liveLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(tickLivePreviews:)];
         _liveLink.preferredFrameRateRange = CAFrameRateRangeMake(8, 15, 15);
@@ -969,14 +1015,25 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
     }
 }
 
+- (void)requestPreview:(SGPortGalleryCardCell *)cell time:(float)time {
+    if (!_previews) [self updateLiveAnimationReloadingGrid:NO];
+    __weak SGPortGalleryCardCell *weakCell = cell;
+    SGPortShader *shader = cell.shader;
+    [_previews renderThumbnailForShader:shader time:time completion:^(UIImage *image) {
+        SGPortGalleryCardCell *current = weakCell;
+        if (current.shader == shader) [current setPreviewImage:image];
+    }];
+}
+
 - (void)tickLivePreviews:(CADisplayLink *)link {
+    if (link != _liveLink) return;
     NSArray<UICollectionViewCell *> *visible = _gridView.visibleCells;
     if (!visible.count) return;
     NSMutableArray<SGPortGalleryCardCell *> *cards = [NSMutableArray array];
     for (UICollectionViewCell *cell in visible) {
         if ([cell isKindOfClass:SGPortGalleryCardCell.class]) {
             SGPortGalleryCardCell *c = (SGPortGalleryCardCell *)cell;
-            if (c.shaderIdentifier.length && ![c.shaderIdentifier isEqualToString:@"off"]) [cards addObject:c];
+            if (c.shader && !c.shader.problem && !(c.shader.lockStyle && !c.shader.source.length)) [cards addObject:c];
         }
     }
     if (!cards.count) return;
@@ -984,18 +1041,7 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
     float t = (float)(CACurrentMediaTime() - _liveStarted);
     NSUInteger start = _liveCursor % cards.count;
     _liveCursor++;
-    SGPortGalleryCardCell *cell = cards[start % count];
-    NSString *ident = cell.shaderIdentifier;
-    SGPortShader *target = nil;
-    for (SGPortShader *s in _displayedShaders) {
-        if ([s.identifier isEqualToString:ident]) { target = s; break; }
-    }
-    if (!target || (target.lockStyle && !target.source.length) || target.problem.length) return;
-    __weak SGPortGalleryCardCell *weakCell = cell;
-    [[SGPortGalleryPreviewEngine shared] renderThumbnailForShader:target time:t completion:^(UIImage *image) {
-        SGPortGalleryCardCell *strongCell = weakCell;
-        if (strongCell && [strongCell.shaderIdentifier isEqualToString:ident]) [strongCell setPreviewImage:image];
-    }];
+    [self requestPreview:cards[start % count] time:t];
 }
 
 #pragma mark - Data & Filtering
@@ -1034,7 +1080,10 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
     _displayedShaders = SGPortGalleryFilterShaders(spotShaders, self.activeFilter, self.activeCollectionID, self.searchText);
     if (self.isViewLoaded) {
         [_chipBar reloadData];
-        [_gridView reloadData];
+        if (_previews && _previews.revision != SGShaderPortImports()) {
+            [self stopPreviews];
+            [self updateLiveAnimationReloadingGrid:YES];
+        } else [_gridView reloadData];
     }
 }
 
@@ -1121,7 +1170,7 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
     SGPortShader *shader = _displayedShaders[idx];
     BOOL selected = [pickedID isEqualToString:shader.identifier];
     BOOL favorite = SGPortGalleryIsFavorite(shader.identifier);
-    UIImage *thumb = [[SGPortGalleryPreviewEngine shared] cachedThumbnailForShader:shader];
+    UIImage *thumb = [_previews cachedThumbnailForShader:shader];
     [cell configureShader:shader selected:selected favorite:favorite thumbnail:thumb];
 
     __weak typeof(self) weakSelf = self;
@@ -1133,13 +1182,7 @@ static UIImage *imageFromBGRA(const void *bytes, int width, int height) {
         [strong reloadGallery];
     };
 
-    if (!thumb && !shader.problem.length) {
-        __weak SGPortGalleryCardCell *weakCell = cell;
-        [[SGPortGalleryPreviewEngine shared] renderThumbnailForShader:shader time:0.8f completion:^(UIImage *image) {
-            SGPortGalleryCardCell *strongCell = weakCell;
-            if (strongCell && [strongCell.shaderIdentifier isEqualToString:ident]) [strongCell setPreviewImage:image];
-        }];
-    }
+    if (!thumb && !shader.problem.length) [self requestPreview:cell time:0.8f];
     return cell;
 }
 

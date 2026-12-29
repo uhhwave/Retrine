@@ -32,7 +32,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Shared/ListeningStats/TopChartPage.m "$SRC"/Shared/ListeningStats/RecapStory.m \
     "$SRC"/Shared/ListeningStats/StatsPages.m "$SRC"/Shared/ListeningStats/SGTimes.m \
     "$SRC"/Shared/ListeningStats/OtherDevices.m "$SRC"/Shared/ListeningStats/SGOtherPlays.m "$SRC"/Shared/AdBlock/Protobuf.m \
-    "$SRC"/Settings/SGPage.m "$SRC/Settings/SGRestartBar.m" "$SRC"/Settings/SGPageStyle.m "$SRC"/Settings/SGModPage.m "$SRC/Settings/SGPictureCell.m" "$SRC"/Settings/SGSettingsSearch.m \
+    "$SRC"/Settings/SGPage.m "$SRC/Settings/SGRestartBar.m" "$SRC"/Settings/SGPageStyle.m "$SRC/Core/SGBackdropLuma.m" "$SRC"/Settings/SGModPage.m "$SRC/Settings/SGPictureCell.m" "$SRC"/Settings/SGSettingsSearch.m \
     "$SRC"/Settings/SGSettingsIndex.m "$SRC"/Settings/SGGlowSwitch.m \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m \
     "$SRC"/Core/SGGlass.m "$SRC"/Core/SGLocalize.m "$SRC"/Core/SGDataRoot.m \

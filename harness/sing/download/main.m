@@ -114,6 +114,48 @@ static int checkUpdate(NSURL *sing) {
     return failures ? 1 : 0;
 }
 
+static SGModelStore *heldStore(const SGModelFiles *models, NSInteger count, NSString *folder, NSMutableArray *requests);
+static const char abcHash[] = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+static void checkCombinedProgress(void) {
+    static const SGModelFile fullFile = {@"weights", 43, "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592"};
+    static const SGModelFile stemsFile = {@"weights", 3, abcHash};
+    static const int parts[] = {0, 1};
+    static const SGModelFiles models[] = {
+        {@"full", @"stage-full", @"harness.full", &fullFile, 1},
+        {@"stems", @"stage-stems", @"harness.stems", &stemsFile, 1},
+        {.folder = @"both", .partCount = 2, .parts = parts},
+    };
+    NSMutableArray *requests = [NSMutableArray array];
+    SGModelStore *store = heldStore(models, 3, @"Combined", requests);
+    store.chosen = 2;
+    NSArray *contents = @[@"The quick brown fox jumps over the lazy dog", @"abc"];
+    for (NSNumber *part in store.missing) {
+        const SGModelFiles *model = &models[part.integerValue];
+        NSURL *stage = [store.folder URLByAppendingPathComponent:model->staging];
+        [NSFileManager.defaultManager createDirectoryAtURL:stage withIntermediateDirectories:YES attributes:nil error:nil];
+        NSURL *file = [stage URLByAppendingPathComponent:model->files[0].path];
+        CHECK([contents[part.integerValue] writeToURL:file atomically:YES encoding:NSUTF8StringEncoding error:nil], @"stage %@", model->folder);
+    }
+    NSString *both = SGModelBytes(46);
+    __block double least = 1, partial = -1, expected = 0;
+    __block BOOL throughout = YES;
+    id watch = [NSNotificationCenter.defaultCenter addObserverForName:store.notification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (!store.downloading) return;
+        least = MIN(least, store.progress);
+        throughout &= [store.downloadText isEqualToString:both];
+        if (partial < 0 && store.missing.count == 1) {
+            partial = store.progress;
+            expected = [store isComplete:0] ? 43.0 / 46 : 3.0 / 46;
+        }
+    }];
+    [store download];
+    runUntil(^BOOL { return !store.downloading || requests.count; }, 5);
+    [NSNotificationCenter.defaultCenter removeObserver:watch];
+    CHECK(store.state == SGModelReady && store.urls.count == 2 && !store.error && !requests.count, @"one download recovers both models without a request (%@)", store.error ?: @"no error");
+    CHECK(least == 0 && partial == expected && throughout, @"progress includes both models (%.3f after the first installation) and reads %@ throughout", partial, both);
+}
+
 // Combined has no files of its own: Ready with both of its models in, their folders in the order they run; missing the one
 // that is not, whose size is what the next download brings. The other models are never its parts.
 static int checkCombined(NSURL *sing) {
@@ -158,20 +200,7 @@ static int checkCombined(NSURL *sing) {
     SGSingDeleteModel();
     CHECK(!exists(full) && !exists(stems) && store.missing.count == 2, @"removing Combined with both in takes both");
 
-    // Every file already in the staging folders, so the run asks the server for none: it puts one model in and goes on to the other.
-    standIn([sing URLByAppendingPathComponent:@"download-ane"], fullFiles);
-    standIn([sing URLByAppendingPathComponent:@"download-stems"], stemsFiles);
-    __block double least = 1, half = 0;
-    __block BOOL throughout = YES;
-    id watch = [NSNotificationCenter.defaultCenter addObserverForName:SGSingChangedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        if (store.downloading) least = MIN(least, store.progress), throughout &= [store.downloadText isEqualToString:both];
-        if (store.downloading && exists(full) && !exists(stems)) half = store.progress;
-    }];
-    SGSingDownloadModel();
-    runUntil(^BOOL { return !store.downloading; }, 30);
-    [NSNotificationCenter.defaultCenter removeObserver:watch];
-    CHECK(SGSingModelCurrentState() == SGSingModelReady && exists(full) && exists(stems) && !store.error, @"one download brings both models, one after the other (%@)", store.error ?: @"no error");
-    CHECK(least == 0 && half > 0.9 && throughout, @"its progress is both's (%.3f with the full model in) and it reads %@ throughout", half, both);
+    checkCombinedProgress();
     [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeySingModel];
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
@@ -233,6 +262,152 @@ static int checkLight(NSURL *sing) {
     return failures ? 1 : 0;
 }
 
+@interface HeldTask : NSObject
+@property (nonatomic, copy) NSString *taskDescription;
+@property (nonatomic, copy) void (^completion)(NSData *);
+@property (nonatomic, strong) NSData *resumeData;
+@property (nonatomic) NSUInteger taskIdentifier;
+@property (nonatomic) int64_t countOfBytesReceived;
+@property (nonatomic) BOOL cancelled;
+@end
+@implementation HeldTask
+- (NSURLSessionTaskState)state { return NSURLSessionTaskStateRunning; }
+- (void)resume {}
+- (void)cancel { self.cancelled = YES; }
+- (void)cancelByProducingResumeData:(void (^)(NSData *))completion { self.completion = completion; }
+- (void)finishCancel:(NSData *)data {
+    CHECK(self.completion != nil, @"a pending task was cancelled");
+    if (self.completion) self.completion(data);
+    self.completion = nil;
+}
+@end
+
+@interface HeldSession : NSObject
+@property (nonatomic, strong) NSMutableArray<HeldTask *> *tasks;
+@property (nonatomic, strong) NSOperationQueue *delegateQueue;
+@property (nonatomic, strong) dispatch_group_t recovery;
+@property (nonatomic, copy) void (^discovery)(NSArray<HeldTask *> *);
+@end
+@implementation HeldSession
+- (id)session { return self; }
+- (void)getAllTasksWithCompletionHandler:(void (^)(NSArray<HeldTask *> *))completion { self.discovery = completion; }
+- (HeldTask *)downloadTaskWithResumeData:(NSData *)data {
+    HeldTask *task = [HeldTask new];
+    task.resumeData = data;
+    [self.tasks addObject:task];
+    return task;
+}
+- (HeldTask *)downloadTaskWithURL:(NSURL *)url { return [self downloadTaskWithResumeData:nil]; }
+@end
+
+@interface HeldStore : SGModelStore
+@property (nonatomic, strong) HeldSession *network;
+@end
+@implementation HeldStore
+- (id)sessionOverCellular:(BOOL)cellular { return self.network; }
+@end
+
+static void checkDiscovery(HeldStore *store) {
+    NSMutableArray<HeldTask *> *tasks = store.network.tasks;
+    NSURL *note = [store.folder URLByAppendingPathComponent:@"downloading.plist"];
+    [NSFileManager.defaultManager createDirectoryAtURL:store.folder withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *run = NSUUID.UUID.UUIDString;
+    NSDictionary *manifest = @{@"models": @[@"m"], @"cellular": @NO, @"run": run};
+    CHECK([manifest writeToURL:note error:nil], @"restore an interrupted background run");
+    HeldTask *a = [HeldTask new], *b = [HeldTask new];
+    a.taskDescription = [run stringByAppendingString:@"m/a"];
+    b.taskDescription = [run stringByAppendingString:@"m/b"];
+    a.taskIdentifier = 1;
+    b.taskIdentifier = 2;
+    [store carryOn];
+    CHECK(store.downloading && store.network.discovery, @"restoration waits for task discovery");
+    [store cancel];
+    [store download];
+    CHECK(store.downloading && !tasks.count, @"resume cannot race undiscovered background tasks");
+    if (store.network.discovery) store.network.discovery(@[a, b]);
+    store.network.discovery = nil;
+    runUntil(^BOOL { return (a.completion && b.completion) || a.cancelled || b.cancelled; }, 5);
+    CHECK(a.completion && b.completion && !tasks.count, @"discovery starts both resume-data cancellations before replacement");
+    NSData *first = [@"resume-b" dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *second = [@"resume-a" dataUsingEncoding:NSUTF8StringEncoding];
+    [b finishCancel:first];
+    runUntil(^BOOL { return tasks.count > 0; }, 5);
+    CHECK(tasks.count == 1 && [tasks.firstObject.taskDescription hasSuffix:@"/b"] && [tasks.firstObject.resumeData isEqual:first],
+          @"only the restored piece whose cancellation finished resumes");
+    [a finishCancel:second];
+    runUntil(^BOOL { return tasks.count == 2; }, 5);
+    CHECK(tasks.count == 2 && [tasks.lastObject.taskDescription hasSuffix:@"/a"] && [tasks.lastObject.resumeData isEqual:second],
+          @"the other restored piece consumes its own resume data");
+    [store remove];
+    for (HeldTask *task in tasks) [task finishCancel:nil];
+    [tasks removeAllObjects];
+}
+
+static SGModelStore *heldStore(const SGModelFiles *models, NSInteger count, NSString *folder, NSMutableArray *requests) {
+    HeldStore *store = [[HeldStore alloc] initWithModels:models count:count repo:@"https://example.invalid/" folder:folder key:[@"harness." stringByAppendingString:folder]];
+    store.notification = folder;
+    store.network = [HeldSession new];
+    store.network.recovery = dispatch_group_create();
+    store.network.delegateQueue = [NSOperationQueue new];
+    store.network.delegateQueue.maxConcurrentOperationCount = 1;
+    store.network.tasks = requests;
+    return store;
+}
+
+static void checkRecovery(void) {
+    static const SGModelFile files[] = {{@"a", 3, abcHash}, {@"b", 3, abcHash}};
+    static const SGModelFiles model = {.folder = @"m", .staging = @"stage", .pausedKey = @"harness.recovery", .files = files, .count = 2};
+    NSMutableArray<HeldTask *> *tasks = [NSMutableArray array];
+    HeldStore *store = (HeldStore *)heldStore(&model, 1, @"Recovery", tasks);
+    checkDiscovery(store);
+    NSData *abc = [@"abc" dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *bad = [@"xyz" dataUsingEncoding:NSUTF8StringEncoding];
+    [store download];
+    HeldTask *first = tasks.firstObject, *second = tasks.lastObject;
+    [store cancel];
+    [tasks removeAllObjects];
+    [store download];
+    CHECK(store.downloading && !tasks.count, @"immediate resume waits for pending cancellations");
+    [first finishCancel:abc];
+    runUntil(^BOOL { return tasks.count > 0; }, 5);
+    CHECK(tasks.count == 1 && [tasks.firstObject.resumeData isEqual:abc] &&
+          [tasks.firstObject.taskDescription.lastPathComponent isEqual:first.taskDescription.lastPathComponent],
+          @"each piece resumes independently with its own data");
+    HeldTask *old = tasks.firstObject;
+    [store remove];
+    [tasks removeAllObjects];
+    [store download];
+    [store cancel];
+    for (HeldTask *task in tasks) [task finishCancel:abc];
+    [old finishCancel:bad];
+    [second finishCancel:bad];
+    __block BOOL drained = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
+    runUntil(^BOOL { return drained; }, 5);
+    [tasks removeAllObjects];
+    [store download];
+    CHECK(drained && tasks.count == 2 && [tasks.firstObject.resumeData isEqual:abc] && [tasks.lastObject.resumeData isEqual:abc],
+          @"late cancellations from removed runs cannot overwrite newer resume files");
+    [store cancel];
+    for (HeldTask *task in tasks) [task finishCancel:nil];
+    [tasks removeAllObjects];
+    NSURL *stage = [store.folder URLByAppendingPathComponent:@"stage"];
+    NSURL *a = [stage URLByAppendingPathComponent:@"a"], *b = [stage URLByAppendingPathComponent:@"b"];
+    CHECK([abc writeToURL:a atomically:YES] && [bad writeToURL:b atomically:YES], @"stage a same-size corrupt piece");
+    [store download];
+    runUntil(^BOOL { return tasks.count || !store.downloading; }, 5);
+    CHECK(!store.url && tasks.count == 1 && [tasks.firstObject.taskDescription hasSuffix:@"/b"] && !exists(b),
+          @"only the corrupt staged file needs a new download");
+    [store cancel];
+    for (HeldTask *task in tasks) [task finishCancel:nil];
+    [tasks removeAllObjects];
+    CHECK([abc writeToURL:b atomically:YES], @"repair the staged file");
+    [store download];
+    runUntil(^BOOL { return !store.downloading || tasks.count; }, 5);
+    CHECK(store.url && !store.downloading && !tasks.count && !exists(stage), @"verified staged files install without a request");
+    [store remove];
+}
+
 // Serves `body` on a port of its own, which it returns: each of the first `drops` answers breaks off after `most` bytes.
 static int sg_served;
 static long long sg_from[16];   // where each answer began
@@ -275,6 +450,7 @@ static int serve(NSData *body, int drops, long long most) {
 }
 
 static int checkDrops(void) {
+    checkRecovery();
     NSMutableData *body = [NSMutableData dataWithLength:8 << 20];
     arc4random_buf(body.mutableBytes, body.length);
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];

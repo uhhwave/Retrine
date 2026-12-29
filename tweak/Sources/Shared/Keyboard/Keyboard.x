@@ -170,11 +170,16 @@ static UISlider *volumeSlider(void) {
     return nil;
 }
 
-static void stepVolume(BOOL up) {
+BOOL SGSetSystemVolume(float level) {
     UISlider *slider = volumeSlider();
-    if (!slider) return;   // no slider, nothing happens
+    if (!slider) return NO;
     // MPVolumeView's slider is the system's: setting its value sets the volume, no event needed.
-    slider.value = (float)SGKeyboardVolumeAfterStep(AVAudioSession.sharedInstance.outputVolume, up);
+    slider.value = level;
+    return YES;
+}
+
+static void stepVolume(BOOL up) {
+    SGSetSystemVolume((float)SGKeyboardVolumeAfterStep(AVAudioSession.sharedInstance.outputVolume, up));
 }
 
 #pragma mark - destinations

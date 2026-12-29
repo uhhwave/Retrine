@@ -71,6 +71,7 @@ type Engine struct {
 	wantResumeAck bool
 	needPauseSync bool
 	devDown       bool
+	needsUp       bool
 	pauseGen      uint64
 	activeCtx     context.Context
 	activeCancel  context.CancelFunc
@@ -84,7 +85,6 @@ type Engine struct {
 	stateMu      sync.Mutex
 	state        int
 	unavailable  uint8
-	paused       bool
 	down         bool
 	stateChanged func(int)
 	admitted     func() bool
@@ -238,7 +238,7 @@ func (e *Engine) derivedStateLocked() int {
 	if e.unavailable != 0 {
 		return engineUnavailable
 	}
-	if e.paused || e.down {
+	if e.down {
 		return enginePaused
 	}
 	return engineAvailable
@@ -276,34 +276,17 @@ func (e *Engine) setUnavailable(component uint8, failed bool) {
 	e.publishStateLocked(e.derivedStateLocked(), false)
 }
 
-func (e *Engine) setDeviceDown(down bool) {
-	e.stateMu.Lock()
-	e.down = down
-	e.stateMu.Unlock()
-}
-
-func (e *Engine) setPausedState(paused, clearBindFailure bool) {
+func (e *Engine) finishDeviceUpdate(failed, paused, publish, forceAck bool) {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
-	e.paused = paused
-	if clearBindFailure {
-		e.unavailable &^= bindUnavailable
-	}
-	e.publishStateLocked(e.derivedStateLocked(), false)
-}
-
-func (e *Engine) finishBindUpdate(failed, clearPaused, clearDown, forceAck bool) {
-	e.stateMu.Lock()
-	defer e.stateMu.Unlock()
-	if clearPaused {
-		e.paused = false
-	}
-	if clearDown {
-		e.down = false
-	}
 	if failed {
+		// Resume supersedes the pause acknowledgement, not a failed shutdown.
 		e.unavailable |= bindUnavailable
 	} else {
+		e.down = paused
+		if !publish {
+			return
+		}
 		e.unavailable &^= bindUnavailable
 	}
 	state := e.derivedStateLocked()
@@ -320,7 +303,7 @@ func (e *Engine) runningContext(timeout time.Duration) (context.Context, context
 	if e.stopped.Load() {
 		return nil, nil, net.ErrClosed
 	}
-	if e.wantPaused || e.devDown {
+	if e.wantPaused || e.needsUp {
 		return nil, nil, errPaused
 	}
 	if e.activeCtx == nil {
@@ -361,7 +344,7 @@ func (e *Engine) Close() {
 func (e *Engine) track(c net.Conn) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.stopped.Load() || e.wantPaused || e.devDown {
+	if e.stopped.Load() || e.wantPaused || e.needsUp {
 		return false
 	}
 	e.clients[c] = struct{}{}
@@ -537,10 +520,9 @@ func (e *Engine) repair(ctx context.Context, done chan struct{}) {
 			bindAttempts, bindAt = 0, time.Time{}
 			e.wantBind = false
 			e.wantResumeAck = false
-			if !e.devDown {
-				doDown = true
-			} else if e.needPauseSync {
-				doPauseSync = true
+			if e.needPauseSync {
+				doPauseSync = e.devDown
+				doDown = !doPauseSync
 				e.needPauseSync = false
 			}
 		} else {
@@ -548,7 +530,7 @@ func (e *Engine) repair(ctx context.Context, done chan struct{}) {
 				bindAttempts, bindAt = 0, now
 			}
 			if !bindAt.IsZero() && !bindAt.After(now) {
-				if e.devDown {
+				if e.needsUp {
 					doUp = true
 				} else {
 					doBind = true
@@ -576,65 +558,30 @@ func (e *Engine) repair(ctx context.Context, done chan struct{}) {
 			continue
 		}
 		e.mu.Unlock()
-		if doDown {
-			_ = e.dev.Down()
+		if doDown || doPauseSync {
+			failed := doDown && e.dev.Down() != nil
 			e.mu.Lock()
-			e.devDown = true
-			e.setDeviceDown(true)
-			publish := opGen == e.pauseGen && e.wantPaused
-			if publish {
-				e.needPauseSync = false
-			}
-			e.mu.Unlock()
-			if publish && ctx.Err() == nil {
-				e.setPausedState(true, true)
-			}
-		} else if doPauseSync {
-			e.mu.Lock()
+			// Down may have changed device state even when closing the bind failed.
+			e.needsUp = true
+			e.devDown = !failed
 			publish := opGen == e.pauseGen && e.wantPaused
 			e.mu.Unlock()
-			if publish && ctx.Err() == nil {
-				e.setPausedState(true, true)
+			if ctx.Err() == nil {
+				e.finishDeviceUpdate(failed, true, publish, false)
 			}
-		} else if doUp {
-			upErr := e.dev.Up()
-			e.mu.Lock()
-			if upErr == nil {
-				e.devDown = false
+		} else if doUp || doBind {
+			update := e.dev.BindUpdate
+			if doUp {
+				update = e.dev.Up
 			}
-			stale := opGen != e.pauseGen
-			var resumeAck bool
-			if !stale {
-				e.wantBind = false
-				resumeAck = e.wantResumeAck
-				if upErr == nil {
-					e.wantResumeAck = false
-				}
-			}
-			e.mu.Unlock()
-			if !stale {
-				bindAt = time.Time{}
-				bindAttempts++
-				if upErr != nil {
-					e.bindFailures.Add(1)
-					if ctx.Err() == nil {
-						if bindAttempts < 5 {
-							bindAt = time.Now().Add(100 * time.Millisecond << (bindAttempts - 1))
-						}
-						e.finishBindUpdate(true, true, false, false)
-					}
-				} else {
-					e.bindUpdates.Add(1)
-					if ctx.Err() == nil {
-						e.finishBindUpdate(false, true, true, resumeAck)
-					}
-				}
-			}
-		} else if doBind {
-			bindFailed := e.dev.BindUpdate() != nil
+			bindFailed := update() != nil
 			// Only requests overlapping this UDP update were reconciled. A
 			// request during subsequent listener work belongs to the next pass.
 			e.mu.Lock()
+			if doUp && !bindFailed {
+				e.needsUp = false
+				e.devDown = false
+			}
 			stale := opGen != e.pauseGen
 			var resumeAck bool
 			if !stale {
@@ -650,17 +597,14 @@ func (e *Engine) repair(ctx context.Context, done chan struct{}) {
 				bindAttempts++
 				if bindFailed {
 					e.bindFailures.Add(1)
-					if ctx.Err() == nil {
-						if bindAttempts < 5 {
-							bindAt = time.Now().Add(100 * time.Millisecond << (bindAttempts - 1))
-						}
-						e.finishBindUpdate(true, true, false, false)
+					if bindAttempts < 5 {
+						bindAt = time.Now().Add(quick << (bindAttempts - 1))
 					}
 				} else {
 					e.bindUpdates.Add(1)
-					if ctx.Err() == nil {
-						e.finishBindUpdate(false, true, true, resumeAck)
-					}
+				}
+				if ctx.Err() == nil {
+					e.finishDeviceUpdate(bindFailed, false, true, resumeAck)
 				}
 			}
 		}
@@ -1128,7 +1072,10 @@ func (e *Engine) Resolve(host string, timeout time.Duration) ([]string, error) {
 // endpoint addresses, hostnames or URLs: IpcGet output is parsed for a fixed
 // set of numeric fields only, because it also contains private_key.
 func (e *Engine) Status() map[string]any {
-	out := map[string]any{"running": !e.stopped.Load(), "paused": e.isPaused()}
+	e.stateMu.Lock()
+	paused := e.state == enginePaused
+	e.stateMu.Unlock()
+	out := map[string]any{"running": !e.stopped.Load(), "paused": paused}
 	data, err := e.dev.IpcGet()
 	if err == nil {
 		var last, rx, tx int64

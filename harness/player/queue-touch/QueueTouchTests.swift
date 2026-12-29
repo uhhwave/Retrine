@@ -17,6 +17,40 @@ final class QueueTouchTests: XCTestCase {
             .withOffset(CGVector(dx: -28, dy: 0))
     }
 
+    func testPartialAddAndTap() throws {
+        app.launchArguments = ["-overlay", "-history"]
+        app.launch()
+        let song = table.cells.containing(NSPredicate(format: "label == %@", "Song 2")).firstMatch
+        let start = song.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+        let before = try offsets().current
+        start.press(forDuration: 0, thenDragTo: start.withOffset(CGVector(dx: 140, dy: 26)))
+        XCTAssertEqual(try offsets().current, before, accuracy: 1)
+        XCTAssertEqual(header.label, "Player")
+        song.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
+        XCTAssertEqual(header.label, "Added spotify:track:2")
+    }
+
+    func testUnavailableRemoveDoesNotPlay() {
+        app.launchArguments = ["-readOnlyQueue"]
+        app.launch()
+        let song = table.cells.containing(NSPredicate(format: "label == %@", "Song 2")).firstMatch
+        let start = song.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5))
+        start.press(forDuration: 0, thenDragTo: song.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)))
+        XCTAssertEqual(header.label, "Player")
+        song.tap()
+        XCTAssertEqual(header.label, "Song 2")
+    }
+
+    func testFullRemove() {
+        app.launch()
+        let song = table.cells.containing(NSPredicate(format: "label == %@", "Song 2")).firstMatch
+        let start = song.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        let end = song.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5))
+        start.press(forDuration: 0, thenDragTo: end)
+        XCTAssertEqual(header.label, "Removed Song 2")
+        XCTAssertFalse(song.exists)
+    }
+
     func testPullStartingOnGripDoesNotDismiss() {
         app.launchArguments = ["-updateOnTouch"]
         app.launch()

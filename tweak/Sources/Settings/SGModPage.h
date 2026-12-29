@@ -123,6 +123,10 @@ typedef NS_ENUM(NSInteger, SGActionStyle) {
 // One of a few rows picked from on the page itself (an action row each): a checkmark against it while this answers
 // YES, read as the row is drawn, so its action reloads the table.
 @property (nonatomic, copy) BOOL (^checked)(void);
+// A row that has only something to say when tapped (SGExplainRow): the words, in the app language already, shown in a
+// popover (SGShowInfo) under `explanationTitle`, or under the row's title when that is nil.
+@property (nonatomic, copy) NSString *explanationTitle;
+@property (nonatomic, copy) NSString *(^explanation)(void);
 // What the row's New mark is remembered under once it has been seen (SGWithNew); nil, the default, shows none.
 @property (nonatomic, copy) NSString *markedNewAs;
 @end
@@ -185,8 +189,9 @@ SGModRow *SGEraseRow(NSString *title, NSString *subtitle, void (^action)(void));
 SGModRow *SGWithStyle(SGModRow *row, SGActionStyle style);
 // Red, with a warning symbol: something is wrong and tapping the row says what to do about it.
 SGModRow *SGWarningRow(NSString *title, NSString *subtitle, void (^action)(void));
+// A tap on `row` reads `text` out in a popover, in place of an action of its own.
+SGModRow *SGExplainRow(SGModRow *row, NSString *title, NSString *(^text)(void));
 SGModRow *SGPageRow(NSString *title, UIViewController *(^page)(void));
-// A setting picked from a list of names, stored under `key` as the index into it: the row reads the
 // name of the current one out and opens a list of them, a checkmark against that one.
 SGModRow *SGChoiceRow(NSString *title, NSString *subtitle, NSString *key, NSArray<NSString *> *choices, NSInteger fallback);
 // A number on a slider under the row's title, written out by `format` on the right: the thumb snaps to
@@ -203,6 +208,7 @@ SGModRow *SGPictureRow(NSString *title, NSArray<NSString *> *choices, NSInteger 
                        UIImage *(^picture)(NSInteger index, CGSize size));
 SGModRow *SGNeedsRestart(SGModRow *row);
 SGModRow *SGAppliesAtOnce(SGModRow *row);
+SGModRow *SGMotionRow(SGModRow *row);   // a switch of SGMotion.h's kind, which applies at once
 // The system color picker in a page sheet, opaque colors only: the checkmark hands 0xRRGGBB to `picked`,
 // closing or swiping the sheet away keeps what was there.
 void SGPickColor(NSString *title, NSInteger initial, void (^picked)(NSInteger rgb));

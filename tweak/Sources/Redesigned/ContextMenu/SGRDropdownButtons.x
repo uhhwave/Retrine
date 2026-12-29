@@ -43,7 +43,7 @@ static void update(UIButton *button) {
     overlay.enabled = button.enabled;
     overlay.accessibilityLabel = button.accessibilityLabel ?: button.currentTitle ?: SGL(@"menu.dropdown.title", @"Menu");
     overlay.accessibilityValue = button.accessibilityValue;
-    overlay.frame = button.bounds;
+    if (!CGRectEqualToRect(overlay.frame, button.bounds)) overlay.frame = button.bounds;
     if (button.subviews.lastObject != overlay) [button bringSubviewToFront:overlay];
 }
 

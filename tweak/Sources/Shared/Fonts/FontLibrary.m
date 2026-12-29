@@ -107,6 +107,7 @@ static const SGFontFamilyLine kFamilies[] = {
 @property (nonatomic, readwrite) long long bytes;
 @property (nonatomic, readwrite, copy) NSURL *licenseURL;
 @property (nonatomic) const SGFontFamilyLine *line;
+@property (nonatomic, strong) NSNumber *installed;
 @end
 
 @implementation SGLibraryFont
@@ -185,15 +186,33 @@ static long long sizeOf(NSURL *url) {
     return size ? size.longLongValue : -1;
 }
 
-BOOL SGFontLibraryInstalled(NSString *identifier) {
-    SGLibraryFont *font = SGFontLibraryFont(identifier);
-    if (!font) return NO;
+static BOOL installedOnDisk(SGLibraryFont *font) {
+    NSString *identifier = font.identifier;
     if ([NSFileManager.defaultManager fileExistsAtPath:removalMarker(identifier).path]) return NO;
     NSURL *folder = familyFolder(identifier);
     for (const SGFontFileLine *file = font.line->files; file < font.line->files + 5 && file->name; file++) {
         if (sizeOf([folder URLByAppendingPathComponent:file->name]) != file->size) return NO;
     }
     return YES;
+}
+
+// Only a cold read can inspect files outside the registration queue. Never hold the lock across Core Text.
+BOOL SGFontLibraryInstalled(NSString *identifier) {
+    SGLibraryFont *font = SGFontLibraryFont(identifier);
+    if (!font) return NO;
+    @synchronized (font) {
+        if (!font.installed) font.installed = @(installedOnDisk(font));
+        return font.installed.boolValue;
+    }
+}
+
+static BOOL refreshInstalled(SGLibraryFont *font, BOOL *changedOnDisk) {
+    BOOL installed = installedOnDisk(font);
+    @synchronized (font) {
+        if (changedOnDisk) *changedOnDisk = font.installed && font.installed.boolValue != installed;
+        font.installed = @(installed);
+    }
+    return installed;
 }
 
 // Core Text registration is owned by one serial queue: the paths registered and the family name each
@@ -244,16 +263,16 @@ static NSArray<NSURL *> *fontFiles(SGLibraryFont *font) {
 }
 
 // Registration queue.
-static NSString *registerOnQueue(SGLibraryFont *font) {
+static NSString *registerOnQueue(SGLibraryFont *font, BOOL *changedOnDisk) {
     NSString *identifier = font.identifier;
     NSFileManager *files = NSFileManager.defaultManager;
-    if (![launchLibrary isEqual:identifier] && [files fileExistsAtPath:removalMarker(identifier).path]) {
-        [files removeItemAtURL:familyFolder(identifier) error:nil];
+    if (!refreshInstalled(font, changedOnDisk)) {
+        if (![launchLibrary isEqual:identifier] && [files fileExistsAtPath:removalMarker(identifier).path])
+            [files removeItemAtURL:familyFolder(identifier) error:nil];
         return nil;
     }
     NSString *known = registeredFamilies()[identifier];
     if (known) return known;
-    if (!SGFontLibraryInstalled(identifier)) return nil;
     NSString *family = nil;
     for (NSURL *url in fontFiles(font)) {
         if (!family) {
@@ -291,11 +310,10 @@ static BOOL publish(NSString *identifier, NSString *family) {
 NSString *SGFontLibraryRegister(NSString *identifier) {
     SGLibraryFont *font = SGFontLibraryFont(identifier);
     if (!font) return nil;
-    NSString *known = families()[identifier];
-    if (known) return known;
     __block NSString *family;
-    dispatch_sync(registrationQueue(), ^{ family = registerOnQueue(font); });
+    dispatch_sync(registrationQueue(), ^{ family = registerOnQueue(font, NULL); });
     if (family) publish(identifier, family);
+    else [families() removeObjectForKey:identifier];
     return family;
 }
 
@@ -309,11 +327,15 @@ void SGFontLibraryRegisterAsync(NSString *identifier, void (^done)(NSString *fam
     SGLibraryFont *font = SGFontLibraryFont(identifier);
     NSUInteger generation = [removals[identifier] unsignedIntegerValue];
     dispatch_async(registrationQueue(), ^{
-        NSString *family = font ? registerOnQueue(font) : nil;
+        BOOL changedOnDisk = NO;
+        NSString *family = font ? registerOnQueue(font, &changedOnDisk) : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             // A removal that ran after the registration has taken the files and the family away.
-            BOOL here = family && generation == [removals[identifier] unsignedIntegerValue] && SGFontLibraryInstalled(identifier);
-            if (here && publish(identifier, family)) changed(identifier);
+            BOOL current = font && generation == [removals[identifier] unsignedIntegerValue];
+            BOOL installed = current && SGFontLibraryInstalled(identifier);
+            BOOL here = family && installed;
+            if (current && !installed) [families() removeObjectForKey:identifier];
+            if ((here && publish(identifier, family)) || (current && changedOnDisk)) changed(identifier);
             if (done) done(here ? family : nil);
         });
     });
@@ -341,6 +363,7 @@ void SGFontLibraryRemove(NSString *identifier) {
             [NSFileManager.defaultManager removeItemAtURL:familyFolder(identifier) error:nil];
         }
         [registeredFamilies() removeObjectForKey:identifier];
+        refreshInstalled(font, NULL);
     });
     if (!removed) return;
     if (!removals) removals = [NSMutableDictionary dictionary];
@@ -365,6 +388,10 @@ void SGFontLibraryRemove(NSString *identifier) {
 
 static SGFontDownload *sg_download;   // main thread
 static double sg_progress;            // main thread
+
+static void progressChanged(NSString *identifier) {
+    [NSNotificationCenter.defaultCenter postNotificationName:SGFontLibraryProgressNotification object:nil userInfo:@{@"identifier": identifier}];
+}
 
 @implementation SGFontDownload {
     SGLibraryFont *_font;
@@ -431,8 +458,8 @@ static double sg_progress;            // main thread
     [_task resume];
 }
 
-// Delegate queue: every file is in the incoming folder, so it takes the family's place.
-- (void)finish {
+// Registration queue.
+- (NSError *)install {
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *target = familyFolder(_font.identifier);
     NSError *error = nil;
@@ -445,6 +472,13 @@ static double sg_progress;            // main thread
         [files removeItemAtURL:target error:nil];
         [files moveItemAtURL:_incoming toURL:target error:&error];
     }
+    refreshInstalled(_font, NULL);
+    return error;
+}
+
+- (void)finish {
+    __block NSError *error;
+    dispatch_sync(registrationQueue(), ^{ error = [self install]; });
     if (error) {
         [self fail:[NSString stringWithFormat:SGL(@"settings.font.library.error.disk", @"The font could not be saved on this iPhone: %@"), error.localizedDescription]];
         return;
@@ -475,7 +509,8 @@ static double sg_progress;            // main thread
     SGLog(@"fonts: %@ %@", self->_font.identifier, error ? (error.length ? @"failed" : @"cancelled") : @"downloaded");
     if (self->_completion) self->_completion(error);
     self->_completion = nil;
-    changed(self->_font.identifier);
+    if (error) progressChanged(_font.identifier);
+    else changed(_font.identifier);
 }
 
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task didWriteData:(int64_t)bytes
@@ -489,7 +524,7 @@ static double sg_progress;            // main thread
     dispatch_async(dispatch_get_main_queue(), ^{
         if (sg_download != self) return;
         sg_progress = progress;
-        changed(identifier);
+        progressChanged(identifier);
     });
 }
 
@@ -545,7 +580,7 @@ void SGFontLibraryDownload(NSString *identifier, void (^done)(NSString *error)) 
     }
     sg_download = [[SGFontDownload alloc] initWithFont:font completion:done];
     sg_progress = 0;
-    changed(identifier);
+    progressChanged(identifier);
     [sg_download start];
 }
 

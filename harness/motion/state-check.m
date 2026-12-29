@@ -9,7 +9,8 @@
 #import "Shared/AnimatedArtwork/SGMotionCatalog.h"
 #import "Shared/AnimatedArtwork/SGCatalogStore.h"
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
-#import "Shared/Haptics/Haptics.h"
+// Fixtures reuse track URIs with different metadata. Reset the real reader's cache between scenarios.
+#import "Shared/Haptics/SpotifyISRC.m"
 #import <objc/runtime.h>
 static uint64_t tickNS;
 #define clock_gettime_nsec_np(clock) (tickNS += NSEC_PER_MSEC)
@@ -683,6 +684,7 @@ static void checkBarcode(void) {
     CHECK(!coverWithURI(name, song, other) && metadataGets == 3);
     spotifyUPC = @"5054197493980"; // observed distributor UPC: neither returned album carries it
     NSDictionary *fixture = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"fixtures/GBN9Y2200015.json"] options:0 error:nil];
+    [isrcs() removeAllObjects];
     songsReply = fixture;
     // The previous track on `other` had no ISRC. Its album's first track has one.
     expectedTrack = @"spotify:track:0000000000000000000001";
@@ -690,6 +692,7 @@ static void checkBarcode(void) {
     expectedTrack = @"spotify:track:0000000000000000000002";
     CHECK([coverWithURI(name, song, @"spotify:album:1ipVQZ4voJtfJxCNlR8lg4").path isEqual:@"/1665303755/clip.mp4"]);
 
+    [isrcs() removeAllObjects];
     expectedTrack = @"spotify:track:0000000000000000000001"; // page uses the album's first GID, not the player
     __block BOOL firstTrack = NO;
     SGMotionPageIdentifierCover(@"spotify:album:0000000000000000000004", @"Pink Floyd", name, 720, ^(NSURL *file, SGMotionIdentifierOutcome outcome) {
@@ -742,6 +745,7 @@ static void checkBarcode(void) {
     songsReply = replyWithAlbums(@[a, b, candidate(@"66", moana, @"", @66, @"P561704611")]);
     BOOL moanaClip = [coverWithURI(moana, @"How Far I'll Go", moanaURI).path isEqual:@"/P561704611/clip.mp4"];
     songsReply = replyWithAlbums(@[a, b, candidate(@"66", moana, @"", @66, @"different")]);
+    [isrcs() removeAllObjects];
     expectedTrack = @"spotify:track:0000000000000000000001";
     CHECK(!coverForTrack(moana, @"Another track", moanaURI, expectedTrack));
     fprintf(stderr, "issue 67: November Rain %s; How Far I'll Go %s\n", rainClip ? "PASS" : "FAIL", moanaClip ? "PASS" : "FAIL");
@@ -775,6 +779,7 @@ static void checkBarcode(void) {
     BOOL withoutUPC = [coverWithURI(name, song, @"spotify:album:0000000000000000000008").path isEqual:@"/1665303755/clip.mp4"];
 
     spotifyUPC = @"5054197493980";
+    [isrcs() removeAllObjects];
     recordingStatus = 401;
     hapticsRequest = YES;
     __block BOOL hapticsDone = NO;
@@ -818,6 +823,7 @@ static void checkBarcode(void) {
     fprintf(stderr, "motion: recording single %s, lead single not the album %s\n", recordingSingle ? "PASS" : "FAIL", leadSingleKept ? "PASS" : "FAIL");
     CHECK(recordingSingle && leadSingleKept);
     NSString *raceURI = @"spotify:album:0000000000000000000022", *raceAlbum = @"Concurrent editions";
+    [isrcs() removeAllObjects];
     heldRecording = expectedTrack = @"spotify:track:0000000000000000000001";
     songsReply = nil;  // current track has no ISRC; retain its reply until the next track finishes
     coverResults = @[clipRelease(raceAlbum, @"Pink Floyd", NO, @[], @"edition-A")];
@@ -839,6 +845,7 @@ static void checkBarcode(void) {
     fprintf(stderr, "concurrent editions: current=%s page=%s\n", currentFile.path.UTF8String ?: "none", pageFile.path.UTF8String ?: "none");
     CHECK([currentFile.path isEqual:@"/1665303755/clip.mp4"] && [pageFile.path isEqual:currentFile.path]);
     CHECK(coverSearches.count == searchesBeforeRace);
+    [isrcs() removeAllObjects];
     songsReply = nil;
     expectedTrack = nil;
     coverResults = nil;
@@ -976,6 +983,7 @@ static void clearCatalog(void) {
     __block BOOL cleared = NO;
     SGMotionCacheClear(^(BOOL complete) { cleared = YES; });
     waitFor(^BOOL { return cleared; });
+    [isrcs() removeAllObjects];
 }
 static void checkCachedMissWalk(void) {
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
@@ -2543,6 +2551,8 @@ int main(int argc, char **argv) {
         downloadedEdition = [root URLByAppendingPathComponent:@"download.mp4"];
         CHECK([makeLogo(YES) writeToURL:picture atomically:NO]);
         CHECK(SGCoverEncode(picture, UTTypePNG, editionAsset, 64, [NSProgress progressWithTotalUnitCount:100], nil));
+        if (getenv("MOTION_FIXTURE"))
+            CHECK([[NSData dataWithContentsOfURL:editionAsset] writeToFile:@(getenv("MOTION_FIXTURE")) atomically:YES]);
         exactRecords = @[other, deluxe];
         __block BOOL picked = NO;
         [[SGAlbumCoverEdit beginForAlbum:chosenAlbum] selectEdition:rows[1] done:^(NSError *error) { CHECK(!error); picked = YES; }];

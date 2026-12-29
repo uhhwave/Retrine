@@ -175,7 +175,8 @@ SGModRow *SGOptionRow(NSString *t, NSString *s, NSString *k) { return nil; }
 SGModRow *SGSwitchRow(NSString *t, NSString *s, NSString *k) { SGModRow *r = [SGModRow new]; r.title = t; r.subtitle = s; r.key = k; return r; }
 id SGKaraokeTrackFor(NSString *trackID) { return nil; }
 static BOOL bingEnabled, googleEnabled, titlesEnabled, autoRetryEnabled, studyEnabled;
-NSString *SGKaraokePlayingTrack(void) { return nil; }
+static NSString *testPlayingTrack;
+NSString *SGKaraokePlayingTrack(void) { return testPlayingTrack; }
 NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
 BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:SGRKeyLyricsStudy] ? studyEnabled : [key isEqual:SGRKeyLyricsAutoTranslation] ? autoRetryEnabled : [key isEqual:SGKeyLyricsBingTranslate] ? bingEnabled : [key isEqual:SGKeyLyricsGoogleTranslate] ? googleEnabled : [key isEqual:SGKeyLyricsTranslateTitles] ? titlesEnabled : fallback; }
 BOOL SGHidden(NSString *key) { return SGFlag(key, NO); }

@@ -120,13 +120,13 @@ Chip text is laid out before checking its bounds.
 so the translucent-ink expectations have no changing backdrop.
 
 `python3 harness/player/ui-check.py rail-tail` runs the detailed lifecycle scenario on Spotify's
-`9.2.0/920002054` receiver layout. It freezes
+`9.2.10/921003040` receiver layout. It freezes
 position writes 2.1 pt from the end, delivers incoming models and equal maximum setters, then advances a controlled
 monotonic clock and fires the tail display-link double. It checks the rendered split before layout, including the
 endpoint, pause, handoff, backward seek and release. Cold opens and remounts stay on the native cut until a
 suppressed advancing update reaches that mount. `python3 harness/player/rail-mutation-check.py UDID`
 installs the harness on a booted simulator with each binary-verified version/build pair:
-`9.1.90/919002269`, `9.2.0/920002054`, `9.2.2/920202587`, `9.2.4/920402656`, and `9.2.6/920602785`.
+`9.1.90/919002269`, `9.2.0/920002054`, `9.2.2/920202587`, `9.2.4/920402656`, `9.2.6/920602785`, and `9.2.10/921003040`.
 It checks the half-second advance on each, the native cut on a cross-pair, an unknown build and
 incompatible receivers, then verifies that the pair, endpoint and lifecycle mutations fail their
 respective assertions. Neither check measures Spotify's on-device model delivery cadence.

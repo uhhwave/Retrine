@@ -10,6 +10,7 @@
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Keyboard/Keyboard.h"
 #import "Shared/Navigation/Links.h"
+#import "Shared/MusicRecognition/MusicRecognition.h"
 #import "Shared/Navigation/TabItems.h"
 
 static void (^sg_openLyrics)(void);
@@ -36,6 +37,7 @@ void SGTapPerform(NSString *place, SGTapKind kind) {
     switch (action) {
         case SGTapSearch: SGKeyboardOpenSearch(); break;
         case SGTapQueue: SGOpenSpotifyURI([NSURL URLWithString:@"spotify:now-playing:queue"]); break;
+        case SGTapMusicRecognition: SGOpenSpotifyURI([NSURL URLWithString:SGMusicURI]); break;
         case SGTapLyrics: if (sg_openLyrics) sg_openLyrics(); break;
         // A hold or swipe has had its own haptic.
         default: SGGesturePerform((SGGestureAction)action, kind == SGTapDouble); break;

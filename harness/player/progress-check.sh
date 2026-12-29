@@ -23,7 +23,8 @@ sed -n '/^- (CGRect)thumbRectForBounds:(CGRect)bounds trackRect:(CGRect)track va
     sed -e 's/%orig(bounds, track, minimum)/[super thumbRectForBounds:bounds trackRect:track value:minimum]/' \
         -e 's/%orig;/[super thumbRectForBounds:bounds trackRect:track value:value];/' > "$OUT/thumb-travel.inc"
 sed -n '/^UIFont \*SGMonospacedDigitsFont(/,/^}/p' "$SRC/Settings/SGPageStyle.m" > "$OUT/digits.inc"
-sed -n -e '/^static BOOL subclassable(/,/^#pragma mark - the class itself/p' \
+sed -n -e '/^static char kPlateKey,/p' \
+       -e '/^static BOOL subclassable(/,/^#pragma mark - the class itself/p' \
        -e '/^static BOOL hasMonospacedDigits(/,/^void SGRTimeLabelLit(/{ /^void SGRTimeLabelLit(/!p; }' \
        "$SRC/Redesigned/Kit/SGRRestyle.m" >> "$OUT/digits.inc"
 xcrun swiftc -target $(uname -m)-apple-ios17.0-macabi -sdk "$SDK" -parse-as-library -emit-object \

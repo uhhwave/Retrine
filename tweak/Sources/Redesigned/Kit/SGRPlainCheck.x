@@ -18,12 +18,17 @@
 #import "Core/SGCore.h"
 #import "SGRKit.h"
 #import "SGRAddChoice.h"
+#import "Redesigned/Theme/SGRTheme.h"
+#import "Shared/AppBackground/SGBackgroundContrast.h"
 
-static const CGFloat kRowSize = 16, kCardSize = 22, kPlayerSize = 24;
-static const CGFloat kDotSize = 10, kSavedHeartSize = 18, kStarSize = 22;
+static const CGFloat kRowSize = 16, kCardSize = 22, kPlayerSize = 24, kGlassSize = 18;
+static const CGFloat kStarScale = 0.92;
+static const CGFloat kDotSize = 10, kSavedHeartSize = 18, kStarSize = 22, kSavedInCircleSize = 22;
+static const CGFloat kSavedInDisabledAlpha = 0.4;
 static const CGFloat kSearchHeartOpticalDrop = 1;
-static char kGlyphKey, kAnimationKey, kIconKey, kSavedKey, kSymbolKey, kSizeKey, kTouchedKey;
+static char kGlyphKey, kAnimationKey, kIconKey, kSavedKey, kSymbolKey, kSizeKey, kWeightKey, kTouchedKey, kOnGlassKey;
 static const CFTimeInterval kAnswerTime = 2;
+static BOOL sPlainCheckHooksActive;
 
 SGRSavedMark SGRSavedMarkChosen(void) {
     static SGRSavedMark mark;
@@ -33,7 +38,14 @@ SGRSavedMark SGRSavedMarkChosen(void) {
 }
 
 BOOL SGRPlainCheckOn(void) {
-    return SGRSavedMarkChosen() == SGRSavedMarkPlainCheck;
+    SGRSavedMark mark = SGRSavedMarkChosen();
+    return mark == SGRSavedMarkPlainCheck || mark == SGRSavedMarkStar;
+}
+
+NSString *SGRSaveSymbol(BOOL saved) {
+    if (saved && SGRSavedMarkChosen() == SGRSavedMarkHeart) return @"heart.fill";
+    if (SGRSavedMarkChosen() == SGRSavedMarkStar) return saved ? @"star.fill" : @"star";
+    return saved ? @"checkmark" : @"plus";
 }
 
 SGRPlayerAddStyle SGRPlayerAddStyleChosen(void) {
@@ -57,6 +69,21 @@ static BOOL inPlayer(UIView *button) {
     return NO;
 }
 
+static BOOL inSavedInSheet(UIView *view) {
+    static Class mainView, tableView;
+    if (!mainView) mainView = objc_getClass("_TtC34PlaylistCuration_AddToPlaylistImpl11ATPMainView")
+                           ?: NSClassFromString(@"PlaylistCuration_AddToPlaylistImpl.ATPMainView");
+    if (!tableView) tableView = objc_getClass("_TtC34PlaylistCuration_AddToPlaylistImpl12ATPTableView")
+                             ?: NSClassFromString(@"PlaylistCuration_AddToPlaylistImpl.ATPTableView");
+    for (UIView *v = view.superview; v; v = v.superview) {
+        NSString *identifier = v.accessibilityIdentifier;
+        if ([identifier hasSuffix:@".Row.AddToPlaylist"] || [identifier isEqualToString:@"AddToPlaylistTableView"]) return YES;
+        if ((mainView && [v isKindOfClass:mainView]) || (tableView && [v isKindOfClass:tableView]) ||
+            SGClassEndsWith(v.class, @"FirstSaveSheetView")) return YES;
+    }
+    return NO;
+}
+
 static UIImage *imageOf(SGRAddGlyph glyph) {
     BOOL dot = glyph == SGRAddGlyphDot;
     BOOL savedHeart = glyph == SGRAddGlyphSavedHeart;
@@ -70,10 +97,9 @@ static UIImage *imageOf(SGRAddGlyph glyph) {
 
 static UIView *animationIn(UIView *button) {
     static Class lottie;
-    if (!lottie) lottie = NSClassFromString(@"Lottie.LottieAnimationView");
-    if (!lottie) return nil;
+    if (!lottie) lottie = objc_getClass("_TtC6Lottie19LottieAnimationView") ?: NSClassFromString(@"Lottie.LottieAnimationView");
     return SGFindRemembered(button, &kAnimationKey, ^BOOL(UIView *view) {
-        return [view isKindOfClass:lottie];
+        return (lottie && [view isKindOfClass:lottie]) || SGClassEndsWith(view.class, @"LottieAnimationView");
     });
 }
 
@@ -86,22 +112,37 @@ static UIColor *restColor(CGFloat size) {
     return size <= kRowSize ? SGRSecondary() : SGRPrimary();
 }
 
-static UIImageView *glyphOver(UIView *button, NSString *symbol, CGFloat size) {
-    UIImageView *glyph = objc_getAssociatedObject(button, &kGlyphKey);
+static UIImageView *glyphViewFor(UIView *host) {
+    UIImageView *glyph = objc_getAssociatedObject(host, &kGlyphKey);
     if (!glyph) {
-        glyph = [[UIImageView alloc] initWithFrame:button.bounds];
-        glyph.tintColor = restColor(size);
+        glyph = [[UIImageView alloc] initWithFrame:host.bounds];
         glyph.contentMode = UIViewContentModeCenter;
         glyph.userInteractionEnabled = NO;
         glyph.isAccessibilityElement = NO;
-        objc_setAssociatedObject(button, &kGlyphKey, glyph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        glyph.clipsToBounds = NO;
+        objc_setAssociatedObject(host, &kGlyphKey, glyph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (objc_getAssociatedObject(glyph, &kSymbolKey) != symbol || [objc_getAssociatedObject(glyph, &kSizeKey) doubleValue] != size || !glyph.image) {
-        UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightBold];
-        glyph.image = [UIImage systemImageNamed:symbol withConfiguration:configuration];
-        objc_setAssociatedObject(glyph, &kSymbolKey, symbol, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(glyph, &kSizeKey, @(size), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    return glyph;
+}
+
+static void setGlyphImage(UIImageView *glyph, NSString *symbol, CGFloat size, UIImageSymbolWeight weight) {
+    if ([objc_getAssociatedObject(glyph, &kSymbolKey) isEqual:symbol] &&
+        [objc_getAssociatedObject(glyph, &kSizeKey) doubleValue] == size &&
+        [objc_getAssociatedObject(glyph, &kWeightKey) doubleValue] == weight &&
+        glyph.image) return;
+    UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:size weight:weight];
+    glyph.image = [UIImage systemImageNamed:symbol withConfiguration:configuration];
+    objc_setAssociatedObject(glyph, &kSymbolKey, symbol, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(glyph, &kSizeKey, @(size), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(glyph, &kWeightKey, @(weight), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static UIImageView *glyphOver(UIView *button, NSString *symbol, CGFloat size) {
+    BOOL created = objc_getAssociatedObject(button, &kGlyphKey) == nil;
+    UIImageView *glyph = glyphViewFor(button);
+    if (created) glyph.tintColor = restColor(size);
+    BOOL star = [symbol hasPrefix:@"star"];
+    setGlyphImage(glyph, symbol, star ? size * kStarScale : size, star ? UIImageSymbolWeightSemibold : UIImageSymbolWeightBold);
     if (glyph.superview != button) [button addSubview:glyph];
     if (!CGRectEqualToRect(glyph.frame, button.bounds)) glyph.frame = button.bounds;
     glyph.alpha = 1;
@@ -130,8 +171,122 @@ static void noteTouches(UIControl *button) {
     }] forControlEvents:UIControlEventTouchDown];
 }
 
+static BOOL savedInLightStyle(UIView *view, SGRThemePalette *palette) {
+    for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]; v = v.superview) {
+        if (v.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            return v.overrideUserInterfaceStyle == UIUserInterfaceStyleLight;
+        }
+    }
+    return palette && [palette respondsToSelector:@selector(style)] && palette.style == UIUserInterfaceStyleLight;
+}
+
+static SGRThemePalette *savedInPaletteFor(UIView *view) {
+    const void *key = sel_registerName("sgr_savedInPalette");
+    for (UIView *v = view; v; v = v.superview) {
+        SGRThemePalette *sheetPalette = objc_getAssociatedObject(v, key);
+        if (sheetPalette) return sheetPalette;
+    }
+    return SGRThemeForView ? SGRThemeForView(view) : nil;
+}
+
+static UIColor *savedInAccentFor(UIView *view, SGRThemePalette *palette, BOOL light) {
+    const void *key = sel_registerName("sgr_savedInAccent");
+    for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]; v = v.superview) {
+        UIColor *sheetAccent = objc_getAssociatedObject(v, key);
+        if (sheetAccent) return sheetAccent;
+    }
+    UIColor *raw = palette.accent ?: SGRAccent();
+    if (!raw) return raw;
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    if (![raw getRed:&r green:&g blue:&b alpha:&a]) {
+        CGFloat w = 0;
+        if (![raw getWhite:&w alpha:&a]) return raw;
+        r = g = b = w;
+    }
+    NSInteger rgb = (lround(MAX(0, MIN(1, r)) * 255) << 16) | (lround(MAX(0, MIN(1, g)) * 255) << 8) | lround(MAX(0, MIN(1, b)) * 255);
+    NSInteger bgRGB = light ? 0xE8EEF6 : 0x1F1F1F;
+    UIColor *backing = palette ? (palette.glass ?: palette.card) : nil;
+    if (backing) {
+        CGFloat br = 0, bg = 0, bb = 0, ba = 1;
+        if ([backing getRed:&br green:&bg blue:&bb alpha:&ba] || ([backing getWhite:&br alpha:&ba] && (bg = bb = br, YES))) {
+            bgRGB = (lround(MAX(0, MIN(1, br)) * 255) << 16) | (lround(MAX(0, MIN(1, bg)) * 255) << 8) | lround(MAX(0, MIN(1, bb)) * 255);
+        }
+    }
+    CGFloat surfaceLum = light ? SGLuminanceRGB(SGMixRGB(0, bgRGB, SGRThemeGlassOpacity))
+                               : MIN(0.10, MAX(SGLuminanceRGB(bgRGB), SGLuminanceRGB(0x1F1F1F)));
+    CGFloat targetLum = light ? MAX(0.0, (surfaceLum + 0.05) / 4.5 - 0.05)
+                              : MIN(1.0, (surfaceLum + 0.05) * 4.5 - 0.05);
+    NSInteger constrained = SGConstrainRGB(rgb, !light, targetLum);
+    if (constrained == rgb) return raw;
+    return [UIColor colorWithRed:((constrained >> 16) & 255) / 255.0
+                           green:((constrained >> 8) & 255) / 255.0
+                            blue:(constrained & 255) / 255.0
+                           alpha:a];
+}
+
+// The Saved in sheet always wears Apple Music selection indicators, even on Spotify's default Saved mark, while
+// honoring explicit Saved mark choices and pairing each with a matching unsaved glyph in the sheet's palette.
+static UIImageView *showSavedInMark(UIControl *button, UIView *host, BOOL saved, CGFloat plainSize, BOOL enabled) {
+    SGRThemePalette *palette = savedInPaletteFor(button);
+    BOOL light = savedInLightStyle(button, palette);
+    if (palette && palette.style != (light ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark)) palette = nil;
+    UIColor *accent = savedInAccentFor(button, palette, light);
+    UIColor *secondary = palette.secondary ?: (light ? [UIColor colorWithWhite:0 alpha:CGColorGetAlpha(SGRSecondary().CGColor)] : SGRSecondary());
+    UIColor *tertiary = palette.tertiary ?: (light ? [UIColor colorWithWhite:0 alpha:CGColorGetAlpha(SGRTertiary().CGColor)] : SGRTertiary());
+    SGRSavedMark mark = SGRSavedMarkChosen();
+    NSString *symbol;
+    CGFloat size;
+    UIImageSymbolWeight weight;
+    UIColor *tint;
+    if (mark == SGRSavedMarkPlainCheck) {
+        symbol = saved ? @"checkmark" : @"plus";
+        size = plainSize;
+        weight = UIImageSymbolWeightBold;
+        tint = saved ? accent : secondary;
+    } else if (mark == SGRSavedMarkDot) {
+        symbol = saved ? @"circle.fill" : @"circle";
+        size = saved ? kDotSize : kSavedInCircleSize;
+        weight = saved ? UIImageSymbolWeightMedium : UIImageSymbolWeightRegular;
+        tint = saved ? accent : tertiary;
+    } else if (mark == SGRSavedMarkHeart) {
+        symbol = saved ? @"heart.fill" : @"heart";
+        size = kSavedHeartSize;
+        weight = UIImageSymbolWeightMedium;
+        tint = saved ? accent : secondary;
+    } else if (mark == SGRSavedMarkStar) {
+        symbol = saved ? @"star.fill" : @"star";
+        size = plainSize * kStarScale;
+        weight = UIImageSymbolWeightSemibold;
+        tint = saved ? accent : secondary;
+    } else {
+        symbol = saved ? @"checkmark.circle.fill" : @"circle";
+        size = kSavedInCircleSize;
+        weight = UIImageSymbolWeightRegular;
+        tint = saved ? accent : tertiary;
+    }
+    UIImageView *glyph = glyphViewFor(host);
+    setGlyphImage(glyph, symbol, size, weight);
+    if (glyph.superview != host) [host addSubview:glyph];
+    else if (host.subviews.lastObject != glyph) [host bringSubviewToFront:glyph];
+    if (!CGRectEqualToRect(glyph.frame, host.bounds)) glyph.frame = host.bounds;
+    if (![glyph.tintColor isEqual:tint]) glyph.tintColor = tint;
+    CGFloat alpha = enabled ? 1 : kSavedInDisabledAlpha;
+    if (glyph.alpha != alpha) glyph.alpha = alpha;
+    BOOL tagged = [glyph.accessibilityIdentifier isEqualToString:SGRPlainCheckIdentifier];
+    if (saved != tagged) glyph.accessibilityIdentifier = saved ? SGRPlainCheckIdentifier : nil;
+    static NSMutableSet<NSString *> *logged;
+    if (SGLogFirst(&logged, @"savedInMark")) SGLog(@"redesign saved in: drew %@ mark on %@", symbol, button.accessibilityIdentifier);
+    noteTouches(button);
+    NSNumber *shown = objc_getAssociatedObject(host, &kSavedKey);
+    if (!shown || shown.boolValue != saved) {
+        objc_setAssociatedObject(host, &kSavedKey, @(saved), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (saved && shown && CACurrentMediaTime() - [objc_getAssociatedObject(button, &kTouchedKey) doubleValue] < kAnswerTime) SGRBounceCheck(glyph);
+    }
+    return glyph;
+}
+
 static UIImageView *showCheck(UIControl *button, UIView *host, BOOL saved, CGFloat size) {
-    UIImageView *check = glyphOver(host, saved ? @"checkmark" : @"plus", size);
+    UIImageView *check = glyphOver(host, SGRSaveSymbol(saved), size);
     NSNumber *shown = objc_getAssociatedObject(host, &kSavedKey);
     if (shown && shown.boolValue == saved) {
         if (!saved && check.tintColor != restColor(size)) check.tintColor = restColor(size);
@@ -146,41 +301,68 @@ static UIImageView *showCheck(UIControl *button, UIView *host, BOOL saved, CGFlo
     return check;
 }
 
+static void giveBack(UIButton *button, UIView *animation) {
+    UIImageView *glyph = objc_getAssociatedObject(button, &kGlyphKey);
+    if (!glyph.superview) return;
+    [glyph removeFromSuperview];
+    animation.alpha = 1;
+    objc_setAssociatedObject(button, &kSavedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static void showState(UIButton *button) {
-    if ([button.accessibilityIdentifier isEqualToString:@"Components.UI.CurateUndoButton"] && SGRPlainCheckOn()) {
-        UIImageView *tick = button.imageView;
-        if (!tick.image) return;
-        tick.alpha = 0;
+    NSString *identifier = button.accessibilityIdentifier;
+    BOOL undo = [identifier isEqualToString:@"Components.UI.CurateUndoButton"];
+    if (!undo && ![identifier hasPrefix:@"Components.UI.AddToButton"]) return;
+    if (undo && (SGRSavedMarkChosen() == SGRSavedMarkSpotify || !button.imageView.image)) return;
+    if (undo && SGRPlainCheckOn()) {
+        button.imageView.alpha = 0;
         showCheck(button, button, YES, kRowSize);
         return;
     }
-    if (![button.accessibilityIdentifier isEqualToString:@"Components.UI.AddToButton"]) return;
-    UIView *animation = animationIn(button);
+    BOOL savedIn = !undo && inSavedInSheet(button);
+    UIView *animation = undo ? button.imageView : animationIn(button);
+    if (!animation) {
+        animation = SGFindRemembered(button, &kAnimationKey, ^BOOL(UIView *view) {
+            return SGClassNamed(view.class, @"StateMicroInteractionView");
+        });
+    }
     if (!animation) return;
+    if (savedIn) {
+        animation.alpha = 0;
+        if (animation.superview && animation.superview != button) animation.superview.alpha = 0;
+        showSavedInMark(button, button, button.isSelected, kRowSize, button.isEnabled);
+        return;
+    }
+    if (!undo && animation.superview && animation.superview != button && animation.superview.alpha == 0) animation.superview.alpha = 1;
     UIImageView *view = objc_getAssociatedObject(button, &kGlyphKey);
+    BOOL onGlass = objc_getAssociatedObject(button, &kOnGlassKey) != nil;
     SGRPlayerAddStyle style = SGRPlayerAddStyleChosen();
-    SGRAddGlyph glyph = SGRAddGlyphFor(button.isSelected, button.isEnabled, style != SGRPlayerAddStyleOff && inPlayer(button), style, SGRSavedMarkChosen());
-    if (glyph == SGRAddGlyphPlainCheck || glyph == SGRAddGlyphPlainPlus) {
+    BOOL playerOverride = !undo && style != SGRPlayerAddStyleOff && inPlayer(button);
+    SGRAddGlyph glyph = SGRAddGlyphFor(undo || button.isSelected, button.isEnabled, playerOverride, style, SGRSavedMarkChosen());
+    if (onGlass && !button.isSelected) {
         CGFloat width = animation.superview.bounds.size.width;
         if (width <= 0) return;
         animation.alpha = 0;
-        showCheck(button, button, button.isSelected, sizeForAnimation(width));
+        showCheck(button, button, NO, kGlassSize);
+        return;
+    }
+    if (glyph == SGRAddGlyphPlainCheck || glyph == SGRAddGlyphPlainPlus ||
+        (!playerOverride && SGRSavedMarkChosen() == SGRSavedMarkStar && (glyph == SGRAddGlyphStarFilled || glyph == SGRAddGlyphStarOutline))) {
+        CGFloat width = animation.superview.bounds.size.width;
+        if (width <= 0) return;
+        animation.alpha = 0;
+        showCheck(button, button, button.isSelected, onGlass ? kGlassSize : sizeForAnimation(width));
         return;
     }
     if (objc_getAssociatedObject(button, &kSavedKey)) {
         objc_setAssociatedObject(button, &kSavedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(view, &kSymbolKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(view, &kWeightKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     BOOL drawn = glyph != SGRAddGlyphSpotify;
     // A button that never had a glyph of the Kit's is left to Spotify.
     if (!drawn && !view) return;
-    if (!view) {
-        view = [UIImageView new];
-        view.contentMode = UIViewContentModeCenter;
-        view.userInteractionEnabled = NO;
-        view.isAccessibilityElement = NO;
-        objc_setAssociatedObject(button, &kGlyphKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    if (!view) view = glyphViewFor(button);
     if (drawn) {
         view.image = imageOf(glyph);
         // The accent glyphs carry the identifier Follow the cover paints by, and are given the accent as they come in;
@@ -212,7 +394,25 @@ static void showState(UIButton *button) {
     animation.alpha = drawn ? 0 : 1;
 }
 
+void SGRPlainCheckRefreshButton(UIButton *button);
+void SGRPlainCheckRefreshButton(UIButton *button) {
+    if (button) showState(button);
+}
+
+void SGRPlainCheckOnGlass(UIButton *button, BOOL on) {
+    if ((objc_getAssociatedObject(button, &kOnGlassKey) != nil) != on) {
+        objc_setAssociatedObject(button, &kOnGlassKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!on && !sPlainCheckHooksActive) giveBack(button, animationIn(button));
+    }
+    showState(button);
+}
+
 %hook UIButton
+- (void)didMoveToWindow {
+    %orig;
+    showState(self);
+}
+
 - (void)layoutSubviews {
     %orig;
     showState(self);
@@ -230,12 +430,37 @@ static void showState(UIButton *button) {
 %end
 
 @interface SPTEncoreIconView : UIView @end
+static void layoutCurationIcon(UIView *view);
+static char kCheckboxObservation;
+
 @interface SGRCurationIconState : NSObject
 @property (nonatomic, strong) UIImageView *glyph;
 @property (nonatomic, strong) id savedContents;
 @property (nonatomic) BOOL suppressing;
+@property (nonatomic) BOOL inSavedIn;
+@property (nonatomic, weak) UIControl *checkbox;
+@property (nonatomic, weak) UIView *iconView;
 @end
-@implementation SGRCurationIconState @end
+@implementation SGRCurationIconState
+- (void)setCheckbox:(UIControl *)checkbox {
+    UIControl *old = _checkbox;
+    if (old == checkbox) return;
+    _checkbox = checkbox;
+    for (NSString *key in @[@"enabled", @"accessibilityIdentifier"]) {
+        [old removeObserver:self forKeyPath:key context:&kCheckboxObservation];
+        [checkbox addObserver:self forKeyPath:key options:0 context:&kCheckboxObservation];
+    }
+}
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (context != &kCheckboxObservation) {
+        [super observeValueForKeyPath:path ofObject:object change:change context:context];
+        return;
+    }
+    UIView *view = self.iconView;
+    if (view) layoutCurationIcon(view);
+}
+- (void)dealloc { self.checkbox = nil; }
+@end
 
 static Class iconViewClass;
 static ptrdiff_t iconOffset;
@@ -243,8 +468,13 @@ static void *checkAltFill;
 static BOOL sgr_settingCurationContents;
 static char kCurationState;
 
-static UIControl *curationButtonFor(UIView *iconView) {
+static UIControl *curationButtonFor(UIView *iconView, BOOL *checkbox) {
     for (UIView *v = iconView.superview; v; v = v.superview) {
+        if (v == iconView.superview && [v.accessibilityIdentifier hasPrefix:@"Encore.CheckBoxButton."] &&
+            [v isKindOfClass:UIControl.class] && inSavedInSheet(v)) {
+            *checkbox = YES;
+            return (UIControl *)v;
+        }
         if ([v.accessibilityIdentifier isEqualToString:@"Components.UI.CurationButton"])
             return [v isKindOfClass:UIControl.class] ? (UIControl *)v : nil;
         if ([v isKindOfClass:UIControl.class]) break;
@@ -255,17 +485,28 @@ static UIControl *curationButtonFor(UIView *iconView) {
 static id curationContents(UIView *view, id nativeContents, BOOL fromSetter) {
     SGRCurationIconState *state = objc_getAssociatedObject(view, &kCurationState);
     if (!fromSetter && state.suppressing) nativeContents = state.savedContents;
-    void *icon = *(void **)((char *)(__bridge void *)view + iconOffset);
-    BOOL saved = icon == checkAltFill;
-    UIControl *button = icon && (saved || SGRPlainCheckOn()) ? curationButtonFor(view) : nil;
-    if (!button) {
+    BOOL checkbox = NO;
+    UIControl *button = curationButtonFor(view, &checkbox);
+    // First Save switches between sibling icons; neither UIControl.selected nor the icon token describes the checkbox.
+    void *icon = button && !checkbox ? *(void **)((char *)(__bridge void *)view + iconOffset) : NULL;
+    BOOL saved = checkbox ? [button.accessibilityIdentifier isEqual:@"Encore.CheckBoxButton.Selected"] : icon == checkAltFill;
+    BOOL savedIn = checkbox || (icon && inSavedInSheet(button));
+    BOOL active = savedIn || (SGRSavedMarkChosen() != SGRSavedMarkSpotify && (saved || SGRPlainCheckOn()));
+    if (!checkbox && state.checkbox) {
+        state.checkbox = nil;
+        SGRObserveVisibilityForKey(view, &kCheckboxObservation, nil);
+    }
+    if ((!checkbox && !icon) || !active) {
         if (state.suppressing) {
             state.suppressing = NO;
+            state.inSavedIn = NO;
             state.savedContents = nil;
             state.glyph.alpha = 0;
             state.glyph.image = nil;
             state.glyph.accessibilityIdentifier = nil;
             objc_setAssociatedObject(view, &kSavedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(state.glyph, &kSymbolKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(state.glyph, &kWeightKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         return nativeContents;
     }
@@ -274,23 +515,30 @@ static id curationContents(UIView *view, id nativeContents, BOOL fromSetter) {
         objc_setAssociatedObject(view, &kCurationState, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     state.savedContents = nativeContents;
-    if (SGRPlainCheckOn()) {
+    if (checkbox && state.checkbox != button) {
+        state.checkbox = button;
+        state.iconView = view;
+        __weak UIView *weakView = view;
+        SGRObserveVisibilityForKey(view, &kCheckboxObservation, ^{
+            [weakView setNeedsLayout];
+        });
+    }
+    if (savedIn) {
+        state.glyph = showSavedInMark(button, view, saved, MAX(view.bounds.size.width, kRowSize), button.isEnabled);
+    } else if (SGRPlainCheckOn()) {
         state.glyph = showCheck(button, view, saved, MAX(view.bounds.size.width, kRowSize));
-    } else if (!state.suppressing) {
-        if (!state.glyph) {
-            state.glyph = [UIImageView new];
-            state.glyph.contentMode = UIViewContentModeCenter;
-            state.glyph.userInteractionEnabled = NO;
-            state.glyph.isAccessibilityElement = NO;
-            state.glyph.clipsToBounds = NO;
-            [view addSubview:state.glyph];
-        }
+    } else if (!state.suppressing || state.inSavedIn) {
+        state.glyph = glyphViewFor(view);
+        if (state.glyph.superview != view) [view addSubview:state.glyph];
+        objc_setAssociatedObject(state.glyph, &kSymbolKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(state.glyph, &kWeightKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         state.glyph.image = imageOf(SGRAddGlyphFor(YES, YES, NO, SGRPlayerAddStyleOff, SGRSavedMarkChosen()));
         state.glyph.tintColor = SGRAccent();
         state.glyph.accessibilityIdentifier = SGRPlainCheckIdentifier;
         state.glyph.alpha = 1;
     }
     state.suppressing = YES;
+    state.inSavedIn = savedIn;
     state.glyph.frame = view.bounds;
     return nil;
 }
@@ -351,10 +599,10 @@ static void layoutCurationIcon(UIView *view) {
 %end
 
 %ctor {
+    if (!SGRedesignedUI()) return;
     SGRPlayerAddStyle style = SGRPlayerAddStyleChosen();
-    if (!SGRedesignedUI() || !(SGRSavedMarkChosen() != SGRSavedMarkSpotify || style == SGRPlayerAddStyleStar || style == SGRPlayerAddStyleHeart)) return;
+    sPlainCheckHooksActive = SGRSavedMarkChosen() != SGRSavedMarkSpotify || style == SGRPlayerAddStyleStar || style == SGRPlayerAddStyleHeart;
     %init;
-    if (SGRSavedMarkChosen() == SGRSavedMarkSpotify) return;
     iconViewClass = objc_getClass("SPTEncoreIconView");
     if (!iconViewClass) return;
     Ivar ivar = class_getInstanceVariable(iconViewClass, "icon");

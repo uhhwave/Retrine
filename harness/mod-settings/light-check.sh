@@ -25,24 +25,26 @@ plutil -remove UIUserInterfaceStyle "$APP/Info.plist"
 UDID=$(python3 "$HERE/../sim-pool.py" create "ModSettingsLight-$$")
 xcrun simctl install "$UDID" "$APP"
 
-# name, then the launch line's actions; the Redesigned UI switch is the main page's first row.
-SCENARIOS="info:row-checks alerts info
-lock:alerts lock
-warn:alerts toggle=0.1
-restart:restart
-information:alerts information"
+# name, kind (alert or popover), then the launch line's actions.
+SCENARIOS="info:popover:row-checks alerts info
+lock:popover:alerts lock
+warn:alert:alerts toggle=0.1
+restart:alert:restart
+information:alert:alerts information"
 FAILED=0
 for MODE in light dark; do
     xcrun simctl ui "$UDID" appearance "$MODE"
-    echo "$SCENARIOS" | while IFS=: read -r NAME ACTIONS; do
+    echo "$SCENARIOS" | while IFS=: read -r NAME KIND ACTIONS; do
         START=$(date '+%Y-%m-%d %H:%M:%S')
         # shellcheck disable=SC2086
         LAUNCH=$(xcrun simctl launch --terminate-running-process "$UDID" com.retrine.modsettingsharness \
-            -AppleLanguages '(en)' -AppleLocale en_US system $ACTIONS look=alert)
-        LOOK=$(python3 - "$UDID" "$START" "${LAUNCH##*: }" "$MODE $NAME" <<'PY'
+            -AppleLanguages '(en)' -AppleLocale en_US system $ACTIONS "look=$KIND")
+        EXPECTED_CLASS=UIAlertController
+        [ "$KIND" = popover ] && EXPECTED_CLASS=SGInfoPanel
+        LOOK=$(python3 - "$UDID" "$START" "${LAUNCH##*: }" "$MODE $NAME" "$EXPECTED_CLASS" <<'PY'
 import subprocess, sys, time
-device, start, pid, scenario = sys.argv[1:]
-ready = "[harness] look UIAlertController controller "
+device, start, pid, scenario, expected = sys.argv[1:]
+ready = f"[harness] look {expected} controller "
 failed = "[harness] FAIL"
 predicate = f'processIdentifier == {int(pid)} AND (eventMessage CONTAINS "{ready}" OR eventMessage CONTAINS "{failed}")'
 # Allow launch, scripted actions and log delivery outside HarnessWhen's 60-second deadline.
@@ -57,17 +59,17 @@ while (remaining := deadline - time.monotonic()) > 0:
             print(line)
             sys.exit(0)
     time.sleep(0.25)
-sys.exit(f"{scenario}: FAIL timed out waiting for alert presentation")
+sys.exit(f"{scenario}: FAIL timed out waiting for {expected} presentation")
 PY
 )
         xcrun simctl io "$UDID" screenshot "$SHOTS/$MODE-$NAME.png" >/dev/null 2>&1
-        python3 - "$SHOTS/$MODE-$NAME.png" "$MODE $NAME" "$DARK_MAX" "$LOOK" <<'PY' || echo fail >> "$WORK/failed"
+        python3 - "$SHOTS/$MODE-$NAME.png" "$MODE $NAME" "$DARK_MAX" "$LOOK" "$EXPECTED_CLASS" <<'PY' || echo fail >> "$WORK/failed"
 import re, sys
 from PIL import Image
-path, name, dark_max, look = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4]
+path, name, dark_max, look, expected = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4], sys.argv[5]
 m = re.search(r'look (\S+) controller (\S+) presentation (\S+) frame \{\{([-\d.]+), ([-\d.]+)\}, \{([\d.]+), ([\d.]+)\}\} window (\d+)', look)
-if not m or m.group(1) != 'UIAlertController':
-    print(f'{name}: FAIL no alert presented ({look!r})'); sys.exit(1)
+if not m or m.group(1) != expected:
+    print(f'{name}: FAIL expected {expected} ({look!r})'); sys.exit(1)
 image = Image.open(path).convert('L')
 scale = image.width / float(m.group(8))
 x, y, w, h = (float(v) * scale for v in m.group(4, 5, 6, 7))

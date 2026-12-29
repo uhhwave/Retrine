@@ -127,9 +127,7 @@ static void arm(void) {
         atomic_store(&sg_appliedStar, SGHidden(SGKeyLockScreenStar));
         atomic_store(&sg_appliedArtwork, SGLockScreenArtwork());
         // Heard on the writing thread and handed to main without waiting (AGENTS.md).
-        [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
-                                                    usingBlock:^(NSNotification *note) {
-            SGPrefsChanged();
+        SGObservePrefs(^{
             if (SGHidden(SGKeyLockScreenStar) == atomic_load(&sg_appliedStar) &&
                 SGLockScreenArtwork() == atomic_load(&sg_appliedArtwork)) return;
             if (atomic_exchange(&sg_defaultsPending, true)) return;
@@ -139,7 +137,7 @@ static void arm(void) {
                     SGLockScreenArtwork() == atomic_load(&sg_appliedArtwork)) return;
                 arm();
             });
-        }];
+        });
         SGLog(@"lock star: %@", atLaunch ? @"on, Spotify's like and dislike buttons forced off" : @"off");
     }
 }

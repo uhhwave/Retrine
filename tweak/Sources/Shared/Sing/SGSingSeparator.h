@@ -76,6 +76,9 @@ typedef struct {
 - (instancetype)initWithModel:(MLModel *)model;
 // One model, or a voice model and then Instruments.
 - (instancetype)initWithModels:(NSArray<MLModel *> *)models;
+// Combined out of two separators, which both stay usable alone, by the same thread: `voice` goes on without `instruments`
+// while nobody needs the drums and the bass (SGSingLoader.h).
+- (instancetype)initWithVoice:(SGSingSeparator *)voice instruments:(SGSingSeparator *)instruments;
 // Nil removes the fast copy. Returns whether the CPU fallback is still resident after the change.
 - (BOOL)setFastModels:(NSArray<MLModel *> *)models named:(NSString *)name;
 // Of two models together: a window's time is both's, and the faster copies are in use, or failed, as a pair.

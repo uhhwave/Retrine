@@ -30,9 +30,9 @@ static void addLuminances(CGImageRef image, NSMutableData *into) {
     }
 }
 
-// The 75th percentile of the luminances: the bright end the text has to stand out against, past a few
-// highlights.
-static CGFloat brightEnd(NSData *luminances) {
+// The bright end of the luminances, which the text has to stand out against: the 75th percentile, past a few highlights.
+// Of a full-width still's head the brightest: a cover's own light title on dark ground lies right behind the header.
+static CGFloat brightEnd(NSData *luminances, BOOL fullWidth) {
     NSUInteger count = luminances.length / sizeof(float);
     if (!count) return 0;
     NSMutableData *sorted = [luminances mutableCopy];
@@ -40,52 +40,33 @@ static CGFloat brightEnd(NSData *luminances) {
         float x = *(const float *)a, y = *(const float *)b;
         return x < y ? -1 : x > y;
     });
-    return ((const float *)sorted.bytes)[(count - 1) * 3 / 4];
+    return ((const float *)sorted.bytes)[fullWidth ? count - 1 : (count - 1) * 3 / 4];
 }
 
 CGFloat SGRPlayerImageBrightEnd(CGImageRef image) {
     NSMutableData *luminances = [NSMutableData data];
     addLuminances(image, luminances);
-    return brightEnd(luminances);
+    return brightEnd(luminances, NO);
 }
 
-// The foot's colors from left to right (kFootSamples), each the mean of its share of the poster's last rows
-// (kFootRows), drawn 16 pixels wide.
-enum { kStripWide = 16 };
-// The poster's last rows (kFootRows), drawn kStripWide pixels wide and one tall: RGBX bytes.
-static void lastRows(CGImageRef poster, uint8_t pixels[kStripWide * 4]) {
+// Both the veil and the foot use this one strip of the poster's last rows.
+static NSData *veilRow(CGImageRef poster) {
+    if (!poster) return nil;
     size_t height = CGImageGetHeight(poster), rows = MAX(1, (size_t)(height * kFootRows));
     CGImageRef strip = CGImageCreateWithImageInRect(poster, CGRectMake(0, height - rows, CGImageGetWidth(poster), rows));
+    if (!strip) return nil;
+    uint8_t pixels[kVeilSamples * 4] = {0};
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef context = CGBitmapContextCreate(pixels, kStripWide, 1, 8, kStripWide * 4, space, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+    CGContextRef context = CGBitmapContextCreate(pixels, kVeilSamples, 1, 8, sizeof pixels, space, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
     CGColorSpaceRelease(space);
+    if (!context) {
+        CGImageRelease(strip);
+        return nil;
+    }
     CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
-    CGContextDrawImage(context, CGRectMake(0, 0, kStripWide, 1), strip);
+    CGContextDrawImage(context, CGRectMake(0, 0, kVeilSamples, 1), strip);
     CGContextRelease(context);
     CGImageRelease(strip);
-}
-
-static NSArray *footColors(CGImageRef poster) {
-    enum { kWide = kStripWide };
-    uint8_t pixels[kWide * 4] = {0};
-    lastRows(poster, pixels);
-    const size_t per = kWide / kFootSamples;
-    NSMutableArray *colors = [NSMutableArray arrayWithCapacity:kFootSamples];
-    for (size_t s = 0; s < kFootSamples; s++) {
-        CGFloat sum[3] = {0};
-        for (size_t i = s * per; i < (s + 1) * per; i++) {
-            for (int c = 0; c < 3; c++) sum[c] += pixels[i * 4 + c];
-        }
-        [colors addObject:(__bridge id)[UIColor colorWithRed:sum[0] / (per * 255.0) green:sum[1] / (per * 255.0)
-                                                       blue:sum[2] / (per * 255.0) alpha:1].CGColor];
-    }
-    return colors;
-}
-
-// The foot's colors as kVeilSamples floats per channel, left to right (0 to 1).
-static NSData *veilRow(CGImageRef poster) {
-    uint8_t pixels[kStripWide * 4] = {0};
-    lastRows(poster, pixels);
     float colors[kVeilSamples * 3];
     for (int i = 0; i < kVeilSamples; i++) {
         for (int c = 0; c < 3; c++) colors[i * 3 + c] = pixels[i * 4 + c] / 255.0f;
@@ -93,7 +74,7 @@ static NSData *veilRow(CGImageRef poster) {
     return [NSData dataWithBytes:colors length:sizeof colors];
 }
 
-// The foot gradient's colors from the row of kVeilSamples: the mean of each group, as footColors takes them.
+// The foot gradient's colors from the row of kVeilSamples: the mean of each group.
 static NSArray *footColorsOf(NSData *rowData) {
     const float *row = rowData.bytes;
     const size_t per = kVeilSamples / kFootSamples;

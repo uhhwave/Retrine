@@ -4,6 +4,7 @@
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Settings/SGPageStyle.h"
 #import "SGRRestyle.h"
+#import "SGRActivity.h"
 #import "SGRBackdropInk.h"
 #import "SGRRefinements.h"
 #import "SGRTokens.h"
@@ -11,7 +12,7 @@
 
 #import "SGRHeldAlpha.h"
 
-static char kPlateKey, kImageObserverKey, kLayoutObserverKey, kTextObserverKey;
+static char kPlateKey, kImageObserverKey, kLayoutObserverKey, kTextObserverKey, kHitTestFilterKey;
 
 #pragma mark - instance subclasses
 
@@ -57,6 +58,24 @@ static BOOL adoptObserver(UIView *view, const char *prefix, void (^install)(Clas
 static void addOverride(Class subclass, Class original, SEL selector, id block) {
     Method method = class_getInstanceMethod(original, selector);
     if (method) class_addMethod(subclass, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method));
+}
+
+BOOL SGRFilterHitTest(UIView *view, UIView *(^filter)(UIView *hit, CGPoint point)) {
+    if (!view) return NO;
+    if (filter && !objc_getAssociatedObject(view, &kHitTestFilterKey)) {
+        BOOL kept = adopt(view, "SGRHitTest_", ^(Class subclass, Class original) {
+            SEL selector = @selector(hitTest:withEvent:);
+            IMP replaced = class_getMethodImplementation(original, selector);
+            addOverride(subclass, original, selector, ^UIView *(UIView *self, CGPoint point, UIEvent *event) {
+                UIView *hit = ((UIView *(*)(id, SEL, CGPoint, UIEvent *))replaced)(self, selector, point, event);
+                UIView *(^apply)(UIView *, CGPoint) = objc_getAssociatedObject(self, &kHitTestFilterKey);
+                return apply ? apply(hit, point) : hit;
+            });
+        });
+        if (!kept) return NO;
+    }
+    objc_setAssociatedObject(view, &kHitTestFilterKey, filter, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    return YES;
 }
 
 #pragma mark - the class itself
@@ -907,6 +926,12 @@ static BOOL isFooter(UIView *view) {
     return [NSStringFromClass(view.class) containsString:@"ListSectionFooter"];
 }
 
+static const CGFloat kFadeAbove = 12;
+static BOOL intersectsFade(UIView *row, CGFloat footerTop) {
+    CGFloat offset = footerTop - row.frame.origin.y;
+    return offset > 0 && row.bounds.size.height > 0 && offset - kFadeAbove < row.bounds.size.height;
+}
+
 static void fadeRowsAbove(UIView *gradient) {
     NSArray<UIView *> *siblings = gradient.superview.subviews;
     NSUInteger at = [siblings indexOfObject:gradient];
@@ -914,8 +939,8 @@ static void fadeRowsAbove(UIView *gradient) {
     CGFloat footerTop = siblings[at + 1].frame.origin.y;
     for (NSUInteger i = 0; i < at; i++) {
         UIView *row = siblings[i];
-        CGFloat top = footerTop - 12 - row.frame.origin.y, bottom = footerTop + 8 - row.frame.origin.y, height = row.bounds.size.height;
-        if (footerTop <= row.frame.origin.y || top >= height || height <= 0) continue;
+        if (!intersectsFade(row, footerTop)) continue;
+        CGFloat top = footerTop - kFadeAbove - row.frame.origin.y, bottom = footerTop + 8 - row.frame.origin.y, height = row.bounds.size.height;
         CAGradientLayer *fade = objc_getAssociatedObject(row, &kRowFadeKey);
         if (!fade) {
             fade = [CAGradientLayer layer];
@@ -936,17 +961,18 @@ static BOOL aboveFooter(UIView *row) {
     NSArray<UIView *> *siblings = row.superview.subviews;
     NSUInteger at = [siblings indexOfObject:row];
     for (NSUInteger i = at + 1; at != NSNotFound && i + 1 < siblings.count; i++) {
-        if (SGClassNamed(siblings[i].class, @"GradientView") && isFooter(siblings[i + 1])) return YES;
+        if (SGClassNamed(siblings[i].class, @"GradientView") && isFooter(siblings[i + 1]) &&
+            intersectsFade(row, siblings[i + 1].frame.origin.y)) return YES;
     }
     return NO;
 }
 
 static void clearPaint(UIView *view, UIView *cell, CGFloat wide) {
     BOOL full = view.bounds.size.width >= wide;
-    if (view != cell && !full && [view isKindOfClass:UICollectionViewCell.class]) return;
     // A row's fade is only ever in place as its mask, so an unmasked view has none to take off.
     CALayer *mask = view.layer.mask;
     if (mask && mask == objc_getAssociatedObject(view, &kRowFadeKey) && !aboveFooter(view)) view.layer.mask = nil;
+    if (view != cell && !full && [view isKindOfClass:UICollectionViewCell.class]) return;
     if (full) {
         // Read off the layer, written through the view, so the two are left saying the same thing: the
         // clear color lands on both, and reads back with an alpha the next pass does not take for paint.
@@ -957,6 +983,8 @@ static void clearPaint(UIView *view, UIView *cell, CGFloat wide) {
             fadeRowsAbove(view);
         }
     }
+    // What is narrower holds no paint as wide as the cell. One with no width has not been laid out yet.
+    if (view != cell && !full && view.bounds.size.width > 0) return;
     for (UIView *sub in view.subviews) clearPaint(sub, cell, wide);
 }
 
@@ -984,7 +1012,6 @@ static char kInkObserverKey, kInkRevealKey;
 static __weak UIView *sg_inkSource;
 static NSTimer *sg_inkTimer;
 static NSHashTable<UIView *> *sg_inkObservers;
-static NSHashTable *sg_inkBackgroundedScenes;
 static float sg_inkRows[kInkRows];
 static float sg_inkCells[kInkRows][kInkColumns];
 // The same cells and rows in color (encoded sRGB), read from the same drawing.
@@ -999,44 +1026,20 @@ static CGFloat inkLuma(const uint8_t *p) {
     return (0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]) / 255.0;
 }
 
-static id inkWindowScene(UIWindow *window) {
-    return [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
-}
-
-static BOOL inkSceneBackgrounded(UIWindow *window) {
-    id scene = inkWindowScene(window);
-    if (!scene) return NO;
-    if ([sg_inkBackgroundedScenes containsObject:scene]) return YES;
-    return [scene respondsToSelector:@selector(activationState)] &&
-        [(UIWindowScene *)scene activationState] == UISceneActivationStateBackground;
-}
-
 static void ensureInkSceneObserver(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        sg_inkBackgroundedScenes = [NSHashTable weakObjectsHashTable];
-        for (NSNotificationName name in @[UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
-            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-                id scene = note.object;
-                if (!scene) return;
-                BOOL backgrounded = [note.name isEqualToString:UISceneDidEnterBackgroundNotification];
-                dispatch_block_t apply = ^{
-                    if (backgrounded) {
-                        [sg_inkBackgroundedScenes addObject:scene];
-                        if (sg_inkSource && inkWindowScene(sg_inkSource.window) == scene) SGRBackdropInkSetSource(nil, NO);
-                    } else {
-                        [sg_inkBackgroundedScenes removeObject:scene];
-                    }
-                };
-                if (NSThread.isMainThread) apply();
-                else dispatch_async(dispatch_get_main_queue(), apply);
-            }];
-        }
+        SGRTrackActivity();
+        [NSNotificationCenter.defaultCenter addObserverForName:SGRActivityChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+            UIWindow *window = sg_inkSource.window;
+            if (note.object && SGRWindowScene(window) == note.object && SGRActivityBackgrounded(window))
+                SGRBackdropInkSetSource(nil, NO);
+        }];
     });
 }
 
 static BOOL sourceShows(UIView *source) {
-    if (!source.window || inkSceneBackgrounded(source.window)) return NO;
+    if (!source.window || SGRActivityBackgrounded(source.window)) return NO;
     for (UIView *view = source; view; view = view.superview)
         if (view.hidden || view.alpha <= 0.01) return NO;
     return UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
@@ -1204,7 +1207,7 @@ static void scheduleInkTree(void);
 
 void SGRBackdropInkSetSource(UIView *source, BOOL moving) {
     ensureInkSceneObserver();
-    if (source && inkSceneBackgrounded(source.window)) source = nil;
+    if (source && SGRActivityBackgrounded(source.window)) source = nil;
     moving = source && moving;
     if (source && source == sg_inkSource && moving == sg_inkTimer.valid) {
         if (sg_inkRetried && !sg_inkFollowTimer) SGRBackdropInkFollow(0);

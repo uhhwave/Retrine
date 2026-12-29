@@ -136,8 +136,10 @@ static uint8_t alphaAt(UIView *view, CGFloat x, CGFloat y) {
     return channelAt(view, x, y, 3);
 }
 
+@interface _TtC12Element_List18CollectionViewCell : UICollectionViewCell @end
+
 @interface ProfileStats : NSObject
-+ (NSArray<UICollectionViewCell *> *)topArtistCells:(CGRect)frame uri:(NSURL *)uri;
++ (NSArray<UICollectionViewCell *> *)topArtistCells:(UICollectionViewCell *(^)(void))makeCell uri:(NSURL *)uri;
 + (void)configurePlaceholder:(UICollectionViewCell *)cell uri:(NSURL *)uri;
 + (void)configure:(UICollectionViewCell *)cell uri:(NSURL *)uri blurred:(BOOL)blurred;
 @end
@@ -175,7 +177,7 @@ static void checkStatsScroll(UIView *page, NSURL *selected) {
     UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 320, 112) collectionViewLayout:layout];
     list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     list.prefetchingEnabled = NO;
-    [list registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"artist"];
+    [list registerClass:_TtC12Element_List18CollectionViewCell.class forCellWithReuseIdentifier:@"artist"];
     StatsRows *rows = [StatsRows new];
     rows.selected = selected;
     rows.dequeued = [NSHashTable weakObjectsHashTable];
@@ -197,7 +199,7 @@ static void checkStatsScroll(UIView *page, NSURL *selected) {
 }
 
 static void checkTopArtists(UIView *page, NSString *artist) {
-    UICollectionViewCell *cell = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(16, 0, 358, 112)];
+    UICollectionViewCell *cell = [[_TtC12Element_List18CollectionViewCell alloc] initWithFrame:CGRectMake(16, 0, 358, 112)];
     [page addSubview:cell];
     NSURL *selected = [NSURL URLWithString:artist];
     checkStatsScroll(page, selected);
@@ -231,10 +233,16 @@ static void checkTopArtists(UIView *page, NSString *artist) {
     HARNESS_CHECK(!statsPortrait(cell));
     [ProfileStats configure:cell uri:selected blurred:NO];
     HARNESS_AWAIT(statsPortrait(cell));
+    cell.contentConfiguration = UIListContentConfiguration.cellConfiguration;
+    HARNESS_CHECK(!statsPortrait(cell));
+    [ProfileStats configure:cell uri:selected blurred:NO];
+    HARNESS_AWAIT(statsPortrait(cell));
     [cell prepareForReuse];
     HARNESS_CHECK(!statsPortrait(cell));
     [cell removeFromSuperview];
-    NSArray<UICollectionViewCell *> *artists = [ProfileStats topArtistCells:cell.frame uri:selected];
+    NSArray<UICollectionViewCell *> *artists = [ProfileStats topArtistCells:^UICollectionViewCell *{
+        return [[_TtC12Element_List18CollectionViewCell alloc] initWithFrame:cell.frame];
+    } uri:selected];
     for (UICollectionViewCell *top in artists) {
         [page addSubview:top];
         HARNESS_AWAIT(statsPortrait(top));

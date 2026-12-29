@@ -119,7 +119,7 @@ static NSString *releaseType(NSUInteger type) {
     return _rows.count;
 }
 
-- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+- (NSString *)releaseStatus {
     if (_lookup) return SGL(@"liked.search.loading", @"Searching…");
     if (_failed) return SGL(@"menu.releases.failed", @"Couldn’t finish checking releases.");
     if (!_rows.count) return SGL(@"menu.releases.empty", @"No matching releases found.");
@@ -128,10 +128,6 @@ static NSString *releaseType(NSUInteger type) {
         return SGL(@"menu.releases.only", @"No other releases found.");
     }
     return nil;
-}
-
-- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
-    return SGL(@"menu.releases.scope", @"Checks part of Spotify’s catalog, including singles by the track’s artists. If a recording code is missing, matches are based on title and artist.");
 }
 
 - (UIView *)sectionNote:(NSString *)text style:(UIFontTextStyle)style {
@@ -158,11 +154,12 @@ static NSString *releaseType(NSUInteger type) {
 }
 
 - (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
-    return [self sectionNote:[self tableView:table titleForHeaderInSection:section] style:UIFontTextStyleHeadline];
+    return [self sectionNote:self.releaseStatus style:UIFontTextStyleHeadline];
 }
 
 - (UIView *)tableView:(UITableView *)table viewForFooterInSection:(NSInteger)section {
-    return [self sectionNote:[self tableView:table titleForFooterInSection:section] style:UIFontTextStyleFootnote];
+    NSString *scope = SGL(@"menu.releases.scope", @"Checks part of Spotify’s catalog, including singles by the track’s artists. If a recording code is missing, matches are based on title and artist.");
+    return [self sectionNote:scope style:UIFontTextStyleFootnote];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {

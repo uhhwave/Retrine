@@ -398,7 +398,7 @@ static NSURLSession *coverSession(void) {
     return session;
 }
 
-NSProgress *SGRLoadTrackCover(NSURL *url, void (^done)(UIImage *image)) {
+static NSProgress *loadTrackCover(NSURL *url, BOOL prepareFullSize, void (^done)(UIImage *image)) {
     if (!url) {
         done(nil);
         return nil;
@@ -406,7 +406,8 @@ NSProgress *SGRLoadTrackCover(NSURL *url, void (^done)(UIImage *image)) {
     NSProgress *progress = [NSProgress discreteProgressWithTotalUnitCount:1];
     void (^decode)(NSData *) = ^(NSData *data) {
         if (progress.cancelled) return;
-        UIImage *image = [[UIImage imageWithData:data] imageByPreparingForDisplay];
+        UIImage *image = data.length ? [UIImage imageWithData:data] : nil;
+        if (prepareFullSize) image = [image imageByPreparingForDisplay];
         if (!image) SGLog(@"redesign player: the cover %@ did not come", url.lastPathComponent);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (progress.cancelled) return;
@@ -425,6 +426,11 @@ NSProgress *SGRLoadTrackCover(NSURL *url, void (^done)(UIImage *image)) {
     progress.cancellationHandler = ^{ [weakTask cancel]; };
     [task resume];
     return progress;
+}
+
+NSProgress *SGRLoadTrackCover(NSURL *url, void (^done)(UIImage *image)) {
+    // Keep the source lazy until Playing Next can request a thumbnail at its row's display scale.
+    return loadTrackCover(url, NO, done);
 }
 
 #pragma mark - the stage
@@ -685,7 +691,7 @@ static BOOL mixIsInactive(void) {
         _fromLoaded = view == nil;
         if (view) {
             NSUInteger token = _fromLoadToken;
-            _fromLoad = SGRLoadTrackCover(fromURL, ^(UIImage *image) {
+            _fromLoad = loadTrackCover(fromURL, YES, ^(UIImage *image) {
                 if (self->_plan != plan || token != self->_fromLoadToken || !view || self->_view != view || [self isInactive]) {
                     if (self->_plan == plan && token == self->_fromLoadToken) {
                         self->_fromSource = nil;
@@ -709,7 +715,7 @@ static BOOL mixIsInactive(void) {
         _toLoaded = NO;
         _toImage = nil;
         NSUInteger token = _toLoadToken;
-        _toLoad = SGRLoadTrackCover(toURL, ^(UIImage *image) {
+        _toLoad = loadTrackCover(toURL, YES, ^(UIImage *image) {
             if (self->_plan != plan || token != self->_toLoadToken || [self isInactive]) {
                 if (self->_plan == plan && token == self->_toLoadToken) {
                     self->_toSource = nil;

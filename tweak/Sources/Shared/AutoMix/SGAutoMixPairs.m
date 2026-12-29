@@ -1,12 +1,13 @@
 #import "Core/SGPrefs.h"
 #import "AutoMix.h"
 #import "SGAutoMixPairs.h"
+#import "SGTransitionFactsInternal.h"
 #import "SGAutoMixStructure.h"
 
 static NSString *const pairs = @"spotifyglass.automix.pairs";
 
 NSString *SGAutoMixPairKey(SPTPlayerState *state) {
-    NSString *from = SGURIString(state.track.URI), *to = SGURIString(SGPlayerUpNextIn(state).URI);
+    NSString *from = SGURIString(state.track.URI), *to = SGURIString(SGTransitionNext(state).URI);
     NSString *prefix = @"spotify:track:";
     if (![from hasPrefix:prefix] || ![to hasPrefix:prefix] || state.options.repeatingTrack) return nil;
     return [NSString stringWithFormat:@"%@>%@", [from substringFromIndex:prefix.length], [to substringFromIndex:prefix.length]];
@@ -36,7 +37,7 @@ static double number(id value) {
 }
 
 double SGAutoMixNextDuration(SPTPlayerState *state) {
-    SPTPlayerTrack *next = SGPlayerUpNextIn(state);
+    SPTPlayerTrack *next = SGTransitionNext(state);
     double duration = number(next.metadata[@"duration"]) / 1000;
     return duration > 0 ? duration : SGAutoMixMap(SGURIString(next.URI)).duration;
 }
@@ -47,7 +48,7 @@ BOOL SGAutoMixPlanCurrent(SPTPlayerState *state, const SGAutoMixPair *draft, SGA
         SGAutoMixCurrentStyle() != SGAutoMixLocal || !SGPlayerPlaybackIsLocal() || state.options.repeatingTrack) return NO;
     NSString *key = SGAutoMixPairKey(state);
     if (!key) return NO;
-    SPTPlayerTrack *next = SGPlayerUpNextIn(state);
+    SPTPlayerTrack *next = SGTransitionNext(state);
     NSDictionary *out = state.track.metadata, *in = next.metadata;
     SGAutoMixStructure a = {state.duration, number(out[@"automix.fade_out_cuepoint.position"]) / 1000, number(out[@"automix.fade_out_cuepoint.tempo"])};
     SGAutoMixStructure b = {SGAutoMixNextDuration(state), number(in[@"automix.fade_in_cuepoint.position"]) / 1000, number(in[@"automix.fade_in_cuepoint.tempo"])};

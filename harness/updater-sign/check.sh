@@ -7,7 +7,7 @@ trap 'rm -rf "$OUT"' EXIT
 export TMPDIR="$OUT/"
 SSL=$(brew --prefix openssl@3)
 xcrun clang -fobjc-arc -Wall -Wextra -Werror -I"$SSL/include" -L"$SSL/lib" -lcrypto \
-    -I"$SIGNER" "$HERE/check.m" "$SIGNER/SGZSign.m" "$SIGNER/SGZMachO.m" \
+    -I"$SIGNER" "$HERE/check.m" "$SIGNER/SGZSign.m" \
     -framework Foundation -framework Security -o "$OUT/updater-sign"
 APP="$OUT/RetrineUpdater/$(uuidgen)/Payload/Spotify.app"
 EXT="$APP/PlugIns/WidgetExtension.appex"

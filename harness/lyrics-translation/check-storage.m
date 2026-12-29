@@ -1,5 +1,7 @@
 #import "Core/TranslationStore/SGTranslationFiles.h"
 #import "Core/TranslationStore/SGTranslationTransfer.h"
+#import "Core/TranslationStore/SGTranslationZIP.h"
+#import "Core/SGFileHash.h"
 #import "Shared/LyricsTranslation/TranslationLibrary.h"
 #import "Shared/LyricsTranslation/TranslationInventory.h"
 #import <fcntl.h>
@@ -336,11 +338,179 @@ static void checkTransferRejection(void) {
     clearFixture([files.firstObject URLByDeletingLastPathComponent]);
     clearFixture(root); clearFixture(target);
 }
-static void checkImportResume(void) {
+static void checkPendingMetadata(void) {
+    NSURL *root = storageFixture();
+    SGTranslationFiles *store = fixtureStore(root);
+    NSURL *receipt = [store.root URLByAppendingPathComponent:@"TranslationState/import.json"];
+    NSString *name = NSUUID.UUID.UUIDString;
+    NSURL *directory = [[store.root URLByAppendingPathComponent:@"TranslationImports"] URLByAppendingPathComponent:name];
+    NSURL *manifest = [directory URLByAppendingPathComponent:@"manifest.json"];
+    NSDictionary *record = SGTranslationEnvelope(@"AI", @"a.json", @{@"a":@"one"}, YES);
+    NSString *key = SGTranslationRecoveryKey(record);
+    CHECK([SGTranslationRecordIdentity(record) isEqual:[@"recovery/" stringByAppendingString:key]]);
+    NSDictionary *base = @{@"version":@1, @"directory":name, @"authority":@0, @"replace":@NO, @"completed":@0};
+    NSDictionary *item = @{@"file":@"0.json", @"namespace":@"AI", @"key":@"a.json", @"recovery":@YES};
+    for (NSDictionary *fields in @[@{}, @{@"lines":@{}}, @{@"recoveryKey":@"invalid.json"},
+                                   @{@"recoveryKey":@42}, @{@"recoveryKey":@"../escape.json"},
+                                   @{@"recoveryKey":@"invalid"}, @{@"recovery":@1, @"recoveryKey":key},
+                                   @{@"recovery":@NO, @"recoveryKey":key}]) {
+        NSMutableDictionary *broken = [item mutableCopy];
+        [broken addEntriesFromDictionary:fields];
+        NSError *error = nil;
+        CHECK(![store permitsImport:broken authority:@0 error:&error] && error);
+        NSMutableDictionary *progress = [base mutableCopy];
+        progress[@"records"] = @[broken];
+        fixtureJSON(manifest, @[broken]);
+        fixtureJSON(receipt, progress);
+        error = nil;
+        CHECK(![SGTranslationTransfer pendingStage:store error:&error] && error);
+        [progress removeObjectForKey:@"records"];
+        progress[@"version"] = @2;
+        progress[@"count"] = @1;
+        progress[@"sha256"] = SGDataSHA256([NSData dataWithContentsOfURL:manifest]);
+        fixtureJSON(receipt, progress);
+        error = nil;
+        CHECK(![SGTranslationTransfer pendingStage:store error:&error] && error);
+    }
+    NSError *error = nil;
+    NSDictionary *missingKey = @{@"namespace":@"AI", @"recovery":@NO};
+    CHECK(![store permitsImport:missingKey authority:@0 error:&error] && error);
+    NSMutableDictionary *valid = [item mutableCopy];
+    valid[@"recoveryKey"] = key;
+    CHECK([store permitsImport:valid authority:@0 error:nil]);
+    fixtureJSON(manifest, @[valid]);
+    NSMutableDictionary *progress = [base mutableCopy];
+    progress[@"records"] = @[valid];
+    for (NSDictionary *fields in @[@{@"version":@YES}, @{@"authority":@NO}, @{@"completed":@0.5},
+                                   @{@"deleted":@NO}, @{@"replace":@1}, @{@"added":@(-1)}]) {
+        NSMutableDictionary *broken = [progress mutableCopy];
+        [broken addEntriesFromDictionary:fields];
+        fixtureJSON(receipt, broken);
+        error = nil;
+        CHECK(![SGTranslationTransfer pendingStage:store error:&error] && error);
+    }
+    [progress removeObjectForKey:@"records"];
+    progress[@"version"] = @2;
+    progress[@"count"] = @1;
+    progress[@"sha256"] = SGDataSHA256([NSData dataWithContentsOfURL:manifest]);
+    fixtureJSON(receipt, progress);
+    error = nil;
+    CHECK([SGTranslationTransfer pendingStage:store error:&error] && !error);
+    progress[@"count"] = @2;
+    fixtureJSON(receipt, progress);
+    CHECK(![SGTranslationTransfer pendingStage:store error:&error] && error);
+    progress[@"count"] = @1;
+    progress[@"sha256"] = SGDataSHA256([NSData data]);
+    fixtureJSON(receipt, progress);
+    error = nil;
+    CHECK(![SGTranslationTransfer pendingStage:store error:&error] && error);
+    clearFixture(root);
+}
+static void checkInterruptedDeleteAll(void) {
+    for (NSNumber *version in @[@1, @2]) {
+        NSURL *root = storageFixture();
+        SGTranslationFiles *store = fixtureStore(root);
+        NSURL *receipt = [store.root URLByAppendingPathComponent:@"TranslationState/import.json"];
+        NSURL *input = [root URLByAppendingPathComponent:@"incoming.json"];
+        NSDictionary *old = SGTranslationEnvelope(@"AI", @"old.json", @{@"x":@"deleted"}, NO);
+        fixtureJSON(input, old);
+        NSError *error = nil;
+        NSDictionary *stage = [SGTranslationTransfer stageURL:input store:store error:&error];
+        CHECK(stage && !error);
+        NSURL *directory = [[store.root URLByAppendingPathComponent:@"TranslationImports"] URLByAppendingPathComponent:stage[@"directory"]];
+        NSMutableDictionary *pending = [stage mutableCopy];
+        pending[@"replace"] = @NO;
+        if ([version isEqual:@2]) {
+            [SGTranslationTransfer applyStage:stage replace:NO store:store allowed:^BOOL {
+                return ![NSFileManager.defaultManager fileExistsAtPath:receipt.path];
+            } error:&error];
+            CHECK(error);
+            error = nil;
+            pending = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:receipt]
+                options:NSJSONReadingMutableContainers error:&error];
+            CHECK([pending[@"version"] isEqual:@2] && !error);
+        } else fixtureJSON(receipt, pending);
+        CHECK([SGTranslationTransfer pendingStage:store error:&error] && !error);
+        CHECK([store removeRecords:@[] all:YES error:&error] && !error);
+        // Recreate the old interruption window: v1 lost the directory, v2 only its manifest.
+        if ([version isEqual:@2]) fixtureJSON([directory URLByAppendingPathComponent:@"0.json"], old);
+        store = fixtureStore(root);
+        NSMutableDictionary *broken = [pending mutableCopy];
+        broken[@"completed"] = @NO;
+        fixtureJSON(receipt, broken);
+        CHECK(![SGTranslationTransfer pendingStage:store error:&error] && error);
+        error = nil;
+        fixtureJSON(receipt, pending);
+        CHECK(![SGTranslationTransfer pendingStage:store error:&error] && !error);
+        CHECK([SGTranslationTransfer reclaimStaging:store error:&error] && !error);
+        CHECK(![NSFileManager.defaultManager fileExistsAtPath:directory.path]);
+        fixtureJSON(input, SGTranslationEnvelope(@"AI", @"new.json", @{@"x":@"fresh"}, NO));
+        stage = [SGTranslationTransfer stageURL:input store:store error:&error];
+        CHECK(stage && !error);
+        NSDictionary *report = [SGTranslationTransfer applyStage:stage replace:NO store:store allowed:nil error:&error];
+        CHECK([report[@"completed"] isEqual:@1] && !error);
+        CHECK([[store read:@"AI" key:@"new.json" error:&error][@"x"] isEqual:@"fresh"] && !error);
+        CHECK(![store read:@"AI" key:@"old.json" error:&error] && !error);
+        clearFixture(root);
+    }
+}
+static void checkRecoveryCancellation(void) {
+    for (NSNumber *direct in @[@YES, @NO]) {
+        NSURL *root = storageFixture();
+        SGTranslationFiles *store = fixtureStore(root);
+        NSURL *directory = [store.root URLByAppendingPathComponent:@"TranslationRecovery"];
+        BOOL (^allowed)(void) = ^BOOL {
+            return ![NSFileManager.defaultManager fileExistsAtPath:directory.path];
+        };
+        NSError *error = nil;
+        if (direct.boolValue) {
+            NSURL *input = [root URLByAppendingPathComponent:@"incoming.json"];
+            fixtureJSON(input, SGTranslationEnvelope(@"AI", @"a.json", @{@"x":@"one"}, YES));
+            NSDictionary *stage = [SGTranslationTransfer stageURL:input store:store error:&error];
+            CHECK(stage && !error);
+            NSDictionary *report = [SGTranslationTransfer applyStage:stage replace:NO store:store allowed:allowed error:&error];
+            CHECK(error && [report[@"completed"] isEqual:@0]);
+            CHECK([[[SGTranslationTransfer pendingStage:store error:nil] objectForKey:@"completed"] isEqual:@0]);
+        } else {
+            CHECK([store save:@{@"x":@"one"} space:@"AI" key:@"a.json" replace:YES preserveMissing:YES grandfather:NO allowed:nil error:nil]);
+            CHECK(![store save:@{@"x":@"two"} space:@"AI" key:@"a.json" replace:YES preserveMissing:YES grandfather:NO allowed:allowed error:&error]);
+            CHECK(error && [[store read:@"AI" key:@"a.json" error:nil][@"x"] isEqual:@"one"]);
+        }
+        NSArray *files = [NSFileManager.defaultManager contentsOfDirectoryAtPath:directory.path error:nil];
+        CHECK(files && !files.count);
+        clearFixture(root);
+    }
+}
+static void checkLegacyImportResume(void) {
+    NSURL *root = storageFixture();
+    SGTranslationFiles *store = fixtureStore(root);
+    NSString *name = NSUUID.UUID.UUIDString;
+    NSURL *directory = [[store.root URLByAppendingPathComponent:@"TranslationImports"] URLByAppendingPathComponent:name];
+    NSURL *receipt = [store.root URLByAppendingPathComponent:@"TranslationState/import.json"];
+    NSDictionary *recovery = SGTranslationEnvelope(@"AI", @"b.json", @{@"b":@"two"}, YES);
+    NSArray *records = @[@{@"file":@"0.json", @"key":@"a.json", @"namespace":@"AI", @"recovery":@NO},
+                         @{@"file":@"1.json", @"key":@"b.json", @"namespace":@"AI", @"recovery":@YES,
+                           @"recoveryKey":SGTranslationRecoveryKey(recovery)}];
+    fixtureJSON([directory URLByAppendingPathComponent:@"1.json"], recovery);
+    fixtureJSON(receipt, @{@"version":@1, @"directory":name, @"records":records, @"completed":@1, @"deleted":@1,
+                           @"replace":@YES, @"authority":@0, @"added":@2, @"matching":@0, @"conflicts":@0});
+    NSError *error = nil;
+    NSDictionary *pending = [SGTranslationTransfer pendingStage:store error:&error];
+    CHECK(!error && [pending[@"completed"] isEqual:@1]);
+    NSDictionary *done = [SGTranslationTransfer applyStage:pending replace:YES store:store allowed:nil error:&error];
+    CHECK(!error && [done[@"completed"] isEqual:@2] && [done[@"deleted"] isEqual:@1]);
+    CHECK([fixtureRecords(store) isEqual:@[recovery]]);
+    CHECK(![NSFileManager.defaultManager fileExistsAtPath:directory.path]);
+    CHECK(![SGTranslationTransfer pendingStage:store error:&error] && !error);
+    clearFixture(root);
+}
+static NSUInteger checkImportResume(NSUInteger count) {
     NSURL *root = storageFixture(), *target = storageFixture();
     SGTranslationFiles *source = fixtureStore(root), *destination = fixtureStore(target);
-    CHECK([source save:@{@"a":@"one"} space:@"AI" key:@"a.json" replace:YES preserveMissing:YES grandfather:NO allowed:nil error:nil]);
-    CHECK([source save:@{@"b":@"two"} space:@"AI" key:@"b.json" replace:YES preserveMissing:YES grandfather:NO allowed:nil error:nil]);
+    for (NSUInteger i = 0; i < count; i++) {
+        NSString *path = [NSString stringWithFormat:@"AI/%lu.json", (unsigned long)i];
+        fixtureJSON([source.root URLByAppendingPathComponent:path], @{@"a":@"one"});
+    }
     NSArray *files = [SGTranslationTransfer exportRecords:nil sessionRecords:@{} store:source error:nil];
     NSDictionary *stage = [SGTranslationTransfer stageURL:files.firstObject store:destination error:nil];
     CHECK(stage);
@@ -353,6 +523,9 @@ static void checkImportResume(void) {
     } error:&error];
     CHECK(error && fixtureCount(destination) == 1);
     CHECK([partial[@"completed"] integerValue] == 1);
+    NSData *data = [NSData dataWithContentsOfURL:receipt];
+    NSDictionary *compact = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    CHECK([compact[@"version"] isEqual:@2] && !compact[@"records"] && [compact[@"count"] unsignedIntegerValue] == count);
     NSUInteger before = accountingScans;
     destination.ceiling = 1;
     CHECK(![destination save:@{} space:@"AI" key:@"extra.json" replace:NO preserveMissing:YES grandfather:NO allowed:nil error:nil]);
@@ -362,9 +535,13 @@ static void checkImportResume(void) {
     NSDictionary *pending = [SGTranslationTransfer pendingStage:destination error:&error];
     CHECK(pending && !error && [pending[@"completed"] integerValue] == 1);
     NSDictionary *done = [SGTranslationTransfer applyStage:pending replace:NO store:destination allowed:nil error:&error];
-    CHECK(!error && [done[@"completed"] integerValue] == 2 && fixtureCount(destination) == 2);
+    CHECK(!error && [done[@"completed"] unsignedIntegerValue] == count && fixtureCount(destination) == count);
+    NSURL *directory = [[destination.root URLByAppendingPathComponent:@"TranslationImports"] URLByAppendingPathComponent:stage[@"directory"]];
+    CHECK(![NSFileManager.defaultManager fileExistsAtPath:directory.path]);
+    CHECK(![SGTranslationTransfer pendingStage:destination error:&error] && !error);
     clearFixture([files.firstObject URLByDeletingLastPathComponent]);
     clearFixture(root); clearFixture(target);
+    return data.length;
 }
 static void checkImportAccounting(void) {
     NSURL *root = storageFixture(), *target = storageFixture();
@@ -384,6 +561,10 @@ static void checkImportAccounting(void) {
     fixtureJSON([active URLByAppendingPathComponent:key], old);
     NSDictionary *recovery = SGTranslationEnvelope(@"AI", key, old, YES);
     NSMutableDictionary *receipt = [stage mutableCopy];
+    [receipt removeObjectForKey:@"records"];
+    receipt[@"version"] = @2;
+    receipt[@"count"] = @11;
+    receipt[@"sha256"] = SGDataSHA256([NSData data]);
     receipt[@"replace"] = @YES;
     receipt[@"completed"] = @10;
     NSUInteger overhead = [NSJSONSerialization dataWithJSONObject:recovery options:0 error:nil].length +
@@ -672,6 +853,68 @@ static uint32_t fixtureWord(const uint8_t *bytes) {
 static void fixturePutWord(uint8_t *bytes, uint32_t value) {
     for (NSUInteger i = 0; i < 4; i++) bytes[i] = (uint8_t)(value >> (i * 8));
 }
+static void rejectZIP(NSURL *url, NSData *data) {
+    CHECK([data writeToURL:url atomically:YES]);
+    NSError *error = nil;
+    CHECK(!SGTranslationReadTransfer(url, ^BOOL(NSString *name, NSData *body) { return YES; }, &error) && error);
+}
+static void checkZIPBoundaries(void) {
+    NSURL *root = storageFixture();
+    NSURL *url = [root URLByAppendingPathComponent:@"input.zip"];
+    const uint8_t deflated[] = {0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00};
+    const char name[] = "x.json";
+    NSUInteger body = 30 + strlen(name), central = body + sizeof(deflated), end = central + 46 + strlen(name);
+    NSMutableData *zip = [NSMutableData dataWithLength:end + 22];
+    uint8_t *bytes = zip.mutableBytes;
+    fixturePutWord(bytes, 0x04034b50);
+    bytes[4] = 20;
+    bytes[8] = 8;
+    fixturePutWord(bytes + 14, 0x3610a686);
+    bytes[18] = sizeof(deflated);
+    bytes[22] = 5;
+    bytes[26] = strlen(name);
+    memcpy(bytes + 30, name, strlen(name));
+    memcpy(bytes + body, deflated, sizeof(deflated));
+    fixturePutWord(bytes + central, 0x02014b50);
+    bytes[central + 4] = 20;
+    memcpy(bytes + central + 6, bytes + 4, 26);
+    memcpy(bytes + central + 46, name, strlen(name));
+    fixturePutWord(bytes + end, 0x06054b50);
+    bytes[end + 8] = bytes[end + 10] = 1;
+    fixturePutWord(bytes + end + 12, (uint32_t)(end - central));
+    fixturePutWord(bytes + end + 16, (uint32_t)central);
+    CHECK([zip writeToURL:url atomically:YES]);
+    __block NSData *decoded = nil;
+    NSError *error = nil;
+    CHECK(SGTranslationReadTransfer(url, ^BOOL(NSString *entry, NSData *data) {
+        decoded = data;
+        return [entry isEqual:@"x.json"];
+    }, &error));
+    CHECK(!error && [decoded isEqual:[@"hello" dataUsingEncoding:NSUTF8StringEncoding]]);
+    rejectZIP(url, [zip subdataWithRange:NSMakeRange(0, zip.length - 1)]);
+    for (NSNumber *offset in @[@(end), @30, @(body), @(central + 42)]) {
+        NSMutableData *bad = [zip mutableCopy];
+        ((uint8_t *)bad.mutableBytes)[offset.unsignedIntegerValue] ^= 4;
+        rejectZIP(url, bad);
+    }
+    NSMutableData *crc = [zip mutableCopy];
+    ((uint8_t *)crc.mutableBytes)[14] ^= 1;
+    ((uint8_t *)crc.mutableBytes)[central + 16] ^= 1;
+    rejectZIP(url, crc);
+    NSMutableData *gap = [zip mutableCopy];
+    [gap replaceBytesInRange:NSMakeRange(central, 0) withBytes:" " length:1];
+    fixturePutWord((uint8_t *)gap.mutableBytes + end + 1 + 16, (uint32_t)central + 1);
+    rejectZIP(url, gap);
+    NSMutableData *empty = [NSMutableData dataWithLength:22];
+    fixturePutWord(empty.mutableBytes, 0x06054b50);
+    rejectZIP(url, empty);
+    bytes[end + 9] = bytes[end + 11] = 0xff;
+    rejectZIP(url, zip);
+    CHECK(truncate(url.fileSystemRepresentation, SGTranslationTransferBytes + 1) == 0);
+    error = nil;
+    CHECK(!SGTranslationReadTransfer(url, ^BOOL(NSString *entry, NSData *data) { return YES; }, &error) && error);
+    clearFixture(root);
+}
 static void checkImportExpansionBound(void) {
     NSURL *root = storageFixture();
     SGTranslationFiles *store = fixtureStore(root);
@@ -685,6 +928,12 @@ static void checkImportExpansionBound(void) {
     uint8_t *bytes = data.mutableBytes;
     NSUInteger end = data.length - 22, central = fixtureWord(bytes + end + 16);
     CHECK(fixtureWord(bytes + end) == 0x06054b50 && (bytes[end + 10] | (bytes[end + 11] << 8)) == 32);
+    NSMutableData *overlap = [data mutableCopy];
+    uint8_t *headers = overlap.mutableBytes;
+    uint32_t length = fixtureWord(headers + central + 20) + 1;
+    fixturePutWord(headers + central + 20, length);
+    fixturePutWord(headers + fixtureWord(headers + central + 42) + 18, length);
+    rejectZIP(files[0], overlap);
     for (NSUInteger i = 0; i < 32; i++) {
         CHECK(central + 46 <= data.length && fixtureWord(bytes + central) == 0x02014b50);
         NSUInteger local = fixtureWord(bytes + central + 42);
@@ -746,6 +995,147 @@ static void checkSaveCompletionFailure(void) {
     waitFor(^BOOL { return completed; });
     SGLyricsDeleteSavedTranslations();
 }
+static void checkRestoreOverUnsaved(void) {
+    for (NSNumber *ai in @[@NO, @YES]) {
+        SGLyricsDeleteSavedTranslations();
+        NSString *track = @"restore-unsaved", *space = ai.boolValue ? @"AI" : @"Translations";
+        NSURL *root = SGLyricsTestCacheRoot(), *folder = [root URLByAppendingPathComponent:space];
+        NSURL *copies = [root URLByAppendingPathComponent:@"TranslationRecovery"];
+        void (^save)(NSString *, BOOL) = ^(NSString *value, BOOL durable) {
+            __block BOOL finished = NO;
+            void (^done)(BOOL, NSError *) = ^(BOOL ok, NSError *error) {
+                CHECK(ok == durable && (error == nil) == durable);
+                finished = YES;
+            };
+            if (ai.boolValue) SGLyricsSaveAIWithCompletion(@"notes", track, @"ko", @{@"line":value}, done);
+            else {
+                NSArray<SGKaraokeLine *> *lines = aiLines(@[@"line"]);
+                lines[0].translationMade = YES; lines[0].translation = value;
+                SGLyricsSaveTranslationWithCompletion(track, @"ko", lines, done);
+            }
+            waitFor(^BOOL { return finished; });
+            SGLyricsSavedAI(@"notes", @"barrier", @"ko");
+        };
+        NSString *(^read)(void) = ^NSString *{
+            if (ai.boolValue) return SGLyricsSavedAI(@"notes", track, @"ko")[@"line"];
+            NSArray<SGKaraokeLine *> *lines = aiLines(@[@"line"]);
+            SGLyricsSyncSavedTranslation(track, @"ko", lines);
+            return lines[0].translation;
+        };
+        save(@"disk", YES);
+        NSURL *file = [NSFileManager.defaultManager contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil options:0 error:nil].firstObject;
+        CHECK(file);
+        CHECK([@"not a directory" writeToURL:copies atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        save(@"unsaved", NO);
+        CHECK([NSFileManager.defaultManager removeItemAtURL:copies error:nil]);
+        NSDictionary *selected = SGTranslationEnvelope(space, file.lastPathComponent, @{@"line":@"restored"}, YES);
+        fixtureJSON([copies URLByAppendingPathComponent:SGTranslationRecoveryKey(selected)], selected);
+        NSDictionary *descriptor = SGTranslationRecordDescriptor(selected, 0);
+        NSDictionary *displaced = SGTranslationEnvelope(space, file.lastPathComponent, @{@"line":@"unsaved"}, YES);
+        NSURL *backupURL = [copies URLByAppendingPathComponent:SGTranslationRecoveryKey(displaced)];
+        flushFailureDirectory = copies.path; flushFailureTarget = backupURL.path;
+        __block BOOL finished = NO;
+        SGSavedRestore(descriptor, ^(NSError *error) { CHECK(error); finished = YES; });
+        waitFor(^BOOL { return finished; });
+        CHECK([read() isEqual:@"unsaved"]);
+        CHECK([[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:file] options:0 error:nil][@"line"] isEqual:@"disk"]);
+
+        // Fail the final directory flush after rename: only the unsaved map can still serve this answer.
+        flushFailureDirectory = folder.path; flushFailureTarget = file.path; flushFailureContents = selected[@"lines"];
+        finished = NO;
+        SGSavedRestore(descriptor, ^(NSError *error) { CHECK(error); finished = YES; });
+        waitFor(^BOOL { return finished; });
+        CHECK([read() isEqual:@"unsaved"]);
+        flushFailureDirectory = flushFailureTarget = nil; flushFailureContents = nil;
+        finished = NO;
+        SGSavedRestore(descriptor, ^(NSError *error) { CHECK(!error); finished = YES; });
+        waitFor(^BOOL { return finished; });
+        CHECK([read() isEqual:@"restored"]);
+        NSData *backup = [NSData dataWithContentsOfURL:backupURL];
+        CHECK(backup && [[NSJSONSerialization JSONObjectWithData:backup options:0 error:nil] isEqual:displaced]);
+        finished = NO;
+        SGSavedRetry(^(NSError *error) { CHECK(!error); finished = YES; });
+        waitFor(^BOOL { return finished; });
+        NSData *disk = [NSData dataWithContentsOfURL:file];
+        CHECK(disk && [[NSJSONSerialization JSONObjectWithData:disk options:0 error:nil] isEqual:selected[@"lines"]]);
+    }
+    SGLyricsDeleteSavedTranslations();
+}
+
+static SGRAutoTranslated holdAutomaticTranslation(NSString *track, NSArray *lines) {
+    NSUInteger revision = SGRAutoTranslationClaim(track, @"ko", lines);
+    CHECK(revision);
+    __block SGRAutoTranslated held;
+    SGRTranslateLyrics(lines, track, @"ko", revision,
+        ^(NSArray *sent, NSString *song, NSString *target, SGRAutoTranslated progress, SGRAutoTranslated done) {
+            held = [done copy];
+        }, nil, nil);
+    CHECK(held);
+    return held;
+}
+
+static void checkLibraryTranslationScope(void) {
+    SGLyricsDeleteSavedTranslations();
+    NSString *previous = testLanguage;
+    testLanguage = @"ko";
+    testPlayingTrack = @"playing";
+    SGRAutoTranslationSettingsChanged();
+    NSArray<SGKaraokeLine *> *lines = aiLines(@[@"first"]);
+    SGRAutoTranslated held = holdAutomaticTranslation(testPlayingTrack, lines);
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    __block SGLyricsLibraryChange change = SGLyricsLibraryRefresh;
+    id observer = [center addObserverForName:SGLyricsAIResultDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        CHECK(NSThread.isMainThread && !note.object);
+        change = [note.userInfo[SGLyricsLibraryChangeKey] integerValue];
+    }];
+    NSURL *root = storageFixture(), *file = [root URLByAppendingPathComponent:@"other.json"];
+    NSDictionary *other = SGTranslationEnvelope(@"Translations", @"playing.en.json", @{@"line":@"other language"}, NO);
+    fixtureJSON(file, other);
+    __block BOOL finished = NO;
+    SGSavedImport(file, NO, YES, ^(NSDictionary *report, NSError *error) { CHECK(report && !error); finished = YES; });
+    waitFor(^BOOL { return finished; });
+    finished = NO;
+    SGSavedImport(file, NO, NO, ^(NSDictionary *report, NSError *error) { CHECK(report && !error); finished = YES; });
+    waitFor(^BOOL { return finished; });
+    CHECK(change == SGLyricsLibraryImport && SGRTranslationJobRunning(testPlayingTrack, @"ko"));
+    clearFixture(root);
+    finished = NO;
+    SGSavedRetry(^(NSError *error) { CHECK(!error); finished = YES; });
+    waitFor(^BOOL { return finished; });
+    CHECK(change == SGLyricsLibraryRetry && SGRTranslationJobRunning(testPlayingTrack, @"ko"));
+    NSDictionary *copy = SGTranslationEnvelope(@"Translations", @"other.ko.json", @{@"line":@"other song"}, YES);
+    NSURL *copies = [SGLyricsTestCacheRoot() URLByAppendingPathComponent:@"TranslationRecovery"];
+    fixtureJSON([copies URLByAppendingPathComponent:SGTranslationRecoveryKey(copy)], copy);
+    finished = NO;
+    SGSavedRestore(SGTranslationRecordDescriptor(copy, 0), ^(NSError *error) { CHECK(!error); finished = YES; });
+    waitFor(^BOOL { return finished; });
+    CHECK(change == SGLyricsLibraryRestore && SGRTranslationJobRunning(testPlayingTrack, @"ko"));
+    NSDictionary *history = SGTranslationEnvelope(@"Translations", @"playing.ko.json", @{@"line":@"old"}, YES);
+    fixtureJSON([copies URLByAppendingPathComponent:SGTranslationRecoveryKey(history)], history);
+    finished = NO;
+    SGSavedRemove(@[other, SGTranslationRecordDescriptor(history, 0)], NO, ^(NSError *error) { CHECK(!error); finished = YES; });
+    waitFor(^BOOL { return finished; });
+    CHECK(change == SGLyricsLibraryRemove);
+    held(@[@"live answer"], nil);
+    CHECK([lines[0].translation isEqual:@"live answer"]);
+
+    for (NSNumber *all in @[@NO, @YES]) {
+        if (all.boolValue) testPlayingTrack = @"second-song";
+        lines = aiLines(@[@"next"]);
+        held = holdAutomaticTranslation(testPlayingTrack, lines);
+        finished = NO;
+        SGSavedRemove(all.boolValue ? @[] : @[SGTranslationEnvelope(@"Translations", @"playing.ko.json", @{}, NO)],
+                      all.boolValue, ^(NSError *error) { CHECK(!error); finished = YES; });
+        waitFor(^BOOL { return finished; });
+        CHECK(change == (all.boolValue ? SGLyricsLibraryDeleteAll : SGLyricsLibraryRemove));
+        held(@[@"stale answer"], nil);
+        CHECK(!lines[0].translation && !SGRAutoTranslationClaim(testPlayingTrack, @"ko", aiLines(@[@"new source"])));
+    }
+    [center removeObserver:observer];
+    testLanguage = previous; testPlayingTrack = nil;
+    SGRAutoTranslationSettingsChanged();
+}
+
 static void checkAIDeletionReadInvalidation(void) {
     SGLyricsDeleteSavedTranslations();
     SGLyricsSaveAI(@"notes", @"old-read", @"ko", @{@"line":@"old"});
@@ -1129,7 +1519,12 @@ static void checkDurableStorage(void) {
     checkStoreAdmission();
     checkTransferMerge();
     checkTransferRejection();
-    checkImportResume();
+    checkPendingMetadata();
+    checkInterruptedDeleteAll();
+    checkRecoveryCancellation();
+    checkLegacyImportResume();
+    NSUInteger smallReceipt = checkImportResume(2);
+    CHECK(checkImportResume(64) == smallReceipt + 2);
     checkImportAccounting();
     checkDeletedImportAuthority();
     checkUncertainCommitRetry();
@@ -1143,8 +1538,11 @@ static void checkDurableStorage(void) {
     checkImportAliasLookupBound();
     checkImportStagingLifecycle();
     checkSessionExportUnavailableStore();
+    checkZIPBoundaries();
     checkImportExpansionBound();
     checkSaveCompletionFailure();
+    checkRestoreOverUnsaved();
+    checkLibraryTranslationScope();
     checkAIDeletionReadInvalidation();
     checkAIUnrelatedSaveRead();
     checkAIUnavailableStorage();

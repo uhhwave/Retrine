@@ -7,19 +7,24 @@ NSInteger SGHarnessPosts;
 NSString *SGHarnessLastAction;
 void (^SGHarnessCardPending)(void);
 NSMutableArray<NSString *> *SGHarnessCardDone;
+NSNumber *SGHarnessQueueOffset;
 
 void SGHarnessObserve(NSInteger waitPosts) {
     SGHarnessCardDone = [NSMutableArray array];
     for (NSString *name in @[@"SGLiveActivityPlay", @"SGLiveActivityAction"]) {
         __block BOOL ready = NO;
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-            if (!NSThread.isMainThread) exit(1);
+            if (!NSThread.isMainThread) {
+                NSLog(@"FAIL: card posted off the main thread");
+                exit(1);
+            }
             if (!ready) { ready = YES; return; }
             if (SGHarnessCardPending) {
                 SGHarnessCardPending();
                 SGHarnessCardPending = nil;
                 return;
             }
+            if ([name isEqual:@"SGLiveActivityPlay"]) SGHarnessQueueOffset = note.userInfo[@"offset"];
             [SGHarnessCardDone addObject:note.object];
             ((NSMutableDictionary *)note.userInfo[@"reply"])[@"said"] = @"";
         }];

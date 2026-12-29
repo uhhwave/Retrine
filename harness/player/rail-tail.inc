@@ -65,6 +65,8 @@ static UIView *restingRail(UISlider *slider) {
     TailSlider *mini = [TailSlider new];
     mini.accessibilityIdentifier = @"SPTNowPlayingSliderV2";
     [self.window addSubview:mini];
+    [mini layoutSubviews];
+    HARNESS_CHECK(!restingRail(mini));
     void (^mount)(BOOL, double) = ^(BOOL rtl, double cold) {
         NSArray *labels;
         slider = (TailSlider *)spotifyBar(unit.view,&labels);
@@ -116,6 +118,34 @@ static UIView *restingRail(UISlider *slider) {
         return;
     }
     NSMutableArray *turns = [NSMutableArray array];
+    [turns addObject:^{
+        Method state = class_getInstanceMethod(UIApplication.class, @selector(applicationState));
+        IMP inactive = imp_implementationWithBlock(^UIApplicationState(id app) { return UIApplicationStateInactive; });
+        IMP original = method_setImplementation(state, inactive);
+        mount(NO,0);
+        cut(303.9,@"foreground-inactive first layout paints the native position");
+        incoming(slider,304.3,306,1,NO);
+        method_setImplementation(state, original);
+        imp_removeBlock(inactive);
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    }];
+    [turns addObject:^{
+        SGRHarnessSetMediaTime(now += .5);
+        [tailLinks.lastObject fire];
+        cut(304.8,@"activation starts interpolation on the original rail");
+        [slider removeFromSuperview];
+    }];
+    [turns addObject:^{
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+        NSArray *labels;
+        slider = (TailSlider *)spotifyBar(unit.view, &labels);
+        [unit viewDidLayoutSubviews];
+        [slider layoutSubviews];
+        HARNESS_CHECK(!restingRail(slider));
+        [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        HARNESS_CHECK(restingRail(slider));
+    }];
     for (NSNumber *rev in @[@NO,@YES]) {
         BOOL rtl = rev.boolValue;
         [turns addObjectsFromArray:@[
@@ -386,7 +416,7 @@ static UIView *restingRail(UISlider *slider) {
             HarnessTailLink *link = tailLinks.lastObject;
             NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
             [center postNotificationName:UIApplicationWillResignActiveNotification object:UIApplication.sharedApplication];
-            HARNESS_CHECK(link.invalid);
+            if (!link.invalid) HARNESS_FAIL(@"tail link survived resign-active");
             SGRHarnessSetMediaTime(now+=.375); [link fire];
             cut(304.5,@"inactive visible rail holds its last displayed sample");
             [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];

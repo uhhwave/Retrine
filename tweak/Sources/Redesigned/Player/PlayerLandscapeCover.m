@@ -28,7 +28,7 @@ static const CGFloat kFadeFrom = 0.55;
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
-    _suppressesClip = SGRActiveLyricsBackground() != SGRLyricsBackgroundPlayer;
+    _suppressesClip = YES;
     self.userInteractionEnabled = NO;
     self.accessibilityElementsHidden = YES;
     _still = [UIImageView new];

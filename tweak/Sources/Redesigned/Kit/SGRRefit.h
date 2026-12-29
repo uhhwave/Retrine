@@ -7,6 +7,7 @@
 @property (nonatomic, copy) NSString *category;
 @property (nonatomic) BOOL preparing;
 @property (nonatomic) CGFloat contentHeight;
+@property (nonatomic) BOOL (*updateRows)(UICollectionView *, NSArray<UICollectionViewUpdateItem *> *);
 @end
 
 static inline SGRPageRowSizes *SGRPageMeasurements(UICollectionViewLayout *layout) {

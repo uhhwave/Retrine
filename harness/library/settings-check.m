@@ -9,6 +9,11 @@
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Library.h"
+#import "SGRLikedArtwork.h"
+
+UIImage *HarnessSettingsArtwork(void) {
+    return SGRLikedArtworkForStyle(SGRLikedCobalt);
+}
 
 NSInteger SGRPickedAccentRGB(void) { return SGRDefaultAccent; }
 

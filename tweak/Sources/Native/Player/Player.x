@@ -34,15 +34,17 @@ static const CGFloat kButtonMin = 36, kButtonMax = 48;
 static const CGFloat kArtRadius = 12;
 
 static BOOL backdropOn, headerGlass;
+static NSHashTable<UIView *> *headers, *planes, *tilts, *lyrics, *durations;
+static NSHashTable<UIScrollView *> *lists;
+typedef void (^SGRestorePlayerView)(UIView *);
+static NSMapTable<UIView *, SGRestorePlayerView> *restorations;
 
 #pragma mark - glass behind the header buttons
 
 // A glass circle per round button in the unit's row: children about as wide as they are tall.
 // The playlist name is 110 wide against 48 tall, so it keeps no pane, and neither do the children
 // PlayerDeclutter.x made invisible.
-static void glassBehindRoundButtons(UIViewController *unit) {
-    if (!headerGlass) return;
-    UIView *host = unit.viewIfLoaded;
+static void glassBehindRoundButtons(UIView *host) {
     static char rowKey;
     UIStackView *row = (UIStackView *)SGFindRemembered(host, &rowKey, ^BOOL(UIView *v) { return SGIsRow(v); });
     if (!row) return;
@@ -72,7 +74,10 @@ static void glassBehindRoundButtons(UIViewController *unit) {
 %hook _TtC20NowPlaying_ModesImpl18HeaderElementsUnit
 - (void)viewDidLayoutSubviews {
     %orig;
-    glassBehindRoundButtons((UIViewController *)self);
+    UIView *host = ((UIViewController *)self).viewIfLoaded;
+    if (!host) return;
+    [headers addObject:host];
+    if (headerGlass) glassBehindRoundButtons(host);
 }
 %end
 
@@ -82,50 +87,18 @@ static char kBackdropKey;
 
 static UIImage *sg_cover;       // the cover the backdrop stands on, compared by pointer
 static UIImage *sg_coverSmall;
-static __weak UIImageView *sg_coverView;
 
 static void showCover(UIImage *cover) {
     if (cover == sg_cover) return;
     sg_cover = cover;
     sg_coverSmall = cover ? SGBackdropSample(cover) : nil;
-    UIImageView *view = sg_coverView;
-    if (!view) return;
-    [UIView transitionWithView:view duration:0.3 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{
-        view.image = sg_coverSmall;
-    } completion:nil];
-}
-
-// The covers are the cells of a list scrolled sideways, one per track in the queue; the cell under
-// the middle of the list is the one playing. An empty image view is still loading; only the visible
-// 64pt placeholder, with no cover alongside it, says that the front cell has no artwork.
-static const CGFloat kPlaceholderSide = 64;
-
-static UIImage *coverInFront(UIScrollView *list, BOOL *missing) {
-    CGFloat middle = list.contentOffset.x + list.bounds.size.width / 2;
-    __block UIImage *cover = nil;
-    __block BOOL placeholder = NO;
-    // The cover is 354pt across, the glyph standing in for a missing one 64pt.
-    __block CGFloat widest = 200;
-    for (UIView *cell in list.subviews) {
-        if (middle < CGRectGetMinX(cell.frame) || middle > CGRectGetMaxX(cell.frame)) continue;
-        SGForEachView(cell, ^(UIView *view) {
-            UIImageView *image = (UIImageView *)view;
-            if (![view isKindOfClass:UIImageView.class] || !image.image) return;
-            if (CGSizeEqualToSize(image.bounds.size, CGSizeMake(kPlaceholderSide, kPlaceholderSide))) {
-                BOOL visible = YES;
-                for (UIView *v = image; v; v = v.superview) {
-                    if (v.hidden || v.alpha == 0) { visible = NO; break; }
-                    if (v == cell) break;
-                }
-                if (visible) placeholder = YES;
-            }
-            if (image.bounds.size.width <= widest) return;
-            widest = image.bounds.size.width;
-            cover = image.image;
-        });
+    for (UIView *plane in planes.allObjects) {
+        UIImageView *view = SGBackdropImageView(objc_getAssociatedObject(plane, &kBackdropKey));
+        if (!view) continue;
+        [UIView transitionWithView:view duration:0.3 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{
+            view.image = sg_coverSmall;
+        } completion:nil];
     }
-    *missing = placeholder && !cover;
-    return cover;
 }
 
 static UIView *backdropIn(UIView *plane) {
@@ -135,78 +108,102 @@ static UIView *backdropIn(UIView *plane) {
     backdrop = SGBackdropMake(plane.bounds, SGFlag(SGKeyAmoled, NO) ? 1 : 0.94);
     UIImageView *cover = SGBackdropImageView(backdrop);
     cover.image = sg_coverSmall;
-    sg_coverView = cover;
-
+    objc_setAssociatedObject(plane, &sg_npvPaintKey, [SGCardPaint new], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(plane, &kBackdropKey, backdrop, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return backdrop;
+}
+
+static void placeBackdrop(UIView *plane) {
+    if (plane.bounds.size.height < 200) return;
+    sg_npvBackdropRoot = plane;
+    UIView *backdrop = backdropIn(plane);
+    SGStripPlayerSurface(plane, objc_getAssociatedObject(plane, &sg_npvPaintKey), backdrop);
+    if (backdrop.superview != plane) [plane insertSubview:backdrop atIndex:0];
+}
+
+static void removeBackdrop(UIView *plane) {
+    [objc_getAssociatedObject(plane, &kBackdropKey) removeFromSuperview];
+    [(SGCardPaint *)objc_getAssociatedObject(plane, &sg_npvPaintKey) restore];
+    objc_setAssociatedObject(plane, &sg_npvPaintKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(plane, &kBackdropKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 %hook _TtC21NowPlaying_ScrollImpl27NPVBackgroundViewController
 - (void)viewDidLayoutSubviews {
     %orig;
-    if (!backdropOn) return;
     UIView *plane = ((UIViewController *)self).viewIfLoaded;
-    if (!plane || plane.bounds.size.height < 200) return;
-    sg_npvBackdropRoot = plane;
-    UIView *backdrop = backdropIn(plane);
-    for (UIView *sub in plane.subviews) {
-        if (sub != backdrop) SGStripPlayerSurface(sub, nil);
-    }
-    if (plane.layer.backgroundColor) plane.layer.backgroundColor = NULL;
-    if (backdrop.superview != plane) [plane insertSubview:backdrop atIndex:0];
+    if (!plane) return;
+    [planes addObject:plane];
+    if (backdropOn) placeBackdrop(plane);
 }
 %end
+
+static void refreshArtwork(UIScrollView *list) {
+    placeNativeVideo(list, backdropOn ? kArtRadius : 0);
+    if (!backdropOn) return;
+    BOOL missing = NO;
+    UIImage *cover = SGNativeArtwork(SGNativeFrontCell(list), &missing);
+    if (cover || missing) showCover(cover);
+}
 
 %hook _TtC35NowPlaying_ContentLayerPlatformImpl24AccessibleCollectionView
 - (void)layoutSubviews {
     %orig;
-    placeNativeVideo((UIScrollView *)self, backdropOn ? kArtRadius : 0);
-    if (!backdropOn) return;
-    BOOL missing = NO;
-    UIImage *cover = coverInFront((UIScrollView *)self, &missing);
-    if (cover || missing) showCover(cover);
+    [lists addObject:(UIScrollView *)self];
+    refreshArtwork((UIScrollView *)self);
 }
 %end
 
 #pragma mark - what the cover behind it changes around the player
 
 BOOL SGInPlayerCover(UIView *view) {
-    static NSArray<Class> *cells;
-    if (!cells) {
-        NSMutableArray<Class> *found = [NSMutableArray array];
-        for (NSString *name in @[@"_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl", @"_TtC28NowPlaying_ContentLayersImpl22LegacyCoverArtCellImpl",
-                                 @"_TtC39ListeningParties_NowPlayingViewModeImpl34NowPlayingLiveRoomCoverArtCellImpl"]) {
-            Class cell = NSClassFromString(name);
-            if (cell) [found addObject:cell];
-        }
-        cells = found;
-    }
+    Class party = SGClassOnce(NSClassFromString(@"_TtC39ListeningParties_NowPlayingViewModeImpl34NowPlayingLiveRoomCoverArtCellImpl"));
     for (UIView *v = view.superview; v; v = v.superview) {
-        for (Class cell in cells) if ([v isKindOfClass:cell]) return YES;
+        if (SGNativeIsCoverCell(v) || [v isKindOfClass:party]) return YES;
     }
     return NO;
 }
 
-%hook _TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView
-- (void)layoutSubviews {
-    %orig;
-    if (!backdropOn) return;
-    UIView *tilt = (UIView *)self;
+static void styleTilt(UIView *tilt) {
     CGSize size = tilt.bounds.size;
     // The player's cover only; the bar downstairs carries a 40pt one of its own.
-    if (size.width < 200 || !SGInPlayerCover(tilt)) return;
+    if (size.width < SGNativeCoverMinWidth || !SGInPlayerCover(tilt)) return;
     SGForEachView(tilt, ^(UIView *view) {
-        if (view == tilt || !CGSizeEqualToSize(view.bounds.size, size)) return;
+        if (view == tilt || [view isKindOfClass:SGNativeVideoCover.class] || !CGSizeEqualToSize(view.bounds.size, size)) return;
+        if (![restorations objectForKey:view]) {
+            CGFloat radius = view.layer.cornerRadius;
+            CALayerCornerCurve curve = view.layer.cornerCurve;
+            BOOL clipped = view.clipsToBounds;
+            [restorations setObject:^(UIView *v) {
+                v.layer.cornerRadius = radius;
+                v.layer.cornerCurve = curve;
+                v.clipsToBounds = clipped;
+            } forKey:view];
+        }
         if (view.layer.cornerRadius != kArtRadius) view.layer.cornerRadius = kArtRadius;
         if (![view.layer.cornerCurve isEqual:kCACornerCurveContinuous]) view.layer.cornerCurve = kCACornerCurveContinuous;
         if (!view.clipsToBounds) view.clipsToBounds = YES;
     });
+    static char kShadowPathKey;
+    if (![restorations objectForKey:tilt]) {
+        id color = (__bridge id)tilt.layer.shadowColor, path = (__bridge id)tilt.layer.shadowPath;
+        float opacity = tilt.layer.shadowOpacity;
+        CGFloat radius = tilt.layer.shadowRadius;
+        CGSize offset = tilt.layer.shadowOffset;
+        [restorations setObject:^(UIView *v) {
+            v.layer.shadowColor = (__bridge CGColorRef)color;
+            v.layer.shadowPath = (__bridge CGPathRef)path;
+            v.layer.shadowOpacity = opacity;
+            v.layer.shadowRadius = radius;
+            v.layer.shadowOffset = offset;
+            objc_setAssociatedObject(v, &kShadowPathKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        } forKey:tilt];
+    }
     if (!CGColorEqualToColor(tilt.layer.shadowColor, UIColor.blackColor.CGColor)) tilt.layer.shadowColor = UIColor.blackColor.CGColor;
     if (tilt.layer.shadowOpacity != 0.45f) tilt.layer.shadowOpacity = 0.45f;
     if (tilt.layer.shadowRadius != 32) tilt.layer.shadowRadius = 32;
     if (!CGSizeEqualToSize(tilt.layer.shadowOffset, CGSizeMake(0, 12))) tilt.layer.shadowOffset = CGSizeMake(0, 12);
     // A path made once per size, kept while the layer still holds that very path: one Spotify sets is replaced.
-    static char kShadowPathKey;
     CGPathRef path = tilt.layer.shadowPath;
     if (!path || path != (__bridge CGPathRef)objc_getAssociatedObject(tilt, &kShadowPathKey)
         || !CGRectEqualToRect(CGPathGetBoundingBox(path), tilt.bounds)) {
@@ -214,14 +211,31 @@ BOOL SGInPlayerCover(UIView *view) {
         objc_setAssociatedObject(tilt, &kShadowPathKey, (__bridge id)tilt.layer.shadowPath, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }
+
+%hook _TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView
+- (void)layoutSubviews {
+    %orig;
+    [tilts addObject:(UIView *)self];
+    if (backdropOn) styleTilt((UIView *)self);
+}
 %end
+
+static void dimLyrics(UIView *view) {
+    if (view.alpha == 0.72) return;
+    if (![restorations objectForKey:view]) {
+        CGFloat alpha = view.alpha;
+        [restorations setObject:^(UIView *v) { v.alpha = alpha; } forKey:view];
+    }
+    view.alpha = 0.72;
+}
 
 %hook _TtC22Lyrics_NPVContainerKit19LyricsContainerView
 - (void)layoutSubviews {
     %orig;
     // White at full strength, and alone in the space under the artwork, the line reads louder than
     // the title it sits above. PlayerDeclutter.x hides the same view outright.
-    if (backdropOn && ((UIView *)self).alpha != 0.72) ((UIView *)self).alpha = 0.72;
+    [lyrics addObject:(UIView *)self];
+    if (backdropOn) dimLyrics((UIView *)self);
 }
 %end
 
@@ -244,17 +258,26 @@ static void placeDuration(UIView *host) {
     if (slider) SGTransitionGlowPlace(slider, nil, slider.minimumTrackTintColor ?: UIColor.whiteColor);
 }
 
-%hook _TtC20NowPlaying_ModesImpl19DurationElementUnit
-- (void)viewDidLayoutSubviews {
-    %orig;
-    placeDuration(((UIViewController *)self).viewIfLoaded);
-    UIView *host = backdropOn ? ((UIViewController *)self).viewIfLoaded : nil;
-    if (!host) return;
+static void styleDuration(UIView *host) {
     SGForEachView(host, ^(UIView *view) {
         UILabel *label = (UILabel *)view;
         if (![view isKindOfClass:UILabel.class] || label.font.pointSize > 11 || label.font == timeFont()) return;
+        UIFont *font = label.font;
+        [restorations setObject:^(UIView *v) {
+            if (((UILabel *)v).font == timeFont()) ((UILabel *)v).font = font;
+        } forKey:label];
         label.font = timeFont();
     });
+}
+
+%hook _TtC20NowPlaying_ModesImpl19DurationElementUnit
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIView *host = ((UIViewController *)self).viewIfLoaded;
+    if (!host) return;
+    placeDuration(host);
+    [durations addObject:host];
+    if (backdropOn) styleDuration(host);
 }
 %end
 
@@ -266,12 +289,43 @@ static void placeDuration(UIView *host) {
 }
 %end
 
+static void refreshAppearance(void) {
+    BOOL glass = SGFlag(SGKeyPlayer, NO);
+    if (headerGlass != glass) {
+        headerGlass = glass;
+        for (UIView *host in headers.allObjects) {
+            if (glass) glassBehindRoundButtons(host);
+            else SGHideGlassFrom(host, 0);
+        }
+    }
+    BOOL artwork = SGFlag(SGKeyPlayerBackdrop, NO);
+    if (backdropOn == artwork) return;
+    backdropOn = artwork;
+    if (artwork) {
+        restorations = [NSMapTable weakToStrongObjectsMapTable];
+        for (UIView *plane in planes.allObjects) placeBackdrop(plane);
+        for (UIView *tilt in tilts.allObjects) styleTilt(tilt);
+        for (UIView *view in lyrics.allObjects) dimLyrics(view);
+        for (UIView *host in durations.allObjects) styleDuration(host);
+    } else {
+        sg_npvBackdropRoot = nil;
+        sg_cover = sg_coverSmall = nil;
+        for (UIView *plane in planes.allObjects) removeBackdrop(plane);
+        for (UIView *view in restorations.keyEnumerator.allObjects) [restorations objectForKey:view](view);
+        restorations = nil;
+    }
+    for (UIScrollView *list in lists.allObjects) refreshArtwork(list);
+}
+
 %ctor {
     if (!SGNativeUI()) return;
-    SGObserveNativePreferences(^{
-        backdropOn = SGFlag(SGKeyPlayerBackdrop, NO);
-        headerGlass = SGFlag(SGKeyPlayer, NO);
-    });
+    headers = [NSHashTable weakObjectsHashTable];
+    planes = [NSHashTable weakObjectsHashTable];
+    tilts = [NSHashTable weakObjectsHashTable];
+    lyrics = [NSHashTable weakObjectsHashTable];
+    durations = [NSHashTable weakObjectsHashTable];
+    lists = [NSHashTable weakObjectsHashTable];
+    SGObserveNativePreferences(^{ refreshAppearance(); });
     %init;
     SGRequireClasses(@[
         @"_TtC20NowPlaying_ModesImpl18HeaderElementsUnit",

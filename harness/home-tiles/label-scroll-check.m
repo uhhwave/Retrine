@@ -53,6 +53,7 @@ BOOL SGRedesignAvailable(void) { return ![NSProcessInfo.processInfo.arguments co
 BOOL SGRLegacyNowPlayingHeld(void) { return NO; }
 BOOL SGRTabBarMinimized(void) { return minimized; }
 void SGRSetTabBarMinimized(BOOL on, BOOL animated) { minimized = on; }
+BOOL SGRUIKitTabBarOn(void) { return NO; }
 
 NSString *const SGRNavbarIcon = @"icon", *const SGRNavbarIconSet = @"set";
 NSString *SGL(NSString *key, NSString *english) { return english; }

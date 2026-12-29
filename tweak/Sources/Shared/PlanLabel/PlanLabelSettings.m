@@ -249,6 +249,13 @@ UIViewController *SGPlanLabelSettingsPage(void) {
     retrineRow.visible = ^BOOL { return SGPlanLabelModeNow() == SGPlanLabelModeCustom; };
     SGSearchIdentified(retrineRow, @"action.planLabel.retrine");
     SGWithSymbol(retrineRow, @"sparkles");
+    SGModRow *tapRow = SGOptionRow(SGL(@"settings.plan_label.disable_tap.title", @"Disable “Your plan” taps"),
+        SGL(@"settings.plan_label.disable_tap.subtitle", @"Tapping “Your plan” in the side drawer won’t open a page."), SGKeyPlanLabelDisableTap);
+    tapRow.changed = ^(BOOL on) { SGRefreshPlanLabels(); };
+    SGAppliesAtOnce(tapRow);
+    SGSearchIdentified(tapRow, SGKeyPlanLabelDisableTap);
+    SGSearchKeywords(tapRow, SGL(@"settings.plan_label.disable_tap.keywords", @"your plan side drawer menu disable tap click"));
+    SGWithSymbol(tapRow, @"hand.raised");
 
     SGModPage *page = [[SGModPage alloc] initWithTitle:SGL(@"settings.plan_label.title", @"Plan label")
         intro:SGL(@"settings.plan_label.intro", @"Changes how your plan name appears in Account settings and the side drawer. Your Spotify subscription and features stay the same.")
@@ -257,6 +264,7 @@ UIViewController *SGPlanLabelSettingsPage(void) {
             SGNotedSection(SGL(@"settings.plan_label.custom.header", @"Custom appearance"),
                            @[textRow, background, foreground, resetColorRow, retrineRow],
                            SGL(@"settings.plan_label.custom.footer", @"The background changes only the plan badge in the side drawer. With a custom background and Text color set to Default, the badge uses black or white text for contrast.")),
+            SGSection(nil, @[tapRow]),
         ]
         footer:nil];
     weakPage = page;
@@ -267,10 +275,11 @@ SGModRow *SGPlanLabelRow(void) {
     SGModRow *row = SGPageRow(SGL(@"settings.plan_label.title", @"Plan label"), ^UIViewController *{
         return SGPlanLabelSettingsPage();
     });
-    row.subtitle = SGL(@"settings.plan_label.subtitle", @"Customize or hide the plan name in Account settings and the side drawer");
+    row.subtitle = SGL(@"settings.plan_label.subtitle", @"Customize or hide the plan name, or disable taps in the side drawer");
     row.value = ^NSString *{ return SGPlanLabelSummary(); };
     SGWithSymbol(row, @"tag");
     SGSearchIdentified(row, @"page.planLabel");
     SGSearchKeywords(row, SGL(@"settings.search.plan_label.keywords", @"your plan spotify free premium side drawer badge background label account text color colour contrast hide"));
+    SGSearchKeywords(row, SGL(@"settings.plan_label.disable_tap.keywords", @"your plan side drawer menu disable tap click"));
     return row;
 }

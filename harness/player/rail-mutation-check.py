@@ -59,11 +59,9 @@ CASES = {
         [("SGRSliderModel920 model) {\n    [rail stopTail];", "SGRSliderModel920 model) {")],
         "old link survived a receiver model reset"),
     "suspend-on-inactive": (
-        [("@[UIApplicationDidEnterBackgroundNotification, UIApplicationWillEnterForegroundNotification,",
-          "@[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationWillEnterForegroundNotification,"),
-         ("if ([note.name isEqual:UIApplicationDidEnterBackgroundNotification]) _appBackground = YES;",
-          "if ([note.name isEqual:UIApplicationWillResignActiveNotification] || [note.name isEqual:UIApplicationDidEnterBackgroundNotification]) _appBackground = YES;")],
-        "inactive visible rail keeps advancing"),
+        [("for (NSString *event in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification,",
+          "for (NSString *event in @[UIApplicationDidEnterBackgroundNotification,")],
+        "tail link survived resign-active"),
 }
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -106,7 +104,7 @@ with tempfile.TemporaryDirectory(prefix="rail-mutations-") as temp:
     if not args.only:
         build()
         for pair in (("9.1.90", "919002269"), REPRESENTATIVE, ("9.2.2", "920202587"), ("9.2.4", "920402656"),
-                     ("9.2.6", "920602785")):
+                     ("9.2.6", "920602785"), ("9.2.10", "921003040")):
             check_pair(pair, "advance")
         for pair in (CROSS, ("9.3.0", "930000001")):
             check_pair(pair, "native")

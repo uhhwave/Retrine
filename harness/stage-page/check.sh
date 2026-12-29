@@ -9,3 +9,4 @@ codesign -f -s - "$OUT/StagePageHarness.app" >/dev/null
 device=$(python3 "$HERE/../sim-pool.py" create "RetrineStage-$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)
 xcrun simctl install "$device" "$OUT/StagePageHarness.app"
 python3 -B "$HERE/../sim-launch.py" "$device" com.vojta.stagepageharness model=3 on check-page
+python3 -B "$HERE/../sim-launch.py" "$device" com.vojta.stagepageharness model=3 on m9panel

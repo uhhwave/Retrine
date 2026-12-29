@@ -77,6 +77,7 @@ static const CGFloat kBadgeGap = 4;
 // between the text and the count.
 static const CGFloat kCountGap = 2, kCountTextGap = 8;
 static const CGFloat kTrackControlWidth = 48, kTrackControlInset = 8;
+static const CGFloat kSavedCanvas = 24, kDownloadSide = 16, kExplicitSide = 12;
 
 static char kRowKey, kSubtitleKey, kLineKey, kTitleKey, kBadgeKey, kAgeBadgeKey, kArtistKey, kChangeKey, kRowSizeKey;
 static char kAlbumKey, kMenuKey, kCountKey, kCountChangeKey;
@@ -111,7 +112,7 @@ static void applyHairline(UIView *cell, UIView *row, CGFloat leading, CGFloat en
 @interface SGRCreditChange : NSObject
 @property (nonatomic, weak) UIView *subtitle, *container, *badge, *otherBadge, *indicator, *shiftedSubtitle;
 @property (nonatomic, weak) UILabel *title;
-@property (nonatomic) CGFloat subtitleAlpha, badgeAlpha, otherBadgeAlpha;
+@property (nonatomic) CGFloat subtitleAlpha, badgeAlpha, otherBadgeAlpha, titleWidth;
 @property (nonatomic) BOOL artistHidden, titleCentered, badgeSkipped, subtitleOccupied;
 @property (nonatomic) CGAffineTransform shift, indicatorShift, subtitleShiftBefore, subtitleShiftAfter;
 @property (nonatomic, strong) UIImageView *drawnBadge;
@@ -216,7 +217,7 @@ static UIImageView *drawnBadgeFor(UIView *cell, UIView *badge, SGRExplicitBadgeS
         objc_setAssociatedObject(cell, &kRenderingBadge, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         image = pictureOf(badge);
         objc_setAssociatedObject(cell, &kRenderingBadge, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } else image = SGRExplicitBadgeImage(style, MIN(badge.bounds.size.width, badge.bounds.size.height), SGRSecondary());
+    } else image = SGRExplicitBadgeImage(style, kExplicitSide, SGRSecondary());
     kept.view = [[UIImageView alloc] initWithImage:image];
     kept.view.contentMode = UIViewContentModeScaleAspectFit;
     kept.view.userInteractionEnabled = NO;
@@ -534,6 +535,35 @@ static CGFloat titleIndent(UILabel *title) {
     return style.firstLineHeadIndent;
 }
 
+// UILabel can push a word to the next line even when a separate TextKit layout fits it.
+// Clip the actual multiline drawing to the first line, not the label's layout width.
+static CGFloat firstLineWidth(UILabel *title, BOOL right) {
+    CGFloat scale = title.traitCollection.displayScale ?: UIScreen.mainScreen.scale;
+    CGRect bounds = title.bounds;
+    size_t w = ceil(bounds.size.width * scale), h = ceil(title.font.lineHeight * scale);
+    CGContextRef mask = CGBitmapContextCreate(NULL, w, h, 8, w, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+    if (!mask) return bounds.size.width;
+    CGContextClearRect(mask, CGRectMake(0, 0, w, h));
+    CGContextTranslateCTM(mask, 0, h);
+    CGContextScaleCTM(mask, scale, -scale);
+    CGContextTranslateCTM(mask, -bounds.origin.x, -bounds.origin.y);
+    UIGraphicsPushContext(mask);
+    [title drawTextInRect:bounds];
+    UIGraphicsPopContext();
+    const uint8_t *pixels = CGBitmapContextGetData(mask);
+    CGFloat width = 0;
+    for (size_t i = 0; i < w && !width; i++) {
+        size_t x = right ? i : w - i - 1;
+        for (size_t y = 0; y < h; y++) {
+            if (!pixels[y * w + x]) continue;
+            width = right ? bounds.size.width - x / scale : (x + 1) / scale;
+            break;
+        }
+    }
+    CGContextRelease(mask);
+    return width;
+}
+
 static void collapseBadgeGap(SGRCreditChange *change, UIView *row, UIView *subtitle, CGFloat badgeLead, CGRect content, BOOL rtl) {
     if (!subtitle || subtitle.hidden || subtitle.alpha <= 0.01) return;
     CGRect subRect = [subtitle convertRect:subtitle.bounds toView:row];
@@ -568,15 +598,16 @@ static void applyCredit(UIView *cell, UIView *row, BOOL hideArtistLine, UIView *
     SGRAlbumDownload *download = objc_getAssociatedObject(cell, &kDownloadKey);
     if (!hideArtistLine && !badge && (!download || CGRectIsNull(download.slot))) return;
 
-    CGFloat room = drawBadge ? badge.bounds.size.width + kBadgeGap : 0;
+    CGFloat room = drawBadge ? kExplicitSide + kBadgeGap : 0;
     CGFloat narrowWidth = frame.size.width - room;
     NSTextAlignment alignment = title.textAlignment;
     BOOL textAtRight = alignment == NSTextAlignmentRight || (alignment == NSTextAlignmentNatural && rtl);
     CGSize text = CGSizeZero;
     // The model geometry already describes the destination during a row animation.
     BOOL titleReady = CGAffineTransformIsIdentity(title.transform) && narrowWidth >= title.font.lineHeight;
-    BOOL canPlaceBadge = titleReady && drawBadge && alignment != NSTextAlignmentCenter &&
-        fitsTrackLine(title, narrowWidth, &text);
+    BOOL beside = titleReady && drawBadge && alignment != NSTextAlignmentCenter;
+    BOOL fits = beside && fitsTrackLine(title, narrowWidth, &text);
+    BOOL canPlaceBadge = beside && (fits || singleLineSource(frames, title));
     BOOL centerTitle = hideArtistLine && !occupied && (!drawBadge || canPlaceBadge);
     if (centerTitle && !titleReady) return;
 
@@ -618,11 +649,7 @@ static void applyCredit(UIView *cell, UIView *row, BOOL hideArtistLine, UIView *
         CGFloat alpha = style == SGRExplicitBadgeSpotify ? 1 : badge.alpha;
         for (UIView *v = badge.superview; v != row; v = v.superview) alpha *= v.alpha;
         drawn.alpha = alpha;
-        CGSize size = badge.bounds.size;
-        CGFloat textWidth = MIN(ceil(text.width), narrowWidth);
-        CGFloat x = textAtRight ? narrowWidth - textWidth - kBadgeGap - size.width : textWidth + kBadgeGap;
-        CGRect inBox = CGRectMake(frame.origin.x + x, CGRectGetMidY(frame) + change.shift.ty - size.height / 2, size.width, size.height);
-        drawn.frame = [title.superview convertRect:inBox toView:row];
+        change.titleWidth = MIN(ceil(text.width), narrowWidth);
         if (drawn.superview != row) [row addSubview:drawn];
         change.drawnBadge = drawn;
     }
@@ -811,36 +838,44 @@ static BOOL shownUnder(UIView *view, UIView *top) {
 // The box, in the row, of what trails its text: ⋯ and every control shown in the stack it sits in, each by its box as ⋯
 // is. On a liked track that is the green check before ⋯ (Components.UI.AddToButton, in an element view of its own that
 // Spotify hides on a track not liked), which the count was drawn over (issue #41).
-static CGRect trailingFrameOf(UIView *menu, UIView *row) {
+static CGRect trailingFrameOf(UIView *menu, UIView *row, BOOL visual) {
     __block CGRect frame = menu ? [menu.superview convertRect:menu.frame toView:row] : CGRectNull;
     UIView *stack = menu.superview;
     while (stack && stack != row && ![stack.accessibilityIdentifier isEqualToString:@"Encore.StackView"]) stack = stack.superview;
     SGForEachView(row, ^(UIView *v) {
         BOOL control = stack && stack != row && [v isKindOfClass:UIControl.class] && [v isDescendantOfView:stack];
-        if (!control && ![v.accessibilityIdentifier hasPrefix:@"Components.UI.AddToButton"]) return;
-        if (!CGRectIsEmpty(v.bounds) && shownUnder(v, row)) frame = CGRectUnion(frame, [v convertRect:v.bounds toView:row]);
+        NSString *identifier = v.accessibilityIdentifier;
+        BOOL saved = [identifier hasPrefix:@"Components.UI.AddToButton"] || [identifier isEqual:@"Components.UI.CurationButton"] ||
+                     [identifier isEqual:@"Components.UI.CurateUndoButton"];
+        if ((!control && !saved) || CGRectIsEmpty(v.bounds) || !shownUnder(v, row)) return;
+        CGRect box = [v convertRect:v.bounds toView:row];
+        // The download sits beside the glyph, but text must clear the whole tap target.
+        if (visual && saved && box.size.width > kSavedCanvas) box = CGRectInset(box, (box.size.width - kSavedCanvas) / 2, 0);
+        frame = CGRectUnion(frame, box);
     });
     return frame;
 }
 
-static CGRect countControls(UIView *menu, UIView *row) {
-    if (!menu || !shownUnder(menu, row)) return CGRectNull;
+static BOOL menuPlaced(UIView *menu, UIView *row) {
+    if (!menu || !shownUnder(menu, row)) return NO;
     for (UIView *part = menu; part && part != row; part = part.superview)
-        if (CGRectIsEmpty(part.bounds)) return CGRectNull;
-    return trailingFrameOf(menu, row);
+        if (CGRectIsEmpty(part.bounds)) return NO;
+    return YES;
+}
+
+static CGRect countControls(UIView *menu, UIView *row) {
+    return menuPlaced(menu, row) ? trailingFrameOf(menu, row, NO) : CGRectNull;
 }
 
 static CGRect downloadSlot(UIView *row, UIView *icon, BOOL rtl) {
-    if (CGRectIsEmpty(icon.bounds) || !shownUnder(icon, row)) return CGRectNull;
+    if (CGRectIsEmpty(icon.bounds) || CGRectIsEmpty(icon.frame) || !shownUnder(icon, row)) return CGRectNull;
     if ([icon isKindOfClass:UIImageView.class] && !((UIImageView *)icon).image && !icon.subviews.count) return CGRectNull;
     UIView *menu = SGRFindByIdentifier(row, @"Components.UI.ContextMenuButton*", &kMenuKey);
-    CGRect controls = countControls(menu, row);
-    if (CGRectIsNull(controls)) controls = trailingFrameOf(nil, row);
+    CGRect controls = trailingFrameOf(menuPlaced(menu, row) ? menu : nil, row, YES);
     CGFloat edge = CGRectIsNull(controls) ? (rtl ? CGRectGetMinX(row.bounds) + kTrackControlInset : CGRectGetMaxX(row.bounds) - kTrackControlInset)
                                           : (rtl ? CGRectGetMaxX(controls) : CGRectGetMinX(controls));
-    CGSize size = [icon convertRect:icon.bounds toView:row].size;
-    return CGRectMake(rtl ? edge + kBadgeGap : edge - kBadgeGap - size.width,
-                      CGRectGetMidY(row.bounds) - size.height / 2, size.width, size.height);
+    return CGRectMake(rtl ? edge + kBadgeGap : edge - kBadgeGap - kDownloadSide,
+                      CGRectGetMidY(row.bounds) - kDownloadSide / 2, kDownloadSide, kDownloadSide);
 }
 
 static BOOL narrowLabel(SGRAlbumFrames *frames, UILabel *label, UIView *row, CGFloat limit, BOOL rtl) {
@@ -899,6 +934,9 @@ static void placeDownload(SGRAlbumDownload *download, UIView *row) {
     CGRect target = [row convertRect:download.slot toView:icon.superview];
     CGAffineTransform shift = icon.transform;
     download.before = shift;
+    CGFloat sx = target.size.width / icon.frame.size.width, sy = target.size.height / icon.frame.size.height;
+    if (icon.contentMode == UIViewContentModeScaleAspectFit) sx = sy = MAX(sx, sy);
+    shift = CGAffineTransformScale(shift, sx, sy);
     shift.tx += CGRectGetMidX(target) - CGRectGetMidX(icon.frame);
     shift.ty += CGRectGetMidY(target) - CGRectGetMidY(icon.frame);
     icon.transform = download.after = shift;
@@ -987,7 +1025,7 @@ static UIView *applyCount(UIView *cell, UIView *row, UIView *page, NSArray<UIVie
     }
     SGRAlbumDownload *download = objc_getAssociatedObject(cell, &kDownloadKey);
     if (download && !CGRectIsNull(download.slot)) {
-        trailing = CGRectUnion(trailing, CGRectInset(download.slot, kCountGap - kBadgeGap, 0));
+        trailing = CGRectUnion(trailing, CGRectInset(download.slot, kCountGap - kCountTextGap, 0));
     }
     CGFloat edge = rtl ? CGRectGetMaxX(trailing) + kCountGap : CGRectGetMinX(trailing) - kCountGap;
     CGFloat column = 0, belowWidth = 0;
@@ -1281,6 +1319,11 @@ static SGRAlbumFrames *beginLabelLayout(UIView *cell) {
         [label.superview layoutIfNeeded];
         CGRect current = layoutFrame(label);
         if (!CGRectEqualToRect(current, frame.settled)) {
+            // A vertical stack adjustment leaves our horizontal reservations in place.
+            if (current.origin.x == frame.settled.origin.x && current.size.width == frame.settled.size.width) {
+                current.origin.x = frame.natural.origin.x;
+                current.size.width = frame.natural.size.width;
+            }
             // Encore can resolve a new width with our multiline intrinsic height.
             // Only the original single-line height is a baseline for wrapping.
             if (frame.wrappedText && label.numberOfLines == kTrackLines) {
@@ -1822,8 +1865,6 @@ static CGFloat fitTrack(UICollectionViewCell *cell, UIView *row, SGRCreditChange
                 ? fit.firstLineMiddle - CGRectGetMidY([indicator convertRect:indicator.bounds toView:row]) : titleShift;
             shiftTrackPart(fit, indicator, dy);
         }
-        UIImageView *badge = credit.drawnBadge;
-        badge.frame = CGRectOffset(badge.frame, 0, titleShift);
     }
     if (!wrappedCredit) {
         fit.wrappedTitle = fit.wrappedArtist = nil;
@@ -1991,6 +2032,26 @@ static void applyRow(UIView *cell, UIView *page) {
             if (restored) [frames removeObjectForKey:label];
         }
         objc_setAssociatedObject(cell, &kLabelFrames, frames, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (credit.drawnBadge) {
+        SGRAlbumLabelFrame *frame = [frames objectForKey:title];
+        BOOL right = title.textAlignment == NSTextAlignmentRight || (title.textAlignment == NSTextAlignmentNatural && rtl);
+        CGFloat width = frame.wrappedText ? firstLineWidth(title, right) : credit.titleWidth;
+        CGFloat x = right ? CGRectGetMaxX(title.bounds) - width - kBadgeGap - kExplicitSide : CGRectGetMinX(title.bounds) + width + kBadgeGap;
+        CGFloat y = CGRectGetMinY(title.bounds) + (frame.natural.size.height - kExplicitSide) / 2;
+        credit.drawnBadge.frame = [title convertRect:CGRectMake(x, y, kExplicitSide, kExplicitSide) toView:row];
+        __weak UILabel *weakTitle = title;
+        __weak UIView *weakCell = cell;
+        NSAttributedString *text = [title.attributedText copy];
+        UIFont *font = title.font;
+        NSLineBreakStrategy strategy = title.lineBreakStrategy;
+        [checks addObject:^{
+            UILabel *live = weakTitle;
+            NSAttributedString *current = live.attributedText;
+            if (live.lineBreakStrategy != strategy || ![font isEqual:live.font] ||
+                (text != current && ![text isEqualToAttributedString:current]))
+                [weakCell setNeedsLayout];
+        }];
     }
     if (obstacle) checkCountGeometry(checks, cell, row, obstacle);
     if (download) {

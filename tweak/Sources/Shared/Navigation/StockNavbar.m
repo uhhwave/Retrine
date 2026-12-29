@@ -1,5 +1,22 @@
 #import "StockNavbar.h"
 
+static NSDictionary<NSString *, NSString *> *sg_stockURIs;
+
+NSDictionary<NSString *, NSString *> *SGRNavbarStockURIs(void) {
+    return sg_stockURIs ?: @{};
+}
+
+void SGSetStockNavbarURIs(NSDictionary<NSString *, NSString *> *urisByTitle, void (*refresh)(void)) {
+    NSDictionary *uris = [urisByTitle copy] ?: @{};
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ SGSetStockNavbarURIs(uris, refresh); });
+        return;
+    }
+    if ([uris isEqualToDictionary:SGRNavbarStockURIs()]) return;
+    sg_stockURIs = uris;
+    refresh();
+}
+
 static NSString *uniqueStockID(NSString *page, id<NSFastEnumeration> ids, SGStockPageLookup lookup) {
     NSString *match = nil;
     for (NSString *ident in ids) {
@@ -27,6 +44,8 @@ NSDictionary *SGStockNavbarAliases(id<NSFastEnumeration> missing, id<NSFastEnume
 // change of Spotify's language: nothing on the bar is named so any more.
 NSString *SGStockNavbarPage(NSString *title) {
     if (!title) return nil;
+    NSString *live = sg_stockURIs[title];
+    if (live) return live;
     static NSDictionary<NSString *, NSString *> *pages;
     static dispatch_once_t once;
     dispatch_once(&once, ^{

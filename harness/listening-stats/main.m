@@ -69,7 +69,7 @@ void dispatch_sync(dispatch_queue_t queue, dispatch_block_t block) {
     } else realSync(queue, block);
 }
 
-static NSString *eraseRacePath;
+static NSString *eraseRacePath, *deniedErasePath;
 static BOOL (*originalRemoveItem)(id, SEL, NSString *, NSError **);
 static atomic_bool forceCopy, holdClone;
 int fclonefileat(int from, int dir, const char *to, uint32_t flags) {
@@ -90,6 +90,10 @@ int fclonefileat(int from, int dir, const char *to, uint32_t flags) {
     return result;
 }
 static BOOL removeRaceItem(id object, SEL selector, NSString *path, NSError **error) {
+    if ([path isEqual:deniedErasePath]) {
+        if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:EACCES userInfo:nil];
+        return NO;
+    }
     if ([path isEqual:eraseRacePath] &&
         dispatch_semaphore_wait(canonicalRead, dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC))) {
         fprintf(stderr, "canonical-read probe timed out\n"); exit(1);
@@ -599,6 +603,42 @@ static void recapChecks(void) {
           "prompt: not once the year was announced, the preference changed from When Spotify opens, or the days are over");
 }
 
+@interface ExportRows : NSArray
+@property (nonatomic) NSUInteger count, readThrough;
+@property (nonatomic, strong) SGPlay *row;
+@end
+@implementation ExportRows
+@synthesize count = _count;
+- (id)objectAtIndex:(NSUInteger)index {
+    self.readThrough = MAX(self.readThrough, index + 1);
+    return self.row;
+}
+@end
+
+static void streamingExportChecks(NSString *dir, SGPlay *escaped, SGPlay *shortPlay) {
+    NSError *error;
+    NSURL *backup = [NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"streamed.json"]];
+    BOOL saved = SGWriteHistoryJSON(@[escaped, shortPlay], backup, &error);
+    NSDictionary *root = saved ? [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:backup] options:0 error:&error] : nil;
+    CHECK(([root isEqual:@{@"format":@"retrine.listening-history", @"version":@1, @"plays":@[
+          @{@"end":@1700000002, @"ms":@1000, @"uri":@"", @"title":@"Tab\tquote\"newline\n", @"artist":@"Artist", @"album":@"Album"},
+          @{@"end":@1700000001, @"ms":@12500, @"uri":@"spotify:local:short", @"title":@"짧은 곡 🎵", @"artist":@"가수", @"album":@""}]}]),
+          "file export streams version 1 rows in order with escaped text and UTF-8");
+    [NSFileManager.defaultManager removeItemAtURL:backup error:nil];
+    ExportRows *large = [ExportRows new];
+    large.count = 1000001;
+    CHECK(!SGHistoryJSON(large, &error) && error.code == 1 && !large.readThrough, "play limit rejects before reading rows");
+    large.count = 3000;
+    large.row = play(1, 30000, [@"" stringByPaddingToLength:4096 withString:@"\x01" startingAtIndex:0], @"A", @"");
+    @autoreleasepool {
+        CHECK(!SGHistoryJSON(large, &error) && error.code == 2 && large.readThrough > 2700 && large.readThrough < large.count,
+              "64 MiB limit counts escaped bytes and stops before materializing the rest of the history");
+    }
+    error = nil;
+    CHECK(!SGWriteHistoryJSON(large, backup, &error) && error.code == 2 && ![NSFileManager.defaultManager fileExistsAtPath:backup.path],
+          "over-limit file export leaves no partial backup");
+}
+
 static void localHistoryChecks(NSString *dir, NSArray<SGPlay *> *existing) {
     SGPlay *shortPlay = play(1700000001, 12500, @"짧은 곡 🎵", @"가수", @"");
     shortPlay.uri = @"spotify:local:short";
@@ -616,6 +656,7 @@ static void localHistoryChecks(NSString *dir, NSArray<SGPlay *> *existing) {
     SGPlay *escaped = play(1700000002, 1000, @"Tab\tquote\"newline\n", @"Artist", @"Album");
     CHECK([SGPlaysFromExport(SGHistoryJSON(@[escaped], nil)).firstObject.title isEqual:escaped.title], "Retrine JSON: escaped text round-trips");
     CHECK(SGPlaysFromExport(SGHistoryJSON(@[], nil)).count == 0, "Retrine JSON: empty versioned history is recognized");
+    streamingExportChecks(dir, escaped, shortPlay);
     SGPlay *nearA = play(1700000100, 40000, @"Repeat", @"Artist", @"Album");
     SGPlay *nearB = play(1700000160, 41000, @"Repeat", @"Artist", @"Album");
     NSArray *nearby = SGPlaysFromExport(SGHistoryJSON(@[nearA, nearB], nil));
@@ -1006,7 +1047,15 @@ static void othersChecks(NSString *dir) {
     [store recording:NO at:1700000900];
     [store recording:YES at:1700001300];
     CHECK(![store take:@{@"1700001000 spotify:track:C":@1700001000} account:@"one"], "do not backfill disabled recording");
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *previous = [file URLByAppendingPathExtension:@"previous"];
+    CHECK([files moveItemAtURL:file toURL:previous error:nil] &&
+          [files createDirectoryAtURL:file withIntermediateDirectories:NO attributes:nil error:nil],
+          "block atomic replacement of other plays");
     [store eraseAt:1700002000];
+    CHECK([files removeItemAtURL:file error:nil] && [files moveItemAtURL:previous toURL:file error:nil],
+          "restore pre-erase plist after failed save");
+    CHECK(![store playsBeside:@[] account:@"one"].count, "failed erase never reloads stale other plays");
     store = [[SGOtherPlays alloc] initWithURL:file];
     CHECK(![store take:times account:@"one"] && ![store name:songs account:@"one"] &&
           ![store playsBeside:@[] account:@"one"].count, "erase blocks old recents and late metadata after reopening");
@@ -1312,7 +1361,26 @@ static void eraseGenerationChecks(NSString *dir) {
     CHECK(!log.loadError && log.plays.count == 0,
           "a load of pre-erase bytes cannot restore history after an acknowledged erase");
     eraseRacePath = nil;
+    SGPlay *first = play(10, 30000, @"Before", @"Artist", @"");
+    CHECK([log merge:@[first]] == 1, "seed canonical history for failed deletion");
+    deniedErasePath = path;
+    [log erase];
+    CHECK(writesAndWait(log).code == EACCES && [NSFileManager.defaultManager fileExistsAtPath:path],
+          "erase reports failed deletion with surviving canonical history");
+    deniedErasePath = nil;
     method_setImplementation(removeMethod, (IMP)originalRemoveItem);
+    loadAndWait(log);
+    CHECK(log.loadError.code == EACCES && !log.plays.count, "reload cannot republish a failed erase");
+    [log record:first];
+    NSError *failure;
+    CHECK(writesAndWait(log).code == EACCES && !mergeAndWait(log, @[first], &failure) && failure.code == EACCES,
+          "failed erase blocks recording and importing");
+    loadAndWait(log);
+    CHECK(log.loadError.code == EACCES && !log.plays.count, "failed erase remains visible after further reads and writes");
+    [log erase];
+    loadAndWait(log);
+    CHECK(!log.loadError && !log.plays.count && ![NSFileManager.defaultManager fileExistsAtPath:path],
+          "a successful second erase clears the error and removes the surviving history");
 }
 
 static void recorderRecoveryChecks(NSString *dir) {
@@ -1328,6 +1396,27 @@ static void recorderRecoveryChecks(NSString *dir) {
     loadAndWait(log);
     CHECK(!log.loadError && ([[openLog(path).plays valueForKey:@"title"] isEqual:@[@"Recovered"]]),
           "non-destructive recovery persists only the successful record");
+    NSString *periodic = [dir stringByAppendingPathComponent:@"periodic.tsv"];
+    SGPlayLog *session = openLog(periodic);
+    for (int batch = 0; batch < 2; batch++) {
+        __weak SGPlay *first;
+        @autoreleasepool {
+            for (int i = 0; i < 128; i++) {
+                SGPlay *row = play(batch * 128 + i + 1, 30000, @"Recorded", @"Artist", @"");
+                if (!i) first = row;
+                [session record:row];
+            }
+            CHECK(!writesAndWait(session), "periodic batch %d acknowledged", batch);
+            loadAndWait(session);
+        }
+        CHECK(!first && !session.loadError && session.plays.count == (batch + 1) * 128 &&
+              ![NSFileManager.defaultManager fileExistsAtPath:[periodic stringByAppendingString:@".journal"]],
+              "periodic batch %d folds the journal and releases acknowledged play objects", batch);
+    }
+    NSArray<SGPlay *> *live = session.plays, *disk = openLog(periodic).plays;
+    BOOL ordered = live.count == 256 && disk.count == 256;
+    for (int i = 0; ordered && i < 256; i++) ordered = live[i].end == i + 1 && disk[i].end == i + 1;
+    CHECK(ordered, "periodic folds retain every play exactly once in order both live and after reopen");
 }
 
 static NSString *faultDirectory, *hiddenSegment;
@@ -1509,11 +1598,18 @@ int main(int argc, const char **argv) {
         ];
         NSArray<SGPlay *> *ext = SGPlaysFromExport(json(extended));
         for (NSDictionary *override in @[@{@"ms_played": @(INT64_MAX)}, @{@"ts": @"10000-01-01T00:00:00Z"},
+                                         @{@"ts": @"2024-00-15T12:00:00Z"}, @{@"ts": @"2025-02-29T12:00:00Z"},
                                          @{@"master_metadata_album_album_name": [@"" stringByPaddingToLength:8192 withString:@"a" startingAtIndex:0]}]) {
             NSMutableDictionary *row = [extended.firstObject mutableCopy];
             [row addEntriesFromDictionary:override];
             CHECK(SGPlaysFromExport(json(@[row])).count == 0, "reject out-of-range Spotify field: %s",
                   [override.allKeys.firstObject UTF8String]);
+        }
+        {
+            NSMutableDictionary *leap = [extended.firstObject mutableCopy];
+            leap[@"ts"] = @"2024-02-29T12:34:56Z";
+            NSArray<SGPlay *> *parsed = SGPlaysFromExport(json(@[leap]));
+            CHECK(parsed.count == 1 && parsed[0].end == 1709210096, "leap day UTC parses exactly: %lld", parsed.firstObject.end);
         }
         CHECK(ext.count == 6, "extended: 6 music plays kept of 9 rows (podcast, skip, no ts out): %lu", (unsigned long)ext.count);
         CHECK(ext.firstObject.end == now - 3 * day, "extended: ts read as UTC to the second");
@@ -1616,6 +1712,56 @@ int main(int argc, const char **argv) {
         persistenceChecks(dir);
         recorderClockChecks();
         reviewPersistenceChecks(dir);
+
+        // The list of every play: SGPlaysByDay and SGSongAddresses.
+        {
+            SGPlay *(^listed)(int64_t, NSString *, NSString *, NSString *) = ^SGPlay *(int64_t end, NSString *title, NSString *artist, NSString *uri) {
+                SGPlay *p = [SGPlay new];
+                p.end = end; p.ms = 60000; p.title = title; p.artist = artist; p.album = @""; p.uri = uri;
+                return p;
+            };
+            NSCalendar *ny = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+            ny.timeZone = [NSTimeZone timeZoneWithName:@"America/New_York"];
+            // Midnight of Sunday, November 1, 2026 in New York, a day of 25 hours, and of the days around it.
+            const int64_t sunday = 1793505600, monday = sunday + 25 * 3600, saturday = sunday - 24 * 3600;
+            // As an import leaves the log: the recorder's plays, and older ones after them.
+            NSArray<SGPlay *> *recentPlays = @[listed(sunday, @"First second", @"A", @""), listed(monday - 1, @"Last second", @"A", @""), listed(monday + 60, @"Monday", @"A", @""),
+                                               listed(saturday + 60, @"Early", @"A", @""), listed(sunday - 1, @"Late", @"A", @""), listed(sunday - 1, @"Late again", @"A", @"")];
+            NSArray<SGPlayDay *> *days = SGPlaysByDay(recentPlays, ny);
+            NSMutableArray<NSString *> *read = [NSMutableArray array];
+            for (SGPlayDay *d in days) [read addObject:[NSString stringWithFormat:@"%lld: %@", d.start, [[d.plays valueForKey:@"title"] componentsJoinedByString:@", "]]];
+            NSArray<NSString *> *expected = @[[NSString stringWithFormat:@"%lld: Monday", monday], [NSString stringWithFormat:@"%lld: Last second, First second", sunday],
+                                              [NSString stringWithFormat:@"%lld: Late again, Late, Early", saturday]];
+            CHECK([read isEqualToArray:expected], "every play is under its day, the newest first, an imported one between those recorded, on the day the clock changes too");
+            CHECK(SGPlaysByDay(@[], ny).count == 0, "no plays are no days");
+
+            NSDictionary<NSString *, NSString *> *addresses = SGSongAddresses(@[listed(1, @"Song", @"Artist", @"spotify:track:one"), listed(2, @"song", @"ARTIST", @""), listed(3, @"Song", @"Other", @"")]);
+            CHECK([addresses[SGSongKey(listed(9, @"SONG", @"artist", @""))] isEqualToString:@"spotify:track:one"] && !addresses[SGSongKey(listed(9, @"Song", @"Other", @""))],
+                  "a play with no address has that of the same song, and never one of another artist's");
+
+            NSString *recentPath = [dir stringByAppendingPathComponent:@"recent.tsv"];
+            SGPlayLog *recentLog = openLog(recentPath);
+            __block NSUInteger told = 0, inIt = 0;
+            id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGPlayLogDidChangeNotification object:recentLog queue:nil usingBlock:^(NSNotification *note) {
+                told++;
+                inIt = recentLog.plays.count;
+            }];
+            [recentLog record:listed(sunday, @"Song", @"Artist", @"")];
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+            [NSNotificationCenter.defaultCenter removeObserver:observer];
+            CHECK(told == 1 && inIt == 1, "a play recorded is told once, and plays read then have it");
+
+            NSMutableArray<SGPlay *> *many = [NSMutableArray arrayWithCapacity:20000];
+            for (int64_t i = 0; i < 20000; i++) [many addObject:listed(monday - (i * 7919 % 20000) * 1700, [NSString stringWithFormat:@"Song %lld", i % 3000], @"Artist", i % 2 ? @"" : [NSString stringWithFormat:@"spotify:track:%lld", i % 3000])];
+            NSDate *t0 = [NSDate date];
+            NSUInteger counted = 0;
+            for (SGPlayDay *d in SGPlaysByDay(many, ny)) counted += d.plays.count;
+            double sorted = -t0.timeIntervalSinceNow * 1000;
+            t0 = [NSDate date];
+            SGSongAddresses(many);
+            double found = -t0.timeIntervalSinceNow * 1000;
+            CHECK(counted == 20000 && sorted + found < 500, "20,000 plays by day: %.1f ms, and their addresses %.1f ms", sorted, found);
+        }
 
         // An export's size: 100k extended rows.
         NSMutableArray *big = [NSMutableArray arrayWithCapacity:100000];

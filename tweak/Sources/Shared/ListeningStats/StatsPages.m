@@ -10,8 +10,51 @@ static NSString *timeText(int64_t ms, NSUInteger plays) {
     return !ms && plays ? SGL(@"settings.stats.no_time", @"No listening time available") : SGStatsDuration(ms);
 }
 
+static NSDateFormatter *cachedFormatter(NSCalendar *calendar, NSString *format) {
+    static NSMutableDictionary<NSString *, NSDateFormatter *> *formatters;
+    if (!formatters) formatters = [NSMutableDictionary dictionary];
+    NSString *key = [NSString stringWithFormat:@"%@\t%@\t%@", format, calendar.calendarIdentifier, calendar.timeZone.name];
+    NSDateFormatter *formatter = formatters[key];
+    if (!formatter) {
+        formatter = SGStatsDateFormatter(calendar, format);
+        formatters[key] = formatter;
+    }
+    return formatter;
+}
+
 static NSString *dateText(int64_t at, NSCalendar *calendar, NSString *format) {
-    return [SGStatsDateFormatter(calendar, format) stringFromDate:[NSDate dateWithTimeIntervalSince1970:at]];
+    return [cachedFormatter(calendar, format) stringFromDate:[NSDate dateWithTimeIntervalSince1970:at]];
+}
+
+static BOOL halfDays(void) {
+    return [[NSDateFormatter dateFormatFromTemplate:@"j" options:0 locale:SGLanguageLocale()] containsString:@"a"];
+}
+
+NSString *SGStatsTime(int64_t at, NSCalendar *calendar) {
+    return dateText(at, calendar, halfDays() ? @"hmma" : @"Hmm");
+}
+
+NSString *SGStatsDay(int64_t at, NSCalendar *calendar) {
+    NSDate *day = [NSDate dateWithTimeIntervalSince1970:at];
+    if ([calendar isDateInToday:day] || [calendar isDateInYesterday:day]) {
+        static NSMutableDictionary<NSString *, NSDateFormatter *> *relatives;
+        if (!relatives) relatives = [NSMutableDictionary dictionary];
+        NSString *key = [NSString stringWithFormat:@"%@\t%@", calendar.calendarIdentifier, calendar.timeZone.name];
+        NSDateFormatter *relative = relatives[key];
+        if (!relative) {
+            relative = [NSDateFormatter new];
+            relative.locale = SGLanguageLocale();
+            relative.calendar = calendar;
+            relative.timeZone = calendar.timeZone;
+            relative.dateStyle = NSDateFormatterMediumStyle;
+            relative.doesRelativeDateFormatting = YES;
+            relative.formattingContext = NSFormattingContextBeginningOfSentence;
+            relatives[key] = relative;
+        }
+        return [relative stringFromDate:day];
+    }
+    BOOL thisYear = [calendar isDate:day equalToDate:NSDate.date toUnitGranularity:NSCalendarUnitYear];
+    return dateText(at, calendar, thisYear ? @"EEEEdMMMM" : @"EEEEdMMMMy");
 }
 
 static NSArray *seriesColors(void) {

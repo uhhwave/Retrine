@@ -547,7 +547,10 @@ static UILabel *caption(UIFontTextStyle style, UIColor *ink) {
         else [defaults removeObjectForKey:SGKeyModeStrengths];
         SGPrefsChanged();
     }
-    if (_choice != SGInt(SGKeyVisualMode, SGModeNormal)) SGSetInt(SGKeyVisualMode, _choice);
+    if (_choice != SGInt(SGKeyVisualMode, SGModeNormal)) {
+        SGRestartWillChange(SGKeyVisualMode, ^id { return @(SGInt(SGKeyVisualMode, SGModeNormal)); });
+        SGSetInt(SGKeyVisualMode, _choice);
+    }
     if (refresh) [NSNotificationCenter.defaultCenter postNotificationName:SGModeStrengthDidChange object:nil];
     if (_choice == live) [self close];
     else [self closeWithCompletion:^{

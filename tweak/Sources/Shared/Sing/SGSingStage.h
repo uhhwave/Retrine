@@ -11,7 +11,7 @@
 // that feed each other (a feedback delay network). It hears every part, more of the farther ones, or the voice alone.
 //
 // Threading: Acts, Run, Reset and SetDownstreamLimiter on render only, allocation and lock free; the other setters from any thread. All
-// of what they set glides over some 50 ms, so it can follow a finger. With every part home, the head ahead, the width 1 and no venue,
+// of what they set glides over some 50 ms, so it can follow a finger. With every part home at unity, no mute or solo, the head ahead, the width 1 and no venue,
 // SGSingStageActs is false and there is nothing to run: the song is untouched, to the bit.
 #import <stdbool.h>
 
@@ -51,6 +51,12 @@ SGStageSpot SGStageHome(SGStagePlace place);
 // The angle a part at `spot` is heard at, in radians: none at home, the spot's own from some way off it.
 float SGStageHeardAngle(SGStagePlace place, SGStageSpot spot);
 void SGSingStageSetPlace(SGSingStage *stage, SGStagePlace place, SGStageSpot spot);
+// Per-part stereo spread, 0 to 2, 1 as the song has it.
+void SGSingStageSetSpread(SGSingStage *stage, SGStagePlace place, float spread);
+void SGSingStageSetMixGain(SGSingStage *stage, SGStagePlace place, float gain);
+// Bits by part, with Band in Other's bit. A nonempty solo set replaces the mute decisions.
+void SGSingStageSetMixMasks(SGSingStage *stage, unsigned mute, unsigned solo);
+float SGSingStageMixLevel(SGSingStage *stage, SGStagePlace part);
 // What the whole stage is turned by, in radians to the listener's right (the head turned left).
 void SGSingStageSetHead(SGSingStage *stage, float radians);
 // The stereo width of all but the voice, 0 to 2, 1 as the song has it.

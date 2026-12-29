@@ -44,6 +44,10 @@ void SGRebindImageImports(const struct mach_header_64 *header, intptr_t slide,
 
 // Installation only, before Spotify runs. An app-bundled hooker is not a jailbreak.
 BOOL SGJailbroken(void);
+// Runs `then` on main, a moment after launch, on a jailbroken phone only. The first answer loads the hooker from four
+// places, 4 to 7 ms where none has it, so it is found off main. It is not looked for before the constructors are done:
+// they can run inside a dlopen (LiveContainer), whose lock the other thread would wait for while main waited for it.
+void SGIfJailbroken(void (^then)(void));
 typedef struct {
     void *function;
     void *replacement;

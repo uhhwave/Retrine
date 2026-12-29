@@ -27,7 +27,8 @@
 // separator-stems.mlmodelc: SCNet (starrytong, MIT), exported by harness/sing/export_stems.py, which gives the drums and
 // the bass besides the vocals, so the page has a level for each of them and for the rest. Or Combined, both of the
 // first and the last: the full model takes the vocals out and Instruments splits what is left, which finds every part
-// better than Instruments alone and runs two models for each window.
+// better than Instruments alone and runs two models for each window. Instruments runs only while a level or a place of the
+// drums, the bass or the rest needs it, or a page with their controls is on screen (Sing.x).
 //
 // Threading: main thread, but for what Sing.x's render side and the engine say.
 #import <UIKit/UIKit.h>
@@ -50,6 +51,12 @@ BOOL SGSingButtonShown(void);
 #define SGKeySingDrums @"spotifyglass.sing.drums"
 #define SGKeySingBass @"spotifyglass.sing.bass"
 #define SGKeySingOther @"spotifyglass.sing.other"
+#define SGKeySingGuitar @"retrine.sing.guitar"
+#define SGKeySingPiano @"retrine.sing.piano"
+// Local per-track mask cache settings (SGSingCache.h).
+#define SGKeySingMasksSave @"retrine.sing.masks.save"
+#define SGKeySingMasksUse @"retrine.sing.masks.use"
+#define SGKeySingMasksLimitMB @"retrine.sing.masks.limitMB"
 // What the song's lyrics let Karaoke do (SingParts.h), all off until chosen, and only where the lyrics have times: the
 // part the user sings, an SGSingPart, so the vocals go only for it and the other singer stays; the backing vocals kept
 // where no lead is sung over them; and the model resting through long breaks, where singing the lyrics leave out is heard.
@@ -88,6 +95,27 @@ static inline BOOL SGSingFollowsLyrics(void) {
 // spotifyglass.sing.stage.<part>.angle and .distance.
 #define SGKeyStageVenue @"spotifyglass.sing.stage.venue"
 #define SGKeyStageHead @"spotifyglass.sing.stage.head"
+#define SGKeyStageSeat @"retrine.sing.stage.seat"
+enum { kSGStageUserPresetCount = 3 };
+
+typedef NS_ENUM(NSInteger, SGSingStem) {
+    SGSingStemVocals = 0,
+    SGSingStemDrums,
+    SGSingStemBass,
+    SGSingStemGuitar,
+    SGSingStemPiano,
+    SGSingStemOther,
+    SGSingStemCount,
+};
+
+typedef NS_ENUM(NSInteger, SGStageSeat) {
+    SGStageSeatCustom = 0,
+    SGStageSeatCenter,
+    SGStageSeatFrontRow,
+    SGStageSeatBalcony,
+    SGStageSeatOnStage,
+    SGStageSeatCount,
+};
 
 // Posted on the main thread whenever what Sing is doing, or its model's download, changes.
 extern NSString *const SGSingChangedNotification;
@@ -110,10 +138,16 @@ SGSingState SGSingCurrentState(void);
 // What Sing is doing, a few words for the button's label and the page, and what it means where there is
 // more to say (what is missing, why it failed), nil otherwise.
 NSString *SGSingStatusText(void);
+// The same with only On where Karaoke does its work, whatever it runs on.
+NSString *SGSingShortStatusText(void);
 NSString *SGSingStatusDetail(void);
 BOOL SGSingCanRetry(void);
 // Which of the OS, the voice model or the iPhone Sing was built for is missing; nil when none is.
 NSString *SGSingMissing(void);
+// Why Karaoke cannot run on what plays, in a few words, whether it is on or off: something is missing, or what plays is not
+// a song, not on this iPhone or over AirPlay. nil where it can, and then the player's ⋯ has Karaoke.
+NSString *SGSingRefusedText(void);
+BOOL SGSingMenuOffered(void);
 
 BOOL SGSingOn(void);
 void SGSetSingOn(BOOL on);
@@ -124,6 +158,21 @@ void SGSetSingLevel(float level);
 // An instrument's level by its key, 1 unless the chosen model gives the instruments; and stored and heard at once.
 float SGSingInstrument(NSString *key);
 void SGSetSingInstrument(NSString *key, float level);
+// The panel with the instruments' levels came on screen, or left it: Combined runs Instruments meanwhile, so a level moved
+// is heard at once. Sing goes on resting where nothing needs the voice model. Each YES is followed by its NO.
+void SGSingInstrumentsShown(BOOL shown);
+// Session-level per-stem Mute and Solo, plus Reset for the 6-stem mixer.
+BOOL SGSingStemMuted(SGSingStem stem);
+void SGSetSingStemMuted(SGSingStem stem, BOOL muted);
+NSInteger SGSingSoloStem(void);
+void SGSetSingSoloStem(NSInteger stem);
+void SGSingResetMixer(void);
+// Local mask cache settings and invalidation.
+BOOL SGSingMasksSave(void);
+BOOL SGSingMasksUse(void);
+NSInteger SGSingMasksLimitMB(void);
+void SGSingMasksSettingsChanged(void);
+void SGSingForgetSong(NSString *filename, dispatch_block_t done);
 // The loudness (RMS) of the vocals and of the rest of the song as heard, per tenth of a second, for the `count`
 // tenths up to what plays now, oldest first; NO, and nothing written, unless Sing is turning the vocals down now.
 // Reading them says a page shows them: with everything as sung and nothing on the stage, Sing separates only while
@@ -167,6 +216,23 @@ BOOL SGStagePartsApart(void);
 SGStageSpot SGStageSpotOf(SGStagePlace place);
 void SGSetStageSpot(SGStagePlace place, SGStageSpot spot);
 void SGStageResetSpots(void);
+float SGStageSpreadOf(SGStagePlace place);
+void SGSetStageSpread(SGStagePlace place, float spread);
+float SGStageGainOf(SGStagePlace place);
+void SGSetStageGain(SGStagePlace place, float gain);
+BOOL SGStageMuted(SGStagePlace place);
+BOOL SGStageSoloed(SGStagePlace place);
+void SGToggleStageMute(SGStagePlace place);
+void SGToggleStageSolo(SGStagePlace place);
+SGStageSeat SGStageSeatNow(void);
+void SGApplyStageSeat(SGStageSeat seat);
+BOOL SGStageHasPreset(NSInteger slot);
+NSString *SGStagePresetName(NSInteger slot);
+NSInteger SGStageActivePreset(void);
+void SGSaveStagePreset(NSInteger slot, NSString *name);
+void SGApplyStagePreset(NSInteger slot);
+void SGDeleteStagePreset(NSInteger slot);
+void SGStageResetAll(void);
 SGStageVenue SGStageVenueNow(void);
 // Echo, Recenter or Stereo width, by its key.
 double SGStageNumber(NSString *key);
@@ -180,6 +246,11 @@ void SGSetStageHead(BOOL on);
 
 // The top of the Stage page: the stage from above, each part dragged to its place.
 @interface SGStageView : UIView <UIGestureRecognizerDelegate>
+// Compact dark-player styling for embedding inside the in-player Stage panel.
+@property (nonatomic) BOOL compactPlayerStyle;
+@property (nonatomic) SGStagePlace selectedPlace;
+@property (nonatomic, copy) void (^onSelectPlace)(SGStagePlace place);
+@property (nonatomic, copy) void (^onSpotChanged)(SGStagePlace place, SGStageSpot spot);
 // Reads the switches, the model and the motion's permission again.
 - (void)refresh;
 // The marks to the places stored.

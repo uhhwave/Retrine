@@ -1619,15 +1619,19 @@ void SGWGLookupInTunnel(NSString *host, void (^completion)(NSDictionary *)) {
     });
 }
 
-NSURLSession *SGWGTunnelSession(id<NSURLSessionDelegate> delegate) {
+NSURLSession *SGWGTunnelSessionWithConfiguration(NSURLSessionConfiguration *c, id<NSURLSessionDelegate> delegate) {
     if (!gActive) return nil;
+    ApplyProxy(c); // explicit, independent of the class-method hooks
+    return [NSURLSession sessionWithConfiguration:c delegate:delegate delegateQueue:nil];
+}
+
+NSURLSession *SGWGTunnelSession(id<NSURLSessionDelegate> delegate) {
     NSURLSessionConfiguration *c = [NSURLSessionConfiguration ephemeralSessionConfiguration];
     c.timeoutIntervalForRequest = 15;
     c.timeoutIntervalForResource = 25;
     c.URLCache = nil;
     c.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
-    ApplyProxy(c); // explicit, independent of the class-method hooks
-    return [NSURLSession sessionWithConfiguration:c delegate:delegate delegateQueue:nil];
+    return SGWGTunnelSessionWithConfiguration(c, delegate);
 }
 
 static BOOL ReserveListener(void) {
@@ -1783,6 +1787,10 @@ static void PathUpdated(NSString *signature, BOOL satisfied) {
     if (wasDebouncing || changed || exhausted) SGWGRequestRebind(@"path");
 }
 
+static BOOL CanRetryBlockedStart(BOOL credentialsChanged) {
+    return !gBlockAll && !gEngineReady && (credentialsChanged || !gCredentialStatus) && SGWGIsSupportedOS();
+}
+
 static void RetryPendingStart(BOOL credentialsChanged) {
     SGWGState state = SGWGCurrentState();
     if (state == SGWGStateFailed && gRetryStart) {
@@ -1792,8 +1800,7 @@ static void RetryPendingStart(BOOL credentialsChanged) {
         return;
     }
     if (state != SGWGStateWaitingProfile &&
-        !(state == SGWGStateBlocked && !gBlockAll && !gEngineReady &&
-          (credentialsChanged || !gCredentialStatus) && SGWGIsSupportedOS())) return;
+        !(state == SGWGStateBlocked && CanRetryBlockedStart(credentialsChanged))) return;
     if ([gKind isEqualToString:SGWGKindWireGuard]) StartEngine();
     else StartExternalProxy(NO);
 }
@@ -1911,19 +1918,29 @@ static void StartExternalProxy(BOOL prepared) {
     SGWGRefreshReadiness();
 }
 
+static BOOL NeedsRecoveryRepair(void) {
+    if (SGWGHealthy() || gBlockAll) return NO;
+    if (SGWGCurrentState() == SGWGStateBlocked) return CanRetryBlockedStart(NO);
+    return !gEngineReady || gSessionGuards || !gNativeGuardsReady || gAdmissionPending;
+}
+
+static BOOL RecoveryNoticeDue(void) {
+    return (gBlockAll || !gAwaitingInitialPath) && PendingRecoveryNotice(NULL);
+}
+
 // A one-shot source with no deadline does not wake the queue. While unready,
 // keep retrying the notice too: UIKit may not yet have an eligible presenter.
 static void UpdateRecoveryTimer(void) {
     if (!gRecovery) return;
     dispatch_time_t wake = DISPATCH_TIME_FOREVER;
-    if (SGWGHealthy()) {
+    if (!NeedsRecoveryRepair()) {
         gRepairDeadline = 0;
         gRecoveryDelay = InitialRecoverySeconds;
     } else {
         if (!gRepairDeadline) gRepairDeadline = dispatch_time(DISPATCH_TIME_NOW, gRecoveryDelay * (int64_t)NSEC_PER_SEC);
         wake = gRepairDeadline;
     }
-    if (gAppActive && !gAwaitingInitialPath && PendingRecoveryNotice(NULL)) {
+    if (gAppActive && RecoveryNoticeDue()) {
         // A missing presenter needs another wake, even after the route recovered.
         dispatch_time_t notice = dispatch_time(DISPATCH_TIME_NOW, InitialRecoverySeconds * (int64_t)NSEC_PER_SEC);
         wake = MIN(wake, notice);
@@ -1956,15 +1973,16 @@ static void InstallRecoveryTimer(void) {
     dispatch_source_set_timer(gRecovery, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
     dispatch_source_set_event_handler(gRecovery, ^{
         if (!gRecoveryWake) return;
-        BOOL repairDue = gRecoveryWake == gRepairDeadline || dispatch_time(DISPATCH_TIME_NOW, 0) >= gRepairDeadline;
+        BOOL repairDue = gRepairDeadline && (gRecoveryWake == gRepairDeadline ||
+            dispatch_time(DISPATCH_TIME_NOW, 0) >= gRepairDeadline);
         gRecoveryWake = 0;
-        if (!SGWGHealthy() && repairDue) {
+        if (repairDue && NeedsRecoveryRepair()) {
             gRepairDeadline = 0;
             gRecoveryDelay = MIN(2 * gRecoveryDelay, MaxRecoverySeconds);
             if (!gNativeGuardsReady || gAdmissionPending) SGWGRefreshReadiness();
             RetryPendingStart(NO);
         }
-        if (!gAwaitingInitialPath && PendingRecoveryNotice(NULL)) SGWGNotifyRecovery();
+        if (RecoveryNoticeDue()) SGWGNotifyRecovery();
         UpdateRecoveryTimer();
     });
     dispatch_resume(gRecovery);

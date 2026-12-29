@@ -47,6 +47,7 @@ static BOOL between(NSArray<NSNumber *> *times, int64_t from, int64_t to) {
 @implementation SGOtherPlays {
     NSURL *_file;
     NSMutableDictionary *_data;
+    BOOL _erasePending;
 }
 
 - (instancetype)initWithURL:(NSURL *)file {
@@ -55,6 +56,7 @@ static BOOL between(NSArray<NSNumber *> *times, int64_t from, int64_t to) {
 }
 
 - (BOOL)load {
+    if (_erasePending) [self save];
     if (_data) return YES;
     NSError *error;
     NSData *bytes = [NSData dataWithContentsOfURL:_file options:0 error:&error];
@@ -68,9 +70,12 @@ static BOOL between(NSArray<NSNumber *> *times, int64_t from, int64_t to) {
     NSError *error;
     NSData *bytes = [NSPropertyListSerialization dataWithPropertyList:_data format:NSPropertyListBinaryFormat_v1_0 options:0 error:&error];
     if (bytes && [NSFileManager.defaultManager createDirectoryAtURL:_file.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:&error]
-        && [bytes writeToURL:_file options:NSDataWritingAtomic error:&error]) return YES;
+        && [bytes writeToURL:_file options:NSDataWritingAtomic error:&error]) {
+        _erasePending = NO;
+        return YES;
+    }
     NSLog(@"[Retrine] could not save other plays: %ld", (long)error.code);
-    _data = nil;
+    if (!_erasePending) _data = nil;
     return NO;
 }
 
@@ -103,6 +108,7 @@ static BOOL between(NSArray<NSNumber *> *times, int64_t from, int64_t to) {
     BOOL off = [_data[@"off"] count] % 2 == 1;
     _data = [@{@"erased":@(at)} mutableCopy];
     if (off) _data[@"off"] = [NSMutableArray arrayWithObject:@(at)];
+    _erasePending = YES;
     [self save];
 }
 

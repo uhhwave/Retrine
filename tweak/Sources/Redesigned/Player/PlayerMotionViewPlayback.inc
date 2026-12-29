@@ -53,8 +53,8 @@
 // The picture under the video, or the whole of a still, and the share of the width the view draws it tall.
 - (void)takePicture:(UIImage *)picture aspect:(CGFloat)aspect {
     _aspect = aspect;
-    _foot.colors = footColors(picture.CGImage);
-    _veilRow = veilRow(picture.CGImage);
+    _veilRow = _inCover ? nil : veilRow(picture.CGImage);
+    _foot.colors = _veilRow ? footColorsOf(_veilRow) : nil;
     _veilFor = CGRectZero;
     _still.contents = (__bridge id)picture.CGImage;
     _softPicture.contents = _still.contents;

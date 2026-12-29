@@ -24,12 +24,19 @@ static __weak UIViewController *sg_root;
 // What puts the lists back that were on screen when the player opened. The app can turn twice under it, and behind it Spotify
 // sends a scrolled playlist to its top.
 static void (^sg_underPlayer)(void);
+static __weak UIWindow *sg_landscapeWindow;
 static BOOL sg_playerClosed = YES;
 // Whether it has turned since. A list left gliding under the player otherwise stays where it came to rest.
 static BOOL sg_turnedSince;
 
 void SGRAppPlaceUnderPlayer(void) {
     if (sg_underPlayer && sg_turnedSince) sg_underPlayer();
+    // PlayerLandscape returns the key window first, then calls again after hiding its window and updating safe areas.
+    UIWindow *window = sg_landscapeWindow;
+    if (sg_playerClosed && (!window || window.hidden)) {
+        sg_underPlayer = nil;
+        sg_turnedSince = NO;
+    }
 }
 
 // Of what is presented over the app: Spotify's own sheets (a menu, a picker), the system's menus, which close when the app
@@ -94,7 +101,10 @@ static void (^placeOfLists(UIView *root))(void) {
             [plain setObject:@(list.contentOffset.y) forKey:list];
         }
     });
+    __weak UIView *weakRoot = root;
     return ^{
+        UIView *root = weakRoot;
+        if (!root) return;
         BOOL sameWidth = root.bounds.size.width == width;
         placeFromTop(near);
         // The Library takes its new inset only from a list at its top (reconcileLibraryHeaderInset in LibraryHeader.x).
@@ -143,7 +153,7 @@ static CGFloat sidewaysHeight(id<SGPlaylistHeaderHeights> header) {
 
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     void (^place)(void) = placeOfLists(((UIViewController *)self).view);
-    sg_turnedSince = YES;
+    if (sg_underPlayer) sg_turnedSince = YES;
     %orig;
     [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         place();
@@ -208,11 +218,15 @@ static char kSidewaysHeightKey;
     SGRequireClasses(@[@"ContainerUI_RootUIInternalImpl.RootViewController", @"Home_FunkisPageImpl.FunkisViewController", @"SPTFreeTierPlaylistEncoreHeaderViewController"]);
     if (!root) return;
     %init(SGRAppLandscape, SGRootController = root, SGHomePage = home, SGPlaylistHeader = header);
+    [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (SGRIsLandscapePlayer(note.object)) sg_landscapeWindow = note.object;
+    }];
     // The player answers for itself while it is open; the app is asked again once it has gone.
     [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         // One that opened with no animation posts this notice alone.
         if (SGPlayerIsOpen() && sg_playerClosed) keepUnderPlayer();
         sg_playerClosed = !SGPlayerIsOpen();
+        if (sg_playerClosed) SGRAppPlaceUnderPlayer();
         [sg_root setNeedsUpdateOfSupportedInterfaceOrientations];
     }];
     // Posted before the app turns for the player.

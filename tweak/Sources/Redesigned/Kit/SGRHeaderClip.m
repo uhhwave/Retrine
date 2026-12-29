@@ -82,7 +82,7 @@ void SGRHeaderPageDidAppear(UIViewController *owner, BOOL appeared) {
     });
 }
 
-static char kReplica, kFrame;
+static char kReplica, kFrame, kStatus;
 
 @implementation SGRHeaderClip {
     void (^_appearance)(BOOL, BOOL);
@@ -98,6 +98,7 @@ static char kReplica, kFrame;
     BOOL _visible;
     BOOL _active;
     BOOL _mayPlay;
+    BOOL _failed;
     BOOL _restoreFailed;
     BOOL _recoveredRestore;
 }
@@ -178,6 +179,8 @@ static CGSize videoDisplaySize(AVPlayerItem *item) {
 - (void)discardGraph {
     ++_generation;
     [_player removeObserver:self forKeyPath:@"currentItem" context:&kReplica];
+    [_looper removeObserver:self forKeyPath:@"status" context:&kStatus];
+    [_replica removeObserver:self forKeyPath:@"status" context:&kStatus];
     [_video removeObserver:self forKeyPath:@"readyForDisplay" context:&kFrame];
     [_player pause];
     [_looper disableLooping];
@@ -297,7 +300,17 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
     _player.preventsDisplaySleepDuringVideoPlayback = NO;
     _player.automaticallyWaitsToMinimizeStalling = NO;
     _looper = [AVPlayerLooper playerLooperWithPlayer:_player templateItem:[AVPlayerItem playerItemWithURL:_file]];
+    [_looper addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionInitial context:&kStatus];
     [_player addObserver:self forKeyPath:@"currentItem" options:NSKeyValueObservingOptionInitial context:&kReplica];
+}
+
+- (void)failGraph {
+    _failed = YES;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!_layer.contents && _video.opacity == 1) [self freeze];
+    [self discardGraph];
+    [CATransaction commit];
 }
 
 // A restored layer is *new and first attached after exact seek completion*.
@@ -315,11 +328,13 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
 - (void)replicaChanged {
     AVPlayerItem *item = _player.currentItem;
     if (item == _replica) return;
+    [_replica removeObserver:self forKeyPath:@"status" context:&kStatus];
     [_replica removeOutput:_output];
     ++_generation;
     _replica = item;
     _output = nil;
     if (!item) return;
+    [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionInitial context:&kStatus];
     _output = [[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:@{
         (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)
     }];
@@ -359,6 +374,9 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
         SGRHeaderClip *clip = weakSelf;
         id source = weakSource;
         if (!clip || !source) return;
+        if (context == &kStatus &&
+            ((source == clip->_looper && clip->_looper.status == AVPlayerLooperStatusFailed) ||
+             (source == clip->_replica && clip->_replica.status == AVPlayerItemStatusFailed))) [clip failGraph];
         if (context == &kReplica && source == clip->_player) [clip replicaChanged];
         if (context == &kFrame && source == clip->_video) [clip revealWhenReady];
     });
@@ -387,7 +405,7 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
     }
     // A hold needs a static frame, not a running clock. A saved frame
     // already provides it; otherwise prepare the first frame paused.
-    if (!_player && active && (_mayPlay || !_layer.contents)) [self startGraph];
+    if (!_failed && !_player && active && (_mayPlay || !_layer.contents)) [self startGraph];
     [self revealWhenReady];
     [self syncPlayback];
 }

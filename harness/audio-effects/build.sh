@@ -45,9 +45,15 @@ if [ "$1" = route ]; then
     FX=$SRC/Shared/AudioEffects
     OUT=${OUT:-build/route-check}
     mkdir -p "$(dirname "$OUT")"
+    GEN=$(mktemp -d)
+    trap 'rm -rf "$GEN"' EXIT
+    sed -n '/^float SGPlayerReverb(void) {/,/^static float snappedSpeed/{ /^static float snappedSpeed/!p; }' \
+        "$SRC/Shared/Player/SpeedPitchMenu.x" > "$GEN/Reverb.inc"
+    sed '/^%ctor/,$d' "$FX/TrackPresets.x" > "$GEN/TrackObserver.inc"
     xcrun clang -fobjc-arc -O0 -g -Wall -Werror -target $(uname -m)-apple-macos13.0 -I ../autoeq/shim -I "$SRC" -I "$FX" \
+        -I ../song-audio/stub -I "$GEN" "$SRC/Shared/Player/SpeedPitchSongs.m" \
         route.m "$FX"/AudioEffectsPresets.m "$FX"/AutoEq.m "$FX"/AudioEffectsSettings.m "$FX"/AudioEffectsFiles.m "$SRC"/Core/SGPrefs.m \
-        "$SRC"/Core/SGLocalize.m -framework Foundation "$SRC/Core/SGDataRoot.m" -o "$OUT"
+        "$SRC"/Core/SGLocalize.m -framework Foundation -framework AudioToolbox "$SRC/Core/SGDataRoot.m" -o "$OUT"
     echo "built $OUT"
     exit
 fi
@@ -55,8 +61,10 @@ VENDOR=../../vendor/audio
 ENGINE=../../tweak/Sources/Shared/AudioEffects
 SANITIZE=$1
 MAIN=main.m
+ENGINE_SOURCE=$ENGINE/SGDSPEngine.m
 if [ "$1" = regression ]; then
     MAIN=regression.m
+    ENGINE_SOURCE=
     SANITIZE=
 fi
 make -s -C "$VENDOR" PLATFORM=mac ${SANITIZE:+SANITIZE=$SANITIZE} -j8
@@ -64,7 +72,7 @@ OUT=${OUT:-build/audio-effects${SANITIZE:+-$SANITIZE}}
 mkdir -p "$(dirname "$OUT")"
 xcrun clang -fobjc-arc -O2 -g -Wall -Werror -target $(uname -m)-apple-macos13.0 ${SANITIZE:+-fsanitize=$SANITIZE -O1 -fno-omit-frame-pointer} \
     -I ../../tweak/Sources -isystem "$VENDOR/libbs2b" -isystem "$VENDOR/eel2-parser" -isystem "$VENDOR/wdl/eel2" \
-    "$MAIN" "$ENGINE"/SGDSPEngine.m "$ENGINE"/SGDSPFilters.m "$ENGINE"/SGDSPConvolver.m "$ENGINE"/SGDSPTone.m "$ENGINE"/SGDSPDynamics.m \
+    "$MAIN" ${ENGINE_SOURCE:+"$ENGINE_SOURCE"} "$ENGINE"/SGDSPFilters.m "$ENGINE"/SGDSPConvolver.m "$ENGINE"/SGDSPTone.m "$ENGINE"/SGDSPDynamics.m \
     "$ENGINE"/SGDSPAmbient.m \
     "$ENGINE"/SGDSPCrossfeed.m "$ENGINE"/SGDSPReverb.m "$ENGINE"/SGDSPLiveprog.m "$VENDOR/build/mac-$(uname -m)${SANITIZE:+-$SANITIZE}/libsgaudio.a" \
     -framework Foundation -framework AudioToolbox -framework Accelerate -o "$OUT"

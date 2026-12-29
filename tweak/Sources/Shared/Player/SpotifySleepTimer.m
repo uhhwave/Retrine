@@ -20,7 +20,6 @@
 #import "Core/SGFlagForce.h"
 #import "Core/SGLog.h"
 #import "Headers/SPTPlayer.h"
-#import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/EpisodeStep.h"
 #import "Shared/Player/SleepTimer.h"
@@ -193,7 +192,7 @@ static void schedule(SPTPlayerState *state, BOOL sampled) {
 }
 
 static void check(void) {
-    sample([(id<SPTPlayer>)SGKaraokePlayer() state]);
+    sample(SGPlayerState());
 }
 
 static void sample(SPTPlayerState *state) {
@@ -232,11 +231,11 @@ static void sample(SPTPlayerState *state) {
 }
 
 void SGSpotifySleepOutputChanged(void) {
-    if (sg_following.type == kEndOfTrack) schedule([(id<SPTPlayer>)SGKaraokePlayer() state], NO);
+    if (sg_following.type == kEndOfTrack) schedule(SGPlayerState(), NO);
 }
 
 void SGSpotifySleepGainReleased(void) {
-    SPTPlayerState *state = [(id<SPTPlayer>)SGKaraokePlayer() state];
+    SPTPlayerState *state = SGPlayerState();
     if (!state) return;
     [sg_check invalidate];
     sample(state);
@@ -263,7 +262,7 @@ __attribute__((constructor)) static void sg_watchSpotifySleepTimer(void) {
                              UIApplicationSignificantTimeChangeNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (sg_grid) schedule([(id<SPTPlayer>)SGKaraokePlayer() state], NO);
+                if (sg_grid) schedule(SGPlayerState(), NO);
             });
         }];
     }

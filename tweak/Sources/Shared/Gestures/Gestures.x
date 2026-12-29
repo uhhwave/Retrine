@@ -43,7 +43,8 @@ static dispatch_block_t commandFor(SGGestureAction action) {
         switch (action) {
             case SGGestureSeekBack:
             case SGGestureSeekForward: {
-                if (!matches(core, @selector(seekTo:), "v", @[@"d"]) || !matches(state, @selector(isPaused), @encode(BOOL), @[])
+                // SPTEsperantoPlayer returns a pending result (@24@0:8d16 on 9.2.6 and 9.2.10) even though we discard it.
+                if (!matches(core, @selector(seekTo:), "@", @[@"d"]) || !matches(state, @selector(isPaused), @encode(BOOL), @[])
                     || !matches(state, @selector(duration), "d", @[])) return nil;
                 BOOL paused = state.isPaused;
                 if (!matches(state, paused ? @selector(positionAsOfTimestamp) : @selector(position), "d", @[])) return nil;

@@ -106,6 +106,7 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(UIWindow *window);
 // been styled or while it is out of a window (NowPlayingBar.x). The bar keeps its geometry while
 // Spotify hides it for the player's open and close.
 CGRect SGRNowPlayingCardFrameIn(UIView *host, CGFloat *radius);
+CGRect SGRNowPlayingBarFrameIn(UIView *host);
 UIView *SGRNowPlayingCardSource(UIView **glass);
 #define SGRRadioBarDidChange @"SGRRadioBarDidChange"
 UIView *SGRNowPlayingRadioMini(void);
@@ -124,5 +125,6 @@ CGRect SGRNowPlayingArtworkFrameIn(UIView *host, CGFloat *radius);
 // Lays the bar out again at once, into the minimized tab bar's slot or back above the bar
 // (Navbar.h's SGRTabBarInlineSlot); TabBar.x calls it inside its own animation.
 void SGRNowPlayingBarFollowTabBar(void);
+void SGRNowPlayingBarSliderLaidOut(UISlider *slider);
 CGFloat SGRNowPlayingInlineHeight(UIWindow *window);
 CGFloat SGRNowPlayingCompactHeight(UIWindow *window, CGFloat available);

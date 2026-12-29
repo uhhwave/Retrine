@@ -470,6 +470,14 @@ BOOL SGJailbroken(void) {
     return jailbroken;
 }
 
+void SGIfJailbroken(void (^then)(void)) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            if (SGJailbroken()) dispatch_async(dispatch_get_main_queue(), then);
+        });
+    });
+}
+
 BOOL SGHookFunctionInline(SGInlineHook *hook) {
     if (!SGJailbroken()) return NO;
     static dispatch_once_t once;

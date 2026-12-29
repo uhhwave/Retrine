@@ -23,10 +23,12 @@ static void takeConnectImage(UIImageView *drawn) {
     }
     setConnectInk(drawn, connectUsesTint(image) ? drawn.tintColor : token ?: SGRPlayerImageInk(image) ?: SGRPrimary());
     dispatch_async(dispatch_get_main_queue(), ^{ updateRemote(); });
-    if (!clear || !CGSizeEqualToSize(clear.size, image.size) || clear.scale != image.scale) {
+    if (!clear || !CGSizeEqualToSize(clear.size, image.size) || clear.scale != image.scale
+        || !UIEdgeInsetsEqualToEdgeInsets(clear.alignmentRectInsets, image.alignmentRectInsets)) {
         UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
         format.scale = image.scale;
         clear = [[[UIGraphicsImageRenderer alloc] initWithSize:image.size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {}];
+        clear = [clear imageWithAlignmentRectInsets:image.alignmentRectInsets];
         objc_setAssociatedObject(drawn, &kClearKey, clear, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     drawn.image = clear;

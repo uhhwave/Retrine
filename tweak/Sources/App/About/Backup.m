@@ -15,8 +15,10 @@
 #import "Shared/AppBackground/SGParticles.h"
 #import "Shared/AudioEffects/AudioEffects.h"
 #import "Shared/AudioEffects/AudioEffectsPresets.h"
+#import "Shared/Sing/SGStageLayout.h"
 #import "Shared/CustomVideo/CustomVideo.h"
 #import "Shared/AutoMix/AutoMix.h"
+#import "Shared/PlanLabel/PlanLabel.h"
 #import "Shared/SponsorBlock/SponsorBlock.h"
 #import "Shared/SponsorBlock/SGSponsorBlockContribute.h"
 #import "Shared/ShaderPort/SGShaderPort.h"
@@ -85,7 +87,15 @@
 #import "Shared/Player/SpeedPitchSongs.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 
+static BOOL stagePresetKey(NSString *key) {
+    if (![key hasPrefix:@"retrine.sing.stage.preset."]) return NO;
+    for (NSInteger slot = 0; slot < kSGStageUserPresetCount; ++slot) if ([key isEqual:SGStagePresetKey(slot)]) return YES;
+    return NO;
+}
+
 static BOOL isRetrineSetting(NSString *key) {
+    if ([key hasPrefix:@"retrine.sing.stage."])
+        return [key isEqual:SGKeyStageSeat] || SGStageLayoutRanges()[key] || stagePresetKey(key);
     return [key isEqual:SGRKeyFollowingHideNonReleases] || [key isEqual:SGRKeyFollowingHiddenReleases] ||
         [key isEqual:SGKeyArtistAIBadge] || [key isEqual:SGKeyArtistAIOverrides];
 }
@@ -109,11 +119,12 @@ static BOOL isSetting(NSString *key) {
         [key isEqual:@"spotifyglass.wireguard"] || [key isEqual:SGKeyRedesignUntested] || [key isEqual:SGKeyRedesignStarting] ||
         ([key hasPrefix:@"spotifyglass.dsp."] && [key hasSuffix:@".file"])) return NO;
     for (NSString *local in @[@"spotifyglass.adblock.counts", @"spotifyglass.privacy.counts", @"spotifyglass.update.",
+                              @"spotifyglass.webRemote.", @"spotifyglass.musicRecognition.",
                               @"spotifyglass.signing.", @"spotifyglass.onboarding.", @"spotifyglass.navbar.stock",
                               @"spotifyglass.redesign.navbar.stock", SGKeyAutoMixSaved, @"spotifyglass.automix.pairs",
                               @"spotifyglass.lossless.savedQuality", @"spotifyglass.liveActivity.startedAt",
                               @"spotifyglass.font.file", @"spotifyglass.font.name", @"spotifyglass.font.retired", @"spotifyglass.localFiles.",
-                              @"spotifyglass.localfiles.imported", SGKeyDSPUserPresets, SGKeyDSPOutputs]) {
+                              @"spotifyglass.localfiles.imported", SGKeyDSPUserPresets, SGKeyDSPOutputs, SGKeyDSPTrackBaseline]) {
         if ([key hasPrefix:local]) return NO;
     }
     return YES;
@@ -137,13 +148,13 @@ static UIAlertController *settingsAlert(NSString *title, NSString *message, UIAl
     return alert;
 }
 
-static BOOL importable(NSString *key, id value, NSDictionary *registered);
+static BOOL importable(NSString *key, id value, NSDictionary *registered, NSDictionary *catalog);
 
 // Resolve the source's pending migration before crossing installs. Rollback state stays local.
 static NSDictionary *coverChoices(NSDictionary *source) {
     id clips = source[SGKeyMotionSources], photo = source[SGRKeyArtistApplePhoto];
     if (!source[SGKeyArtistPhotoSources] && (clips || photo) &&
-        (!clips || importable(SGKeyMotionSources, clips, nil)) && (!photo || [photo isKindOfClass:NSNumber.class])) {
+        (!clips || importable(SGKeyMotionSources, clips, nil, nil)) && (!photo || [photo isKindOfClass:NSNumber.class])) {
         NSMutableDictionary *choices = [source mutableCopy];
         [choices addEntriesFromDictionary:SGArtistLegacyChoices(clips, [photo boolValue])];
         source = choices;
@@ -157,33 +168,49 @@ static NSDictionary *coverChoices(NSDictionary *source) {
 }
 
 static NSDictionary *exportSettings(NSDictionary *stored) {
+    NSDictionary *track = stored[SGKeyDSPTrackBaseline];
+    if ([track isKindOfClass:NSDictionary.class] && [track[@"values"] isKindOfClass:NSDictionary.class] &&
+        ([track[@"pending"] boolValue] || [SGDSPValuesDigest(stored) isEqual:track[@"applied"]])) {
+        NSMutableDictionary *base = [stored mutableCopy];
+        for (NSString *key in stored) if ([key hasPrefix:@"spotifyglass.dsp."]) [base removeObjectForKey:key];
+        [base addEntriesFromDictionary:track[@"values"]];
+        stored = base;
+    }
     NSDictionary *registered = [NSUserDefaults.standardUserDefaults volatileDomainForName:NSRegistrationDomain];
     NSMutableDictionary *settings = [NSMutableDictionary dictionary];
     [coverChoices(stored) enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
         if ([key isEqual:SGKeyDSPUserPresets]) settings[key] = SGDSPBackupPresets(value, NO);
-        else if (importable(key, value, registered) && [NSJSONSerialization isValidJSONObject:@[value]]) settings[key] = value;
+        else if (importable(key, value, registered, nil) && [NSJSONSerialization isValidJSONObject:@[value]]) settings[key] = value;
     }];
     return settings;
 }
 
-void SGExportSettings(void) {
+static const NSUInteger kSettingsLimitBytes = 5 * 1024 * 1024;
+
+static void shareSettings(NSDictionary *settings) {
     NSDictionary *file = @{
         @"mod": @(SG_VERSION),
         @"spotify": [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"unknown",
-        @"settings": exportSettings(storedDefaults()),
+        @"settings": settings,
     };
     NSError *error = nil;
-    NSData *data = [NSJSONSerialization dataWithJSONObject:file options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys error:&error];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:file options:NSJSONWritingSortedKeys error:&error];
     NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"spotifyglass-settings.json"]];
     UIViewController *top = SGTopController();
-    if (!data || ![data writeToURL:url options:NSDataWritingAtomic error:&error]) {
-        [top presentViewController:settingsAlert(SGL(@"settings.mod.export_settings.title", @"Export settings"), error.localizedDescription, nil, nil) animated:YES completion:nil];
+    BOOL oversized = data.length > kSettingsLimitBytes;
+    if (oversized || !data || ![data writeToURL:url options:NSDataWritingAtomic error:&error]) {
+        NSString *message = oversized ? SGL(@"settings.mod.backup.too_large", @"The backup exceeds the 5 MiB import limit.") : error.localizedDescription;
+        [top presentViewController:settingsAlert(SGL(@"settings.mod.export_settings.title", @"Export settings"), message, nil, nil) animated:YES completion:nil];
         return;
     }
     UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
     sheet.popoverPresentationController.sourceView = top.view;
     SGPresentDark(sheet);
     [top presentViewController:sheet animated:YES completion:nil];
+}
+
+void SGExportSettings(void) {
+    shareSettings(exportSettings(storedDefaults()));
 }
 
 static NSMutableString *diagnosticMetadata(void) {
@@ -297,7 +324,7 @@ void SGShareDiagnostics(UIViewController *presenter) {
         UIViewController *owner = weakPresenter;
         if (!SGDiagnosticsCanPresentFrom(owner)) return;
         if (error) {
-            [owner presentViewController:settingsAlert(SGL(@"settings.mod.share_diagnostics.title", @"Share diagnostics"), error.localizedDescription, nil, nil) animated:YES completion:nil];
+            [owner presentViewController:settingsAlert(SGL(@"settings.mod.share_diagnostics.alert.title", @"Share Diagnostics"), error.localizedDescription, nil, nil) animated:YES completion:nil];
             return;
         }
         UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
@@ -363,7 +390,7 @@ static Class settingClass(NSString *key, NSDictionary *registered) {
             "lyrics.askMode lyrics.besideEevee lyrics.bingTranslate lyrics.culturalNotes lyrics.googleTranslate lyrics.offline lyrics.pip lyrics.pip.alignment lyrics.pip.info "
             "lyrics.pip.layout lyrics.pip.verticalPosition lyrics.pronunciationNotation lyrics.translateEverySong lyrics.translateOnDevice lyrics.translateTitles lyricsAllTracks lyricsCard lyricsCredit "
             "lyricsDelay lyricsFillWords lyricsFurigana lyricsJapaneseKana lyricsMeanings lyricsMusixmatchOnNetEase lyricsPreferWordTiming lyricsPronunciationHangul lyricsRomanised lyricsSimulateWords lyricsTranslationLanguage "
-            "motion.lowdata navbar planLabel.backgroundColor planLabel.color planLabel.mode player player.audioQuality playerBackdrop playlistBackdrop redesign redesign.accent redesign.accent.auto redesign.accent.custom redesign.accentPlay "
+            "motion.lowdata navbar planLabel.backgroundColor planLabel.color planLabel.disableTap planLabel.mode player player.audioQuality playerBackdrop playlistBackdrop redesign redesign.accent redesign.accent.auto redesign.accent.custom redesign.accentPlay "
             "redesign.album.adaptiveCover redesign.album.artistPicture redesign.album.compactMetadata redesign.album.countdown redesign.album.genre "
             "redesign.album.disc redesign.album.fullCover redesign.album.motion redesign.album.notesPlace redesign.album.playCounts "
             "redesign.album.playCounts.place redesign.album.playCounts.source redesign.album.trackNumbers redesign.artist.adaptivePhoto redesign.artist.applePhoto "
@@ -384,14 +411,13 @@ static Class settingClass(NSString *key, NSDictionary *registered) {
             "redesign.playingTrackInPageColour redesign.playlist.coverViewer redesign.playlist.glassAddButtons redesign.playlist.glassChips redesign.playlist.motion redesign.playlist.creatorLine "
             "redesign.playlist.creatorPicture redesign.playlist.description redesign.playlist.menuSortMix redesign.savedMark "
             "redesign.search.completion redesign.search.glassCards redesign.search.topCard showCacheLimit simplifyTitles "
-            "sing sing.button sing.ignoreHeat sing.ignoreMemory sing.prepareAhead sing.runsOn sing.spatial sleepTimer.fade songMenu.album speed.pitchFollows speed.remember sponsorblock.enabled sponsorblock.haptics "
+            "sing sing.button sing.ignoreHeat sing.ignoreMemory sing.prepareAhead sing.runsOn sleepTimer.fade songMenu.album speed.pitchFollows speed.remember sponsorblock.enabled sponsorblock.haptics "
             "sponsorblock.minDuration sponsorblock.overlay sponsorblock.respectManualSeek stats.recap.announce stats.record stock visualizer.ignoreHeat visualizer.shuffle "
             "trimSilence dsp.ambient dsp.ambient.sound dsp.ambient.level "
             "dsp dsp.bass dsp.bass.gain dsp.compander dsp.compander.time dsp.convolver dsp.convolver.mode dsp.crossfeed dsp.crossfeed.mode dsp.ddc dsp.eq dsp.geq dsp.limiterRelease "
             "dsp.limiterThreshold dsp.liveprog dsp.postGain dsp.reverb dsp.reverb.amount dsp.reverb.preset dsp.tube dsp.tube.drive dsp.wide dsp.wide.level "
-            "headgestures.nodaction headgestures.shakeaction sing.model sing.level sing.spatial.distance sing.spatial.room sing.spatial.front sing.spatial.width lyrics.ai.timeout "
-            "sing.drums sing.bass sing.other sing.part sing.keepBacking sing.restInBreaks sing.stage.head sing.stage.venue sing.stage.voice.angle "
-            "sing.stage.drums.angle sing.stage.drums.distance sing.stage.bass.angle sing.stage.bass.distance sing.stage.other.angle sing.stage.other.distance sing.stage.band.angle sing.stage.band.distance "
+            "headgestures.nodaction headgestures.shakeaction sing.model sing.level lyrics.ai.timeout "
+            "sing.drums sing.bass sing.other sing.part sing.keepBacking sing.restInBreaks "
             "localfiles.suggest lyrics.pixie.enabled lyrics.pixie.paused player.keepPausedOnSkip redesign.animatedCoversEverywhere redesign.explicitBadgeStyle "
             "redesign.home.playingColor redesign.library.playingColor redesign.lyrics.keepMic redesign.lyrics.behindMic redesign.lyrics.progressiveBacking redesign.lyrics.tapHighlight "
             "redesign.lyricsSize.fullScreen redesign.lyricsSize.player redesign.menuIcons redesign.navbar.minimize.expandOnScrollUp redesign.nowPlayingBar.artists "
@@ -454,8 +480,19 @@ static BOOL validParticleRange(id value, SGParticleRange range) {
     return isfinite(n) && n >= range.minimum && n <= range.maximum && n == floor(n);
 }
 
-static BOOL importable(NSString *key, id value, NSDictionary *registered) {
+static BOOL importable(NSString *key, id value, NSDictionary *registered, NSDictionary *catalog) {
     if (!isSetting(key)) return NO;
+    if ([key hasPrefix:@"retrine.sing.stage."] || [key hasPrefix:@"spotifyglass.sing.stage."] || [key hasPrefix:SGKeyStage]) {
+        if ([key isEqual:SGKeyStage] || [key isEqual:SGKeyStageHead] || [key isEqual:SGKeyStageBands])
+            return [value isEqual:@0] || [value isEqual:@1];
+        if ([key isEqual:SGKeyStageSeat]) return SGStageValidNumber(value, 0, SGStageSeatCount - 1, YES);
+        if ([key isEqual:SGKeyStageFront]) return SGStageValidNumber(value, 5, 60, NO);
+        if (stagePresetKey(key)) return SGStageValidPreset(value);
+        return SGStageValidField(key, value);
+    }
+    if ([key isEqual:SGKeyDSPAutoSwitch]) return [value isEqual:@YES] || [value isEqual:@NO];
+    if ([key isEqual:SGKeyDSPTrackPresets] || [key isEqual:SGKeyDSPGenrePresets])
+        return SGDSPValidPresetMap(value, [key isEqual:SGKeyDSPTrackPresets], catalog);
     if ([key hasPrefix:SGAccentWashKeyPrefix]) {
         NSString *rgb = [key substringFromIndex:SGAccentWashKeyPrefix.length];
         return rgb.length == 6 && [rgb rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789ABCDEF"].invertedSet].location == NSNotFound &&
@@ -607,7 +644,7 @@ static BOOL importable(NSString *key, id value, NSDictionary *registered) {
     }
     if ([key isEqual:SGRKeyLyricsBackground]) return SGBackgroundValidNumber(value, SGRLyricsBackgroundColours);
     if ([key isEqual:SGRKeyLook]) return SGBackgroundValidNumber(value, SGRLookBubbles);
-    if ([key isEqual:SGRKeyPlayerStyle]) return SGBackgroundValidNumber(value, SGRPlayerStyleWater);
+    if ([key isEqual:SGRKeyPlayerStyle]) return SGBackgroundValidNumber(value, SGRPlayerStyleMedia11);
     if ([key isEqual:SGKeyLockScreenLyricsStyle]) return SGBackgroundValidNumber(value, SGLyricsClipChat);
     if ([key isEqual:SGKeyAppBackgroundMode]) return SGBackgroundValidNumber(value, SGBackgroundArtwork);
     if ([key isEqual:SGKeyAppBackgroundRGB]) return SGBackgroundValidNumber(value, 0xFFFFFF);
@@ -625,7 +662,7 @@ static BOOL importable(NSString *key, id value, NSDictionary *registered) {
         return CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID() &&
             limit >= 0 && limit <= SGPopularExpanded && limit == floor(limit);
     }
-    if (streamSwitch(key) || [key isEqual:SGKeyVitrineDJSuggestions] ||
+    if (streamSwitch(key) || [key isEqual:SGKeyVitrineDJSuggestions] || [key isEqual:SGKeyPlanLabelDisableTap] ||
         [key isEqual:SGKeyArtistSearchPinned] || [key isEqual:SGKeyLikedPullSearch] || [key isEqual:SGKeyAlbumPullSearch] ||
         [key isEqual:SGKeyAlbumSearchButton] ||
         [key isEqual:SGKeyAlbumDownloadMenu] ||
@@ -759,7 +796,7 @@ static NSDictionary *fromSpotiExport(NSDictionary *settings) {
 
 // Older files without per-item customizations should not erase them.
 static BOOL keptWhenMissing(NSString *key) {
-    if ([key isEqual:SGRKeyArtistReleaseOverrides]) return YES;
+    if ([key isEqual:SGRKeyArtistReleaseOverrides] || stagePresetKey(key)) return YES;
     return [key isEqual:SGKeyArtworkDesigns] || [key isEqual:SGKeyLyricsPins] ||
         [key isEqual:SGKeyLyricsAlsongPins] || [key isEqual:SGKeySpeedPitchSongs];
 }
@@ -772,7 +809,7 @@ static BOOL validPinSnapshot(NSDictionary *settings, NSDictionary *stored, NSDic
     if (![lrc isKindOfClass:NSDictionary.class] || ![alsong isKindOfClass:NSDictionary.class] ||
         lrc.count + alsong.count > maximumPins) return NO;
     for (NSString *track in lrc) if (alsong[track]) return NO;
-    return importable(SGKeyLyricsPins, lrc, registered) && importable(SGKeyLyricsAlsongPins, alsong, registered);
+    return importable(SGKeyLyricsPins, lrc, registered, nil) && importable(SGKeyLyricsAlsongPins, alsong, registered, nil);
 }
 
 static NSError *importSettings(NSDictionary *settings, NSUserDefaults *store, NSDictionary *stored) {
@@ -783,6 +820,10 @@ static NSError *importSettings(NSDictionary *settings, NSUserDefaults *store, NS
         NSError *error = nil;
         if (!SGArtworkRestore(designs, &error)) return error;
     }
+    if (store == NSUserDefaults.standardUserDefaults && stored[SGKeyDSPTrackBaseline]) {
+        SGDSPLeaveTrackPreset();
+        stored = storedDefaults();
+    }
     BOOL pinsFit = validPinSnapshot(settings, stored, registered);
     NSArray *covers = @[SGRKeyAlbumFullCover, SGRKeyPlaylistFullCover];
     BOOL coversFit = YES;
@@ -792,23 +833,24 @@ static NSError *importSettings(NSDictionary *settings, NSUserDefaults *store, NS
         [store setBool:YES forKey:SGRKeyFullCoverMigrated];
     for (NSString *key in stored)
         if (!settings[key] && !keptWhenMissing(key) && (coversFit || ![covers containsObject:key]) &&
-            importable(key, stored[key], registered)) [store removeObjectForKey:key];
+            importable(key, stored[key], registered, nil)) [store removeObjectForKey:key];
     NSUInteger skipped = 0;
+    NSDictionary *existing = stored[SGKeyDSPUserPresets];
+    NSDictionary *catalog = [existing isKindOfClass:NSDictionary.class] ? existing : @{};
+    if (settings[SGKeyDSPUserPresets]) {
+        NSDictionary *presets = SGDSPBackupPresets(settings[SGKeyDSPUserPresets], YES);
+        if (presets.count) {
+            NSMutableDictionary *merged = [catalog mutableCopy];
+            [merged addEntriesFromDictionary:presets];
+            catalog = merged;
+            [store setObject:catalog forKey:SGKeyDSPUserPresets];
+        } else skipped++;
+    }
     for (NSString *key in settings) {
-        if ([key isEqual:SGKeyArtworkDesigns]) continue;
+        if ([key isEqual:SGKeyArtworkDesigns] || [key isEqual:SGKeyDSPUserPresets]) continue;
         id value = settings[key];
-        if ([key isEqual:SGKeyDSPUserPresets]) {
-            NSDictionary *presets = SGDSPBackupPresets(value, YES);
-            if (presets.count) {
-                id existing = stored[key];
-                NSMutableDictionary *merged = [existing isKindOfClass:NSDictionary.class] ? [existing mutableCopy] : [NSMutableDictionary dictionary];
-                [merged addEntriesFromDictionary:presets];
-                [store setObject:merged forKey:key];
-            } else skipped++;
-            continue;
-        }
         BOOL fits = [key isEqual:SGKeyLyricsPins] || [key isEqual:SGKeyLyricsAlsongPins] ? pinsFit :
-            (coversFit || ![covers containsObject:key]) && importable(key, value, registered);
+            (coversFit || ![covers containsObject:key]) && importable(key, value, registered, catalog);
         if (fits) [store setObject:value forKey:key];
         else skipped++;
     }
@@ -818,6 +860,7 @@ static NSError *importSettings(NSDictionary *settings, NSUserDefaults *store, NS
         if ([store boolForKey:SGKeyAutoMix]) [store setBool:YES forKey:SGKeyAutoMixImported];
         else [store removeObjectForKey:SGKeyAutoMixImported];
         SGReloadTrackColors();
+        SGDSPReloadTrackPresets();
     }
     SGLog(@"import: set %lu keys, skipped %lu", (unsigned long)(settings.count - skipped), (unsigned long)skipped);
     return nil;
@@ -831,8 +874,6 @@ static NSError *importSettings(NSDictionary *settings, NSUserDefaults *store, NS
 - (void)finish;
 @end
 
-static const NSUInteger kSettingsImportLimitBytes = 5 * 1024 * 1024;
-
 static BOOL settingsPresentationAttached(UIViewController *owner, UIViewController *modal) {
     if (modal.presentingViewController) return YES;
     for (UIViewController *page = owner; page; page = page.parentViewController) {
@@ -845,18 +886,18 @@ static BOOL settingsPresentationAttached(UIViewController *owner, UIViewControll
 // so a file that grows after the size check cannot make the import allocate without a limit.
 static NSDictionary *readSettingsFile(NSURL *url) {
     NSNumber *size = nil;
-    if (![url getResourceValue:&size forKey:NSURLFileSizeKey error:nil] || size.unsignedLongLongValue > kSettingsImportLimitBytes) return nil;
+    if (![url getResourceValue:&size forKey:NSURLFileSizeKey error:nil] || size.unsignedLongLongValue > kSettingsLimitBytes) return nil;
     NSInputStream *stream = [NSInputStream inputStreamWithURL:url];
     [stream open];
     NSMutableData *data = [NSMutableData data];
     uint8_t buffer[16384];
     NSInteger count = 0;
-    while (data.length <= kSettingsImportLimitBytes
-           && (count = [stream read:buffer maxLength:MIN(sizeof(buffer), kSettingsImportLimitBytes + 1 - data.length)]) > 0) {
+    while (data.length <= kSettingsLimitBytes
+           && (count = [stream read:buffer maxLength:MIN(sizeof(buffer), kSettingsLimitBytes + 1 - data.length)]) > 0) {
         [data appendBytes:buffer length:(NSUInteger)count];
     }
     [stream close];
-    if (count < 0 || data.length > kSettingsImportLimitBytes) return nil;
+    if (count < 0 || data.length > kSettingsLimitBytes) return nil;
     id file = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     return [file isKindOfClass:NSDictionary.class] && [file[@"settings"] isKindOfClass:NSDictionary.class] ? file : nil;
 }
@@ -885,9 +926,9 @@ static NSDictionary *readSettingsFile(NSURL *url) {
     UIAlertAction *confirm = nil;
     if (file) {
         NSString *mod = [file[@"mod"] isKindOfClass:NSString.class] ? file[@"mod"] : @"unknown";
-        title = SGL(@"settings.mod.backup.import_confirm.alert.title", @"Import settings?");
+        title = SGL(@"settings.mod.backup.import_confirm.alert.title", @"Import Settings?");
         message = [NSString stringWithFormat:SGL(@"settings.mod.backup.import_confirm.alert.message", @"Your settings are replaced by the file's, exported from version %@. Anything it does not have goes back to its default, except audio presets: the file's are added, replacing any of the same name, and yours stay. Spotify restarts."), mod];
-        confirm = [UIAlertAction actionWithTitle:SGL(@"settings.mod.backup.action.import_and_restart", @"Import and restart") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        confirm = [UIAlertAction actionWithTitle:SGL(@"settings.mod.backup.action.import_and_restart", @"Import and Restart") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
             if (![self.alert.actions containsObject:action]) return;
             [self finish];
             NSError *error = importSettings(file[@"settings"], NSUserDefaults.standardUserDefaults, storedDefaults());
@@ -899,7 +940,7 @@ static NSDictionary *readSettingsFile(NSURL *url) {
             SGRestartSpotify();
         }];
     } else {
-        title = SGL(@"settings.mod.backup.invalid_file.alert.title", @"Not a settings file");
+        title = SGL(@"settings.mod.backup.invalid_file.alert.title", @"Not a Settings File");
         message = SGL(@"settings.mod.backup.invalid_file.alert.message", @"Pick a file made by Export settings.");
     }
     UIAlertController *alert = settingsAlert(title, message, confirm, ^(UIAlertAction *action) {

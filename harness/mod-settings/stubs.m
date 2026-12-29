@@ -22,6 +22,20 @@
 #import "Shared/Navigation/StartPage.h"
 #import "Shared/AnimatedArtwork/SGArtistLogos.h"
 #import "../shared/no-profile-storage.h"
+#import "../shared/no-music-spectrum.h"
+#import "Redesigned/Kit/SGRPlayingColour.h"
+#import "Redesigned/Theme/AppLook.h"
+#import "Shared/AppBackground/SGAppBackgroundStore.h"
+SGRLook *SGRLookNow(void) { return nil; }
+BOOL SGRHomeLook(void) { return YES; }
+NSNotificationName const SGAppBackgroundChanged = @"fixture.background";
+SGBackgroundMode SGBackgroundEffectiveMode(void) { return SGBackgroundDefault; }
+NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"fixture.visibility";
+BOOL SGRPlayerIsVisible(void) { return NO; }
+BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
+@implementation SGRPalette (PlayingColour)
++ (UIColor *)playingColour { return UIColor.blueColor; }
+@end
 UIViewController *SGRArtworkManager(void) { return nil; }
 UIViewController *SGRFolderCoverManager(void) { return nil; }
 NSString *SGArtworkCount(void) { return @"0"; }
@@ -132,6 +146,13 @@ BOOL SGDeepLForgetKey(void) { return YES; }
 BOOL SGSpicyLyricsForgetKey(void) { return YES; }
 BOOL SGDeezerForgetKey(void) { return YES; }
 BOOL SGSponsorBlockForgetUserIDs(void) { return YES; }
+#if !SG_MUSIC_RECOGNITION_TEST
+BOOL SGMusicForgetToken(void) { return YES; }
+SGModPage *SGMusicRecognitionPage(void) { return [[SGModPage alloc] initWithTitle:@"Music Recognition" intro:nil sections:@[] footer:nil]; }
+#endif
+void SGWebRemoteApply(void) {}
+NSString *SGWebRemoteURL(void) { return nil; }
+int SGWebRemoteError(void) { return 0; }
 void SGLyricsTranslationServiceSettingsChanged(void) {}
 NSString *SGKaraokePlayingTrack(void) { return nil; }
 NSNotificationName const SGLyricsDidReloadNotification = @"harness.lyrics.reload";
@@ -239,3 +260,7 @@ SGModRow *SGLyricsRomanisedRow(void) { return SGOptionRow(@"Romanized lyrics", n
 SGModRow *SGMotionSourcesRow(void) { return SGStatRow(@"Sources", ^NSString *{ return @"Canvas, Apple Music"; }); }
 // The lock screen's background rows (LyricsBackgroundSettings.m), empty here.
 NSArray<SGModRow *> *SGLyricsBackgroundRows(NSString *prefix) { return @[]; }
+// TabBarUIKit.x, Apple's tab bar as an option: off here.
+BOOL SGRSystemTabBarAvailable(void) { return NO; }
+void SGRUIKitTabBarMinimizeChanged(void) {}
+BOOL SGRUIKitTabBarOn(void) { return NO; }

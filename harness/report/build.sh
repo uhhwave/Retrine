@@ -12,7 +12,7 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -O1 -Wall -Wextra -Werror \
     -Wno-unused-parameter -Wno-deprecated-declarations -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -DSG_VERSION=\"test\" \
-    "$HERE/../catalyst-start.c" "$HERE/check.m" "$SRC/App/About/SGBugTrimPage.m" \
+    "$HERE/../catalyst-start.c" "$HERE/check.m" \
     -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
     -framework ReplayKit -framework AVFoundation -framework CoreMedia -framework CoreVideo \
     -o "$APP/Contents/MacOS/Report"

@@ -17,11 +17,12 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK
     "$HERE/lifecycle.m" "$HERE/native-menu.m" "$HERE/redesign-menu.m" "$HERE/../no-restart.m" \
     "$SRC/Diagnostics/SGPlayerLayout.m" "$SRC/Core/SGDataRoot.m" \
     "$SRC/Shared/Player/SpeedPitchSongs.m" "$SRC/Shared/Player/PlayerVoice.m" "$HERE/../shared/player-panel-disabled.m" \
+    "$SRC/Shared/Player/PanelParts.m" \
     "$SRC/Shared/AudioEffects/AudioEffectsSettings.m" \
     "$HERE/settings.m" "$SRC/Shared/LyricsPiP/LyricsPiPSettings.m" \
     "$SRC/Shared/LyricsBackground/LyricsBackgroundSettings.m" \
     "$SRC/Shared/LyricsBackground/LyricsBackground.m" \
-    "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/AdBlock/Protobuf.m" "$SRC/Core/SGViewTree.m" "$HERE/../page-style-with-presenter-stubs.m" \
+    "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/AdBlock/Protobuf.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGBackdropLuma.m" "$HERE/../page-style-with-presenter-stubs.m" \
     -framework UIKit -framework Foundation -framework CoreText -framework ImageIO -framework CoreGraphics -framework Accelerate \
     -framework AVKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework QuartzCore \
-    -o "$OUT/lyrics-pip"
+    -Wl,-dead_strip -o "$OUT/lyrics-pip"

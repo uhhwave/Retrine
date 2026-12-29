@@ -174,7 +174,7 @@ NSArray<SGModSection *> *SGRSearchSections(void) {
                         SGL(@"settings.search_tab.result_color.subtitle", @"Tint the results page with the first result's artwork"),
                         SGRKeySearchResultColor),
             SGSwitchRow(SGL(@"settings.search_tab.top_card.title", @"Top result card"),
-                        SGL(@"settings.search_tab.top_card.subtitle", @"The first search result stands out as a card"),
+                        SGL(@"settings.search_tab.top_card.subtitle", @"The first search result is shown large, with a Play button"),
                         SGRKeySearchTopCard),
             suggestions,
             SGAppliesAtOnce(SGShownRow(SGL(@"settings.search_tab.hide.recents.title", @"Recent searches"),

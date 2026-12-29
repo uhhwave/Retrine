@@ -23,6 +23,8 @@ static UIImage *glyphOf(SGRSingButton *mic) { return glyphButton(mic).configurat
 static CAShapeLayer *ringOf(SGRSingButton *mic) { return [mic valueForKey:@"ring"]; }
 static BOOL starting(SGRSingButton *mic) { return [mic valueForKey:@"activation"] != nil; }
 static BOOL expanded(SGRSingButton *mic) { return [[mic valueForKey:@"expanded"] boolValue]; }
+static BOOL holding(SGRSingButton *mic) { return [[mic valueForKey:@"holding"] boolValue]; }
+static BOOL hasCollapseTimer(SGRSingButton *mic) { return [mic valueForKey:@"collapseTimer"] != nil; }
 static UIView *glassOf(SGRSingButton *mic) { return mic.subviews.firstObject; }
 static UIView *trackOf(SGRSingButton *mic) { return [mic valueForKey:@"track"]; }
 static UIView *fillOf(SGRSingButton *mic) { return [mic valueForKey:@"fill"]; }
@@ -359,23 +361,39 @@ static void checkPill(SGRSingButton *mic) {
     SGSetSingLevel(0);
     HARNESS_AWAIT(fillOf(mic).frame.size.height == 0);
     SGHarnessTouchUp(touch, CGPointMake(from.x, from.y + 80));
-    HARNESS_CHECK(!expanded(mic) && glassOf(mic).bounds.size.height == side && trackOf(mic).alpha == 0);
+    // Auto-collapse: after finger lift, holding is NO, pill stays expanded with an active collapse timer.
+    HARNESS_CHECK(expanded(mic) && !holding(mic) && hasCollapseTimer(mic));
+    // While expanded, touches along the upper pill track are admitted and tapping adjusts the level.
+    CGPoint upperTrack = [mic convertPoint:CGPointMake(side / 2, -kPill * 0.6) toView:nil];
+    HARNESS_CHECK([[window hitTest:upperTrack withEvent:nil] isDescendantOfView:mic]);
+    SGHarnessTap(window, upperTrack);
+    HARNESS_AWAIT(SGSingLevel() > 1.0f);
+    HARNESS_CHECK(expanded(mic) && hasCollapseTimer(mic) && !near(SGSingLevel(), 1.0f));
+    // Wait for auto-collapse deadline (~2.4s).
+    HARNESS_AWAIT(!expanded(mic));
+    HARNESS_CHECK(!hasCollapseTimer(mic) && glassOf(mic).bounds.size.height == side && trackOf(mic).alpha == 0);
     HARNESS_AWAIT(shapeStill(glassOf(mic)) && still(trackOf(mic).layer));
     idle(0.2);
-    HARNESS_CHECK(SGSingOn() && !starting(mic) && SGSingLevel() == 0);
-    if (!(inkOf(glyphOf(mic)).coverage < sg_guide.coverage)) HARNESS_FAIL(@"left at the bottom, the mark is not the vocals gone");
+    HARNESS_CHECK(SGSingOn() && !starting(mic));
     // Retracted, the mic takes no touch above itself.
     CGPoint above = [mic convertPoint:CGPointMake(side / 2, -30) toView:nil];
     HARNESS_CHECK(![[window hitTest:above withEvent:nil] isDescendantOfView:mic]);
 
+    // Peek briefly expands the pill and schedules auto-collapse; tapping bottom mic circle while expanded turns Sing off and collapses.
+    [mic peekPill];
+    HARNESS_CHECK(expanded(mic) && !holding(mic) && hasCollapseTimer(mic));
+    SGHarnessTap(window, from);
+    HARNESS_AWAIT(!SGSingOn() && !expanded(mic) && !hasCollapseTimer(mic));
+
     // A swipe right up is the vocals alone, a swipe right down the vocals gone; Sing stays on, no start.
+    show(mic, SGSingStateSinging, 0.5f);
     drag(mic, 0, -250);
-    HARNESS_AWAIT(!expanded(mic));
     HARNESS_CHECK(SGSingLevel() == 2 && SGSingOn() && !starting(mic));
     if (!(inkOf(glyphOf(mic)).coverage > sg_guide.coverage)) HARNESS_FAIL(@"swiped up, the mark is not the vocals alone");
-    drag(mic, 0, 250);
     HARNESS_AWAIT(!expanded(mic));
+    drag(mic, 0, 250);
     HARNESS_CHECK(SGSingLevel() == 0 && SGSingOn() && !starting(mic));
+    HARNESS_AWAIT(!expanded(mic));
 
     // From off, a swipe moves the level and leaves Sing off: no tap, no start.
     show(mic, SGSingStateOff, 0.5f);
@@ -430,7 +448,7 @@ static void pillThen(SGRSingButton *mic, NSString *what, BOOL allStill, void (^c
     if (!expanded(mic)) HARNESS_FAIL(@"%@: no pill to cut", what);
     float level = SGSingLevel();
     cut();
-    if (expanded(mic) || glassOf(mic).bounds.size.height != mic.bounds.size.width || trackOf(mic).alpha != 0)
+    if (expanded(mic) || hasCollapseTimer(mic) || holding(mic) || glassOf(mic).bounds.size.height != mic.bounds.size.width || trackOf(mic).alpha != 0)
         HARNESS_FAIL(@"%@: the pill outlived it (%@)", what, NSStringFromCGRect(glassOf(mic).frame));
     if (allStill && (!still(glassOf(mic).layer) || !still(trackOf(mic).layer)))
         HARNESS_FAIL(@"%@: still animating: glass %@, track %@", what, glassOf(mic).layer.animationKeys, trackOf(mic).layer.animationKeys);
@@ -473,9 +491,11 @@ static void checkReduceMotion(SGRSingButton *mic) {
     show(mic, SGSingStateSinging, 0.5f);
     CGPoint from = middleOf(mic);
     UITouch *touch = pressAndRise(mic, 40);
-    HARNESS_CHECK(expanded(mic) && glassOf(mic).bounds.size.height == kPill && shapeStill(glassOf(mic)) && shapeStill(trackOf(mic)));
+    HARNESS_CHECK(expanded(mic) && holding(mic) && glassOf(mic).bounds.size.height == kPill && shapeStill(glassOf(mic)) && shapeStill(trackOf(mic)));
     SGHarnessTouchUp(touch, CGPointMake(from.x, from.y - 40));
-    HARNESS_CHECK(!expanded(mic) && shapeStill(glassOf(mic)) && shapeStill(trackOf(mic)));
+    HARNESS_CHECK(expanded(mic) && !holding(mic) && hasCollapseTimer(mic));
+    HARNESS_AWAIT(!expanded(mic));
+    HARNESS_CHECK(!hasCollapseTimer(mic) && shapeStill(glassOf(mic)) && shapeStill(trackOf(mic)));
     HARNESS_CHECK(SGSingLevel() > 0.5f && !near(SGSingLevel(), 1));
     SGSingHarnessReduceMotion(NO);
     puts("PASS reduce motion");

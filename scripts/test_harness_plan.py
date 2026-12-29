@@ -28,7 +28,7 @@ spec.loader.exec_module(planner)
 
 receipt_snapshots = planner.receipt_snapshots
 REGISTRY = {h["name"]: h for h in planner.HARNESSES}
-LOCALES = ("en", "ko", "es", "vi", "ru", "zh-Hans", "cs", "uk", "pl", "it", "zh-Hant")
+LOCALES = ("en", "ko", "es", "vi", "ru", "zh-Hans", "cs", "uk", "pl", "it", "zh-Hant", "de")
 
 
 def locale_table(locale):
@@ -834,8 +834,8 @@ class BuildInputSelection(unittest.TestCase):
         ])
 
     def test_tier_manifest_matches_selected_matrix(self):
-        registered = 197
-        for tier, count in (("full", 189), ("weekly", registered)):
+        registered = 208
+        for tier, count in (("full", 200), ("weekly", registered)):
             with self.subTest(tier=tier), TemporaryDirectory() as tmp, \
                     patch.object(planner, "build_index", return_value=self.index), redirect_stdout(io.StringIO()) as out:
                 path = Path(tmp) / "output"
@@ -893,6 +893,13 @@ class BuildInputSelection(unittest.TestCase):
                     file.write_text(content)
                     selected, _, _ = planner.plan(self.index, [path], False, base="a" * 40)
                     self.assertCountEqual([entry["name"] for entry in selected], readers.get(locale, ["SponsorBlock screens"]), locale)
+
+    def test_music_recognition_lanes(self):
+        for source, name, simulator in (("AudD.m", "Music recognition", False),
+                                        ("MusicRecognitionSheet.m", "Music recognition sheet", True)):
+            path = "tweak/Sources/Shared/MusicRecognition/" + source
+            selected, _, _ = planner.plan(self.index, [path], False)
+            self.assertIn(name, {entry["name"] for entry in selected if entry.get("simulator") == simulator})
 
     def test_artist_logo_choices_inputs_independently_select_host_check(self):
         groups = {

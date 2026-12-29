@@ -44,80 +44,12 @@
 #import "SGHapticTrack.h"
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
 
-// A request that got no answer is sent this many times in all, this far apart.
+// A request to Spotify that got no answer is sent this many times in all.
 static const NSUInteger kSpotifyTries = 3;
-static const NSTimeInterval kSpotifyRetryAfter = 4;
-static const NSUInteger kKeptISRCs = 100;
 // How long a track may stay Checking, and how long Ready waits for iOS to report the song playing, before the
 // mod's own plays again.
 static const NSTimeInterval kCheckingFor = 10;
 static const NSTimeInterval kReadyGrace = 3;
-
-#pragma mark - Spotify's ISRC
-
-// By track URI; NSNull for a track Spotify answered for with no ISRC.
-static NSCache<NSString *, id> *sg_isrcs;
-
-// `done` gets the ISRC, or nil, on the main queue. The headers are read again for every try: a refused one
-// may have expired, and Spotify's next request of its own brings a fresh one. They are never logged.
-typedef void (^ISRCReply)(NSString *isrc, BOOL answered, BOOL failed);
-static dispatch_block_t askSpotify(NSString *uri, NSUInteger triesLeft, BOOL failed, BOOL allowConstrained, ISRCReply done) {
-    __block BOOL cancelled = NO;
-    __block dispatch_block_t cancelChild;
-    cancelChild = SGSpotifyMetadataRequestAllowConstrained(SGSpotifyExtendedMetadataPath, SGHapticTrackRequest(uri), allowConstrained, ^(NSData *data, NSInteger status, NSError *error) {
-            BOOL answered = NO;
-            NSString *isrc = status == 200 ? SGHapticISRCInReply(data, uri, &answered) : nil;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                cancelChild = nil;
-                if (cancelled) return;
-                if (answered) {
-                    [sg_isrcs setObject:isrc ?: (id)NSNull.null forKey:uri];
-                    done(isrc, YES, failed);
-                    return;
-                }
-                SGLog(@"isrc: Spotify's metadata for %@ not answered (%ld, %@), %lu tries left", uri, (long)status,
-                      SGErrorCode(error), (unsigned long)triesLeft - 1);
-                if (triesLeft <= 1) {
-                    done(nil, NO, failed || error != nil || status == 429 || status >= 500);
-                    return;
-                }
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kSpotifyRetryAfter * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    if (!cancelled) cancelChild = askSpotify(uri, triesLeft - 1,
-                        failed || error != nil || status == 429 || status >= 500, allowConstrained, done);
-                });
-            });
-    });
-    return ^{
-        void (^cancel)(void) = ^{
-            cancelled = YES;
-            if (cancelChild) cancelChild();
-            cancelChild = nil;
-        };
-        if (NSThread.isMainThread) cancel();
-        else dispatch_async(dispatch_get_main_queue(), cancel);
-    };
-}
-
-void SGSpotifyISRC(NSString *uri, NSUInteger tries, void (^done)(NSString *isrc)) {
-    SGSpotifyISRCWithOutcome(uri, tries, ^(NSString *isrc, BOOL failed) { done(isrc); });
-}
-
-static dispatch_block_t readISRC(NSString *uri, NSUInteger tries, BOOL allowConstrained, ISRCReply done) {
-    id kept = [sg_isrcs objectForKey:uri];
-    if (kept) {
-        done(kept == NSNull.null ? nil : kept, YES, NO);
-        return ^{};
-    }
-    return askSpotify(uri, MAX(tries, 1), NO, allowConstrained, done);
-}
-
-dispatch_block_t SGSpotifyISRCWithOutcome(NSString *uri, NSUInteger tries, void (^done)(NSString *isrc, BOOL failed)) {
-    return readISRC(uri, tries, YES, ^(NSString *isrc, BOOL answered, BOOL failed) { done(isrc, failed); });
-}
-
-dispatch_block_t SGSpotifyISRCAllowConstrained(NSString *uri, NSUInteger tries, BOOL allowConstrained, void (^done)(NSString *isrc, BOOL answered)) {
-    return readISRC(uri, tries, allowConstrained, ^(NSString *isrc, BOOL answered, BOOL failed) { done(isrc, answered); });
-}
 
 #pragma mark - iOS
 
@@ -358,9 +290,6 @@ static SGNativeMusicHaptics *systemHaptics(void) {
 
 %ctor {
     SGMigrateMusicHaptics();
-    // ISRC lookups also serve animated artwork, independent of the haptics switches.
-    sg_isrcs = [NSCache new];
-    sg_isrcs.countLimit = kKeptISRCs;
     if (@available(iOS 18.0, *)) {
         __block BOOL background = SGMusicHapticsInBackground();
         if (background) dispatch_async(dispatch_get_main_queue(), ^{ [systemHaptics() refreshSystemFollowingTrack:NO]; });

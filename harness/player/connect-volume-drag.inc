@@ -52,7 +52,9 @@ void SGRBackdropInkObserve(UIView *view, void (^changed)(void)) {}
 @end
 
 static void dragChecks(void) {
+    UIWindow *win = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 320, 64)];
     SGRVolumeRow *row = [[SGRVolumeRow alloc] initWithFrame:CGRectMake(0, 0, 240, 34)];
+    [win addSubview:row];
     UISlider *slider = [row shownSlider];
     HARNESS_CHECK([slider.superview isKindOfClass:FixtureVolumeView.class]);
     [(FixtureVolumeView *)slider.superview _setShowsVolumeSlider:NO];

@@ -20,6 +20,8 @@
 #import "Shared/WireGuard/SGWGCredentials.h"
 #import "Shared/VitrineDJ/SGDJEleven.h"
 #import "Shared/SponsorBlock/SGSponsorBlockContribute.h"
+#import "Shared/WebRemote/WebRemote.h"
+#import "Shared/MusicRecognition/MusicRecognition.h"
 #if SG_WIREGUARD
 #import "Shared/WireGuard/SGWGCore.h"
 #endif
@@ -48,10 +50,10 @@ static void resetAll(void) {
 }
 
 static void confirmReset(void) {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.mod.reset.alert.title", @"Reset all settings?")
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.mod.reset.alert.title", @"Reset All Settings?")
                                                                   message:SGL(@"settings.mod.reset.alert.message", @"Every switch and lyrics source turns off, flag overrides and the tab bar layout are cleared, and Spotify restarts as it came, with the mod doing nothing until asked. Spotify settings changed by AutoMix and Lossless are restored.")
                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.mod.reset.action.reset_and_restart", @"Reset and restart") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) { resetAll(); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.mod.reset.action.reset_and_restart", @"Reset and Restart") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) { resetAll(); }]];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     SGPresentDark(alert);
     [SGTopController() presentViewController:alert animated:YES completion:nil];
@@ -60,9 +62,11 @@ static void confirmReset(void) {
 // Reset all leaves the Keychain alone, so a key outlives a reset; this takes every item Retrine keeps there,
 // by each service's own name, and keeps the settings.
 static void confirmClearKeychain(void) {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.mod.keychain.alert.title", @"Delete saved keys?")
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.mod.keychain.alert.title", @"Delete Saved Keys?")
                                                                   message:[@[SGL(@"settings.mod.keychain.alert.message", @"Retrine removes lyrics and translation keys, the personal fanart.tv key, the Deezer ARL, and the WireGuard profile and proxy credentials. WireGuard and proxy settings are cleared. Spotify restarts if either connection is active."),
-                                                                             SGL(@"sponsorblock.clear", @"This also removes all private SponsorBlock IDs. They cannot be recovered.")] componentsJoinedByString:@"\n\n"]
+                                                                             SGL(@"sponsorblock.clear", @"This also removes all private SponsorBlock IDs. They cannot be recovered."),
+                                                                             SGL(@"recognition.forget", @"The AudD API key will also be deleted."),
+                                                                             SGL(@"webremote.clear", @"Web remote will turn off and its passcode will be deleted.")] componentsJoinedByString:@"\n\n"]
                                                            preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.mod.keychain.action.clear", @"Delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         // Every service is asked even after one refuses, so a locked Keychain leaves as little as possible behind.
@@ -76,6 +80,8 @@ static void confirmClearKeychain(void) {
         cleared &= SGDeezerForgetKey();
         cleared &= SGFanartSaveKey(nil);
         cleared &= SGSponsorBlockForgetUserIDs();
+        cleared &= SGWebRemoteForget();
+        cleared &= SGMusicForgetToken();
         BOOL networkCleared = SGWGForgetAllCredentials();
         cleared &= networkCleared;
         BOOL restart = NO;
@@ -278,7 +284,8 @@ UIViewController *SGAboutPage(void) {
           SGL(@"settings.mod.language.ukrainian", @"Українська"),
           SGL(@"settings.mod.language.polish", @"Polski"),
           SGL(@"settings.mod.language.italian", @"Italiano"),
-          SGL(@"settings.mod.language.chinese_traditional", @"繁體中文")], 0);
+          SGL(@"settings.mod.language.chinese_traditional", @"繁體中文"),
+          SGL(@"settings.mod.language.german", @"Deutsch")], 0);
     language.needsRestart = YES;
     SGModRow *reset = SGWithSymbol(SGEraseRow(SGL(@"settings.mod.reset.title", @"Reset all settings"), nil, ^{ confirmReset(); }), @"trash");
     // Reset all removes the settings; the keys live in the Keychain, which it leaves alone, so this takes them.

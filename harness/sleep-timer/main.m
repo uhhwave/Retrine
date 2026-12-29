@@ -94,7 +94,7 @@ static MockPlayer *sg_player;
 NSString *const SGDJMark = @"spotify:internal:vitrine-dj:";
 static NSInteger sg_playerAsks;
 id SGPlayer(void) { sg_playerAsks++; return sg_player; }
-SPTPlayerState *SGPlayerState(void) { return sg_player.state; }
+SPTPlayerState *SGPlayerState(void) { sg_playerAsks++; return sg_player.state; }
 static NSInteger timerStart, timerEndCount;
 void SGEpisodeTimerSet(SPTPlayerState *state) { timerStart = sg_positionMs; }
 void SGEpisodeTimerEnded(void) { timerEndCount++; }
@@ -124,8 +124,9 @@ static float SGSleepTimerGainAt(NSTimeInterval left) {
 }
 
 NSInteger SGKaraokePositionMs(void) { return sg_positionMs; }
-// How often the player's state was asked for: SpotifySleepTimer.m's check asks it four times a second.
-id SGKaraokePlayer(void) { sg_playerAsks++; return sg_player; }
+// How often the player or its state was asked for: SpotifySleepTimer.m's check asks it four times a second.
+static BOOL sg_hideKaraokePlayer;
+id SGKaraokePlayer(void) { sg_playerAsks++; return sg_hideKaraokePlayer ? nil : sg_player; }
 static NSUInteger gainWrites;
 void SGPlayerSetGain(float gain) { gainWrites++; sg_gain = gain; }
 NSString *SGURIString(id uri) {
@@ -841,6 +842,19 @@ int main(void) {
             if (native) break;
             SGSetSleepTimer(SGSleepTimerOff, 0);
         }
+
+        // Spotify's own timer in the native look with nothing reading the lyrics: no lyrics' player, and it fades all the same.
+        sg_hideKaraokePlayer = YES;
+        sg_fadeChoice = @2;   // 30 s
+        sg_player.state = state(a, @[b, c], @[], NO);
+        sg_player.state.isPlaying = YES;
+        sg_player.state.sleepTimer = spotifyTimer(1, 15);
+        runFor(0.4);
+        CHECK(sg_gain < 0.05f, "Spotify's: fades with no lyrics' player");
+        sg_player.state.sleepTimer = nil;
+        runFor(0.4);
+        CHECK(sg_gain == 1, "Spotify's: canceled with no lyrics' player, full volume");
+        sg_hideKaraokePlayer = NO;
     }
     printf("%s\n", sg_failures ? "FAILED" : "all held");
     return sg_failures ? 1 : 0;

@@ -8,36 +8,6 @@
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
 
-static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *loadEdits(void) {
-    id raw = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeyPlaylistEdits];
-    return SGRPlaylistEditsValid(raw) ? raw : @{};
-}
-
-void SGRPlaylistSaveEdit(NSString *uri, NSString *name, NSString *description) {
-    if (!SGSpotifyValidURI(uri, @"playlist")) return;
-    NSMutableDictionary *all = [loadEdits() mutableCopy];
-    NSMutableDictionary<NSString *, NSString *> *entry = [NSMutableDictionary dictionary];
-    NSString *trimmedName = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSString *trimmedDesc = [description stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (trimmedName.length) entry[@"name"] = trimmedName;
-    if (description != nil) entry[@"description"] = trimmedDesc ?: @"";
-    if (entry.count) all[uri] = [entry copy];
-    else [all removeObjectForKey:uri];
-    if (all.count) [NSUserDefaults.standardUserDefaults setObject:[all copy] forKey:SGRKeyPlaylistEdits];
-    else [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyPlaylistEdits];
-    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlaylistEditsDidChange object:uri];
-}
-
-void SGRPlaylistClearEdit(NSString *uri) {
-    if (!SGSpotifyValidURI(uri, @"playlist")) return;
-    NSMutableDictionary *all = [loadEdits() mutableCopy];
-    if (!all[uri]) return;
-    [all removeObjectForKey:uri];
-    if (all.count) [NSUserDefaults.standardUserDefaults setObject:[all copy] forKey:SGRKeyPlaylistEdits];
-    else [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyPlaylistEdits];
-    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlaylistEditsDidChange object:uri];
-}
-
 @interface SGRPlaylistEditController : UIViewController <UITextViewDelegate>
 @property (nonatomic, copy) NSString *uri;
 @property (nonatomic, copy) NSString *spotifyName;
@@ -225,10 +195,22 @@ void SGRPlaylistClearEdit(NSString *uri) {
 - (void)sgr_save {
     NSString *name = _nameField.text ?: @"";
     NSString *desc = _descView.text ?: @"";
-    BOOL sameName = [name isEqualToString:self.spotifyName ?: @""];
-    BOOL sameDesc = [desc isEqualToString:self.spotifyDescription ?: @""];
-    if (sameName && sameDesc) SGRPlaylistClearEdit(self.uri);
-    else SGRPlaylistSaveEdit(self.uri, name, desc);
+    if (!SGRPlaylistSaveChanges(self.uri, name, desc, self.spotifyName, self.spotifyDescription)) {
+        NSString *field = SGL(@"settings.playlist.title", @"Playlists");
+        NSUInteger limit = SGRPlaylistEditLimit, count = SGRPlaylistStoredEdits().count + 1;
+        if (sgr_plTrim(name).length > SGRPlaylistFieldLimit || sgr_plTrim(desc).length > SGRPlaylistFieldLimit) {
+            BOOL longName = sgr_plTrim(name).length > SGRPlaylistFieldLimit;
+            field = longName ? SGL(@"settings.playlist.edit.name", @"Name") : SGL(@"settings.playlist.description", @"Description");
+            limit = SGRPlaylistFieldLimit;
+            count = sgr_plTrim(longName ? name : desc).length;
+        }
+        NSString *message = [NSString stringWithFormat:@"%@: %lu / %lu", field, (unsigned long)count, (unsigned long)limit];
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:self.title message:message preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleDefault handler:nil]];
+        SGPresentDark(alert);
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 

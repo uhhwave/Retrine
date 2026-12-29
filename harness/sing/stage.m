@@ -43,7 +43,10 @@ static Sound run(SGSingStage *stage, Song song, double rate, int slice, void (^s
         for (int i = 0; i < count; i++) {
             for (int p = 0; p < SGStageParts; p++) out.left[at + i] += song.part[p][0][at + i], out.right[at + i] += song.part[p][1][at + i];
         }
-        if (!SGSingStageActs(stage)) continue;
+        malloc_logger = countAllocation;
+        bool acts = SGSingStageActs(stage);
+        malloc_logger = NULL;
+        if (!acts) continue;
         for (int p = 0; p < SGStageParts; p++) for (int c = 0; c < 2; c++) memcpy(SGSingStageInput(stage, p, c), song.part[p][c] + at, count * sizeof(float));
         uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         malloc_logger = countAllocation;
@@ -160,6 +163,31 @@ static void checkPlaces(double rate) {
     mono = dB(mono / (4 * power(low.part[SGStageBass][0], second, 2 * second)));
     CHECK(lean < 1 && fabs(mono) < 0.5, "a 50 Hz bass at 90 degrees left: %.2f dB more on the left, its mono sum %+.2f dB", lean, mono);
     SGSingStageFree(stage);
+
+    // Per-part spread: neutral at 1.0 (bit-identical bypass), 0 collapses sides to mono, 2 widens sides.
+    Song wideVoice = makeSong(2 * second);
+    fillNoise(wideVoice.part[SGStageOther][0], wideVoice.frames, 0.12f, rate);
+    fillNoise(wideVoice.part[SGStageOther][1], wideVoice.frames, 0.12f, rate);
+    stage = SGSingStageCreate();
+    SGSingStageSetSpread(stage, SGStageOther, 1.0f);
+    CHECK(!SGSingStageActs(stage), "%.0f Hz: spread at 1.0 is neutral bypass", rate);
+    SGSingStageSetSpread(stage, SGStageOther, 0.0f);
+    CHECK(SGSingStageActs(stage), "%.0f Hz: spread at 0.0 activates stage", rate);
+    Sound monoOut = run(stage, wideVoice, rate, 512, NULL);
+    double sideDiff = 0;
+    for (int i = second; i < 2 * second; i++) sideDiff = fmax(sideDiff, fabs(monoOut.left[i] - monoOut.right[i]));
+    CHECK(sideDiff < 1e-4, "%.0f Hz: spread 0.0 collapses stereo side to mono (max diff %.2g)", rate, sideDiff);
+    SGSingStageSetSpread(stage, SGStageOther, 2.0f);
+    Sound wideOut = run(stage, wideVoice, rate, 512, NULL);
+    double origSide = 0, wideSide = 0;
+    for (int i = second; i < 2 * second; i++) {
+        double s0 = wideVoice.part[SGStageOther][0][i] - wideVoice.part[SGStageOther][1][i];
+        double s1 = wideOut.left[i] - wideOut.right[i];
+        origSide += s0 * s0;
+        wideSide += s1 * s1;
+    }
+    CHECK(wideSide > origSide * 3.0, "%.0f Hz: spread 2.0 widens stereo side energy (ratio %.2f)", rate, wideSide / fmax(origSide, 1e-12));
+    SGSingStageFree(stage);
 }
 
 // How much of a sound is not the sines it is made of: what is left after three sample steps' difference, against the sines' own.
@@ -167,6 +195,49 @@ static double roughness(Sound s, int from, int to) {
     double most = 0;
     for (int i = from; i < to; i++) most = fmax(most, fabs(s.left[i] - 3.0 * s.left[i - 1] + 3.0 * s.left[i - 2] - s.left[i - 3]));
     return most;
+}
+
+static void checkMix(int rate) {
+    SGSingStage *stage = SGSingStageCreate();
+    SGSingStageSetMixGain(stage, SGStageVoice, NAN);
+    SGSingStageSetMixMasks(stage, 0xf0, 0x10);
+    CHECK(!SGSingStageActs(stage), "nonfinite gain is neutral and out-of-range mask bits are ignored");
+    SGSingStageSetMixMasks(stage, 0, 15);
+    CHECK(SGSingStageActs(stage), "even an all-part solo is active");
+    SGSingStageSetMixMasks(stage, 0, 0);
+    Song song = makeSong(7 * rate);
+    for (int i = 0; i < song.frames; ++i) {
+        song.part[SGStageVoice][0][i] = 0.25f;
+        song.part[SGStageDrums][0][i] = 0.125f;
+        song.part[SGStageBass][1][i] = 0.0625f;
+        song.part[SGStageOther][1][i] = 0.03125f;
+    }
+    __block bool glidingHome = false;
+    Sound out = run(stage, song, rate, rate / 100, ^(double at) {
+        int section = (int)at;
+        SGSingStageSetMixGain(stage, SGStageBand, section == 1 ? 3 : 1);
+        SGSingStageSetMixGain(stage, SGStageDrums, section == 1 ? 0.5f : 1);
+        SGSingStageSetMixGain(stage, SGStageBass, section == 5 ? -1 : 1);
+        SGSingStageSetMixMasks(stage, section == 2 ? 1 : section == 4 ? 2 : 0, section == 3 ? 4 : section == 4 ? 10 : 0);
+        if (at == 6) glidingHome = SGSingStageActs(stage);
+    });
+    CHECK(out.left[2 * rate - 1] == .3125f && out.right[2 * rate - 1] == .125f, "independent levels, Band maps to Other and caps at 2");
+    CHECK(out.left[3 * rate - 1] == .125f && out.right[3 * rate - 1] == .09375f, "voice mute leaves all instruments");
+    CHECK(out.left[4 * rate - 1] == 0 && out.right[4 * rate - 1] == .0625f, "solo bass");
+    CHECK(out.left[5 * rate - 1] == .125f && out.right[5 * rate - 1] == .03125f, "solo drums and Other, solo beats drums mute");
+    CHECK(out.right[6 * rate - 1] == .03125f, "negative gain floors at zero");
+    CHECK(fabs(out.left[rate + rate / 20 - 1] - .3354925) < .00001 && roughness(out, 3, out.frames) < .0003,
+          "%d Hz: one time constant in 50 ms, no click across mute, solo or gain changes", rate);
+    CHECK(glidingHome && !SGSingStageActs(stage) && !furthest(out, song, 0, rate) && !furthest(out, song, 13 * rate / 2, out.frames),
+          "stays active while gliding back; bit-exact before and after mixing");
+    SGSingStageSetVenue(stage, SGStageVenueHall, 1);
+    SGSingStageSetMixMasks(stage, 1, 0);
+    SGSingStageSetPlace(stage, SGStageVoice, (SGStageSpot){50, 4});
+    Song impulse = makeSong(2 * rate);
+    impulse.part[SGStageVoice][0][rate] = .5f;
+    Sound silent = run(stage, impulse, rate, 512, NULL);
+    CHECK(!both(silent, 0, silent.frames), "a muted, moved voice sends neither direct sound, early reflections nor reverb");
+    SGSingStageFree(stage);
 }
 
 static void checkMoving(double rate) {
@@ -416,6 +487,24 @@ static void checkBands(void) {
     for (int i = 0; i < 1024; ++i) peak = fmax(peak, fabs(left[i]) + fabs(right[i]));
     CHECK(peak == 0, "no frozen band tail after a seek");
     SGSingStageFree(stage);
+
+    stage = SGSingStageCreate();
+    for (int mode = 0; mode < 4; ++mode) {
+        SGSingStageSetMixGain(stage, SGStageBass, mode == 1 ? 1.5f : 1);
+        SGSingStageSetMixMasks(stage, mode == 0 ? 4 : 0, mode == 1 ? 4 : mode == 2 ? 1 : 0);
+        malloc_logger = countAllocation;
+        SGSingStageReset(stage);
+        for (int block = 0; block < 32; ++block) {
+            for (int i = 0; i < 1024; ++i) left[i] = right[i] = .25f;
+            SGSingStageRunBands(stage, 48000, left, right, 1024);
+        }
+        malloc_logger = NULL;
+        const float expected[] = {0, .375f, 0, .25f};
+        CHECK(fabsf(left[1023] - expected[mode]) < .00001f && fabsf(right[1023] - expected[mode]) < .00001f,
+              "bands: sustained bass with %s", ((const char *[]){"bass mute", "boosted bass solo", "voice solo", "neutral mix"})[mode]);
+    }
+    CHECK(!SGSingStageActs(stage), "bands return to bypass");
+    SGSingStageFree(stage);
 }
 
 int main(int argc, char **argv) {
@@ -428,6 +517,7 @@ int main(int argc, char **argv) {
         for (int r = 0; r < 2; r++) {
             double rate = r ? 48000 : 44100;
             checkPlaces(rate);
+            checkMix(rate);
             checkMoving(rate);
             checkLoud(rate);
             checkVenues(rate);

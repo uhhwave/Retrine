@@ -259,7 +259,8 @@ static UIColor *coverColour(UIImage *image) {
     } else if (![_kind isEqual:@"library"] && [self shownSongs].count && (NSUInteger)path.row < [self shownSongs].count) {
         SGLocalMusicSong *song = [self shownSongs][path.row];
         content.text = song.title;
-        content.secondaryText = song.artist.length ? song.artist : unknown();
+        content.secondaryText = song.performer.length ? song.performer : unknown();
+        content.secondaryTextProperties.numberOfLines = 0;
         content.image = [UIImage systemImageNamed:@"music.note"];
         cell.selectionStyle = SGLocalMusicCanPlaySongs(@[song]) ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     } else if ([self shownSongs].count && ![_kind isEqual:@"library"]) {
@@ -287,7 +288,7 @@ static UIColor *coverColour(UIImage *image) {
         }];
 }
 - (void)tableView:(UITableView *)table didEndDisplayingCell:(UITableViewCell *)item forRowAtIndexPath:(NSIndexPath *)path {
-    if (![item isKindOfClass:SGLocalMusicRowCell.class]) return;
+    if (![_kind isEqual:@"library"]) return;
     SGLocalMusicRowCell *cell = (id)item;
     [cell.artworkRequest cancel];
     cell.artworkRequest = nil;

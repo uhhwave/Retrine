@@ -38,6 +38,7 @@ typedef struct {
 SGPortCompileMetrics SGPortCompilation(void);
 void SGPortSkipPreparation(void);
 void SGPortCancelPreparation(NSProgress *job);
+BOOL SGPortCommitPreparedCommand(id<MTLCommandBuffer> command, NSProgress *job);
 
 typedef NS_ENUM(NSUInteger, SGPortFailure) {
     SGPortFailureNone,
@@ -75,12 +76,15 @@ SGPortFailure SGPortCommandFailure(NSError *error);
 - (void)takeSound:(const float *)spectrum wave:(const float *)wave;
 - (instancetype)initWithShader:(SGPortShader *)shader;
 - (instancetype)initWithShader:(SGPortShader *)shader job:(NSProgress *)job;
+- (instancetype)initWithShader:(SGPortShader *)shader job:(NSProgress *)job previewMaxPixelSize:(NSUInteger)maxPixels;
+@property (nonatomic, readonly) NSUInteger previewTextureBytes;
 // Mutable feeds are used on main only. A clip receives its own immutable snapshot.
 - (void)takeFeed:(SGShaderPortFeed *)feed;
 - (void)takeDisc:(UIImage *)disc logo:(UIImage *)logo;
 - (void)takeLyrics:(NSString *)line;
 // Previous, current, next and following. Player word times are absolute seconds.
 - (void)takeLyricRows:(NSArray<NSArray<SGPortWord *> *> *)rows timing:(float)timing;
-// Consumes a reservation, or takes one for offscreen use. Commit every non-nil result.
+// Completion or discarding the command releases its reservation. Discard the renderer too
+// on cancellation because encoding may have advanced feedback state.
 - (id<MTLCommandBuffer>)draw:(SGPortFrame)frame into:(id<MTLTexture>)target opaque:(BOOL)opaque;
 @end

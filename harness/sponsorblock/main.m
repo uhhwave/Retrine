@@ -215,16 +215,22 @@ static BOOL offAndMusic(void) {
 static BOOL failure(void) {
     SBProbe *p = probe(503);
     [p at:10]; [p at:11];
-    [p.session observeURI:nil position:0 duration:0 playing:NO enabled:YES];
-    [p at:10];
     CHECK(!p.seeks.count && !p.undo, "API failure cannot skip or show a notice");
-    CHECK([p.requests isEqual:@[kEpisode]], "failed request stays cached across revisits");
+    CHECK([p.requests isEqual:@[kEpisode]], "a failed request is not repeated on every report");
+    [p.session observeURI:nil position:0 duration:0 playing:NO enabled:YES];
+    p.deferReply = YES;
+    [p at:10]; [p at:11];
+    CHECK(p.requests.count == 2 && p.pendingReply, "a new visit retries a failed request once");
+    p.pendingReply(SGSponsorBlockParse(fixture, 200, kEpisode, nil, NO));
+    CHECK([p.seeks isEqual:@[@20.05]], "a recovered request skips the active segment");
     return YES;
 }
 
 static BOOL emptyResponse(void) {
     SBProbe *p = probe(404);
     [p at:10]; [p at:11];
+    [p.session observeURI:nil position:0 duration:0 playing:NO enabled:YES];
+    [p at:10];
     CHECK(!p.seeks.count && [p.requests isEqual:@[kEpisode]], "404 is a cached empty response");
     return YES;
 }
@@ -599,12 +605,32 @@ static BOOL staleReportKeepsWake(void) {
     return YES;
 }
 
+static BOOL stalePauseKeepsPrompt(void) {
+    SBProbe *p = autoThenAsk(2, 6);
+    [p at:1];
+    double old = p.liveStamp;
+    p.time = 2; [p at:3];
+    CHECK(p.ask, "the current segment offers Skip");
+    p.session.reportTimestamp = old;
+    [p.session observeURI:kURI position:1 duration:0 playing:NO enabled:YES];
+    CHECK(p.session.episodeDuration == 120 && p.wake && fabs(p.deadline - 9) < 1e-6,
+          "a stale pause preserves duration and the next automatic skip deadline");
+    p.ask();
+    CHECK([p.seeks isEqual:@[@6.05]], "the original Skip prompt still works after a stale pause");
+    return YES;
+}
+
 static BOOL landingVisibleAfterCheck(void) {
     SBProbe *p = autoThenAsk(18, 25);
     p.holdSeek = YES;
     [p at:10];
     p.time = .03;
     if (p.wake && p.deadline <= p.time) p.wake(); // Spotify still shows the pre-seek state
+    dispatch_block_t retry = p.wake;
+    CHECK(retry && fabs(p.deadline - .28) < 1e-6, "an unconfirmed landing schedules a 250 ms retry");
+    p.time = .08;
+    [p.session observeURI:kURI position:10 duration:0 playing:NO enabled:YES];
+    CHECK(p.wake == retry && fabs(p.deadline - .28) < 1e-6, "a stale pause leaves the pending landing retry untouched");
     p.time = .1; [p liveAt:20.12];               // the landing shows a moment later, with no report
     p.time = .3;
     if (p.wake && p.deadline <= p.time) p.wake();
@@ -770,7 +796,7 @@ int main(int argc, const char *argv[]) {
                                 manualAndOwnSeeks, rewindAfterPause, resetStats, sparsePlayback, pauseCancelsWake, delayedLanding,
                                 promptPreservesUndo, responseCaps, boundedRevisits, savedWhileRefreshing, staleReplyDropped, expiredUndoLanding,
                                 privateServerDiagnostic, scrubBeforeLanding, liveLandingInsideAsk, promptRequiresFreshState,
-                                staleReportKeepsWake, landingVisibleAfterCheck};
+                                staleReportKeepsWake, stalePauseKeepsPrompt, landingVisibleAfterCheck};
         NSUInteger failed = 0;
         for (NSUInteger i = 0; i < sizeof(tests) / sizeof(*tests); i++) if (!tests[i]()) failed++;
         for (NSString *key in keys) [NSUserDefaults.standardUserDefaults removeObjectForKey:key];

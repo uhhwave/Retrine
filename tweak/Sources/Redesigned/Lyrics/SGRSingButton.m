@@ -17,6 +17,8 @@ static const float kLevelStep = 0.05f;
 static char kGlassKey;
 // A tap that turns Sing on turns the ring at least this long, so a start the engine makes at once still reads as one.
 static const NSTimeInterval kActivationSpin = 0.45;
+static const NSTimeInterval kCollapseDelay = 2.4;
+static const NSTimeInterval kPeekCollapseDelay = 1.6;
 static const float kVocalsOnly = 2, kVocalsGone = 0, kAsSung = 1;
 // Where a tap turning Sing on takes the vocals from as sung: down to a guide under the voice.
 static const float kTurnOnLevel = 0.15f;
@@ -141,12 +143,18 @@ static BOOL singViewIsActive(UIView *view) {
     NSString *_glyphKey; // what the button shows, so it is drawn again only on a change
     UIColor *_tint;      // the glyph's color for what Sing is doing
     NSTimer *_activation;   // the tap's turn of the ring, while it holds
+    NSTimer *_collapseTimer;
+    NSTimeInterval _collapseDeadline;
     UIPanGestureRecognizer *_swipe;
+    UITapGestureRecognizer *_pillTap;
     CGFloat _swipeFrom;  // where the swipe's finger came down, in the mic
     float _swipeLevel;   // the level as the swipe began
+    BOOL _swipeInPill;   // touch started in the expanded slider track above the mic circle
     UIView *_track;      // the pill's shape over its glass, clipping the fill
     UIView *_fill;
+    UIView *_centerTick; // subtle hairline at as sung (1.0)
     BOOL _expanded;      // grown into the pill
+    BOOL _holding;       // finger actively dragging the pill
     UISelectionFeedbackGenerator *_feedback;
     float _shownLevel;
 }
@@ -206,6 +214,10 @@ static void ensureSingActivityObserver(void) {
     _fill = [UIView new];
     _fill.backgroundColor = [UIColor colorWithWhite:kFillWhite alpha:1];
     [_track addSubview:_fill];
+    _centerTick = [UIView new];
+    _centerTick.userInteractionEnabled = NO;
+    _centerTick.layer.cornerRadius = 0.5;
+    [_track addSubview:_centerTick];
     [self addSubview:_track];
     // The Kit's glass behind a plain button, the same material as the pronunciation and translation button across
     // from it, so the glass can be faded by its effect when the controls go.
@@ -217,12 +229,15 @@ static void ensureSingActivityObserver(void) {
     _button.tintColor = _tint;
     _button.isAccessibilityElement = NO;
     [_button addTarget:self action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
-    // Begins as soon as the finger moves up or down from the mic, with no hold first; once it has, the button's
+    // Begins as soon as the finger moves up or down from the mic or expanded pill; once it has, the button's
     // touch is cancelled, so a swipe is never a tap.
     _swipe = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(swiped:)];
     _swipe.maximumNumberOfTouches = 1;
     _swipe.delegate = self;
-    [_button addGestureRecognizer:_swipe];
+    [self addGestureRecognizer:_swipe];
+    _pillTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(pillTapped:)];
+    _pillTap.delegate = self;
+    [self addGestureRecognizer:_pillTap];
     _feedback = [UISelectionFeedbackGenerator new];
     [self addSubview:_button];
     _shownLevel = SGSingLevel();
@@ -253,6 +268,7 @@ static void ensureSingActivityObserver(void) {
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [_activation invalidate];
+    [_collapseTimer invalidate];
 }
 
 // The mic's circle, or the pill standing on the circle's bottom edge.
@@ -260,6 +276,13 @@ static void ensureSingActivityObserver(void) {
     CGRect bounds = self.bounds;
     CGFloat side = MIN(bounds.size.width, bounds.size.height), height = _expanded ? kPillHeight : side;
     return CGRectMake(CGRectGetMidX(bounds) - side / 2, CGRectGetMidY(bounds) + side / 2 - height, side, height);
+}
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    if (_expanded && !_tucked && self.userInteractionEnabled && !self.hidden && self.alpha > 0.01) {
+        if (CGRectContainsPoint([self pillFrame], point)) return YES;
+    }
+    return [super pointInside:point withEvent:event];
 }
 
 - (void)updateGlass {
@@ -276,8 +299,12 @@ static void ensureSingActivityObserver(void) {
     CGRect pill = [self pillFrame];
     _track.frame = pill;
     _track.layer.cornerRadius = pill.size.width / 2;
-    CGFloat filled = pill.size.height * SGSingLevel() / kVocalsOnly;
+    float level = SGSingLevel();
+    CGFloat filled = pill.size.height * level / kVocalsOnly;
     _fill.frame = CGRectMake(0, pill.size.height - filled, pill.size.width, filled);
+    CGFloat tickWidth = round(pill.size.width * 0.44);
+    _centerTick.frame = CGRectMake(round((pill.size.width - tickWidth) / 2), round(pill.size.height / 2 - 0.5), tickWidth, 1);
+    _centerTick.backgroundColor = level > kAsSung ? [UIColor colorWithWhite:0 alpha:0.28] : [UIColor colorWithWhite:1 alpha:0.35];
 }
 
 // Dark where the pill's fill covers the glyph, else the color of what Sing is doing.
@@ -559,7 +586,7 @@ static float singingLevel(float level, float past) {
 #pragma mark - VoiceOver
 
 - (NSString *)accessibilityValue {
-    return [NSString stringWithFormat:@"%@. Vocals level: %@", SGSingStatusText(), SGSingLevelText(SGSingLevel())];
+    return [NSString stringWithFormat:SGL(@"settings.sing.button.accessibility_value", @"%@. Vocals level: %@"), SGSingStatusText(), SGSingLevelText(SGSingLevel())];
 }
 
 - (BOOL)accessibilityActivate {
@@ -593,11 +620,16 @@ static void tell(NSString *message, NSString *action, void (^then)(void)) {
 }
 
 - (void)tapped {
-    if ([self toldWhatIsMissing]) return;
+    if ([self toldWhatIsMissing]) {
+        [self retract:singViewIsActive(self)];
+        return;
+    }
     if (!SGSingOn()) {
+        [self retract:singViewIsActive(self)];
         [self turnOn];
         return;
     }
+    [self retract:singViewIsActive(self)];
     SGSetSingOn(NO);
 }
 
@@ -629,8 +661,36 @@ static void tell(NSString *message, NSString *action, void (^then)(void)) {
 
 #pragma mark - the pill
 
+- (void)cancelCollapse {
+    [_collapseTimer invalidate];
+    _collapseTimer = nil;
+    _collapseDeadline = 0;
+}
+
+- (void)scheduleCollapseAfter:(NSTimeInterval)delay {
+    [self cancelCollapse];
+    if (!_expanded || _holding || _tucked || !self.window || !singViewIsActive(self)) return;
+    _collapseDeadline = NSProcessInfo.processInfo.systemUptime + delay;
+    __weak SGRSingButton *weakSelf = self;
+    _collapseTimer = [NSTimer timerWithTimeInterval:delay repeats:NO block:^(NSTimer *timer) {
+        SGRSingButton *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf->_collapseTimer = nil;
+        strongSelf->_collapseDeadline = 0;
+        if (!strongSelf->_holding) [strongSelf retract:singViewIsActive(strongSelf)];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_collapseTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)peekPill {
+    if (!self.window || _tucked || !singViewIsActive(self) || !SGSingOn()) return;
+    [self expand];
+    if (!_holding) [self scheduleCollapseAfter:kPeekCollapseDelay];
+}
+
 // Vertical only: a sideways drag is left to the tap and the views around.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
+    if (recognizer == _pillTap) return _expanded && !_tucked;
     if (recognizer != _swipe) return [super gestureRecognizerShouldBegin:recognizer];
     CGPoint speed = [_swipe velocityInView:self];
     return fabs(speed.y) > fabs(speed.x);
@@ -638,13 +698,46 @@ static void tell(NSString *message, NSString *action, void (^then)(void)) {
 
 // A vertical swipe on the mic is the mic's: the lyrics' and the player's recognizers around it wait for it to fail.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
-    return recognizer == _swipe && other.view && other.view != _button && [_button isDescendantOfView:other.view];
+    return recognizer == _swipe && other.view && other.view != self && other.view != _button && [self isDescendantOfView:other.view];
 }
 
 // From where the finger came down, since a pan's translation leaves out the way it went before it began.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
-    if (recognizer == _swipe) _swipeFrom = [touch locationInView:self].y;
+    CGPoint point = [touch locationInView:self];
+    if (recognizer == _pillTap) {
+        return _expanded && !_tucked && CGRectContainsPoint([self pillFrame], point) && !CGRectContainsPoint(self.bounds, point);
+    }
+    if (recognizer == _swipe) {
+        _swipeFrom = point.y;
+        _swipeInPill = _expanded && !CGRectContainsPoint(self.bounds, point);
+    }
     return YES;
+}
+
+- (void)applyPillLevel:(float)wanted {
+    float was = SGSingLevel(), level = singingLevel(wanted, wanted < kAsSung ? -kLevelStep : kLevelStep);
+    if (level == was) return;
+    if (level == kVocalsGone || level == kVocalsOnly || (level > kAsSung) != (was > kAsSung)) [_feedback selectionChanged];
+    SGSetSingLevel(level);
+    [self levelChanged];
+}
+
+- (float)levelForPillY:(CGFloat)y {
+    CGRect pill = [self pillFrame];
+    if (pill.size.height <= 0) return SGSingLevel();
+    CGFloat fraction = (CGRectGetMaxY(pill) - y) / pill.size.height;
+    return (float)fraction * (kVocalsOnly - kVocalsGone);
+}
+
+- (void)pillTapped:(UITapGestureRecognizer *)tap {
+    if (tap.state != UIGestureRecognizerStateEnded || !_expanded || _tucked) return;
+    if ([self toldWhatIsMissing]) {
+        [self retract:singViewIsActive(self)];
+        return;
+    }
+    [_feedback prepare];
+    [self applyPillLevel:[self levelForPillY:[tap locationInView:self].y]];
+    [self scheduleCollapseAfter:kCollapseDelay];
 }
 
 // Measured in the mic, which stays put while the pill grows out of it.
@@ -656,6 +749,8 @@ static void tell(NSString *message, NSString *action, void (^then)(void)) {
                 [self endSwipe:NO];
                 return;
             }
+            _holding = YES;
+            [self cancelCollapse];
             _swipeLevel = SGSingLevel();
             [_feedback prepare];
             [self expand];
@@ -667,23 +762,20 @@ static void tell(NSString *message, NSString *action, void (^then)(void)) {
         case UIGestureRecognizerStateEnded:
             // Where the finger was let go, which may be past its last move.
             [self follow:swipe];
-            [self retract:singViewIsActive(self)];
+            _holding = NO;
+            [self scheduleCollapseAfter:kCollapseDelay];
             break;
         default:
+            _holding = NO;
             [self retract:singViewIsActive(self)];
     }
 }
 
-// The level the finger found, moved as far as the finger has moved since it came down: the pill's whole height is
-// the whole range. A tick at either end and where it steps over as sung.
+// The level the finger found: direct position when dragging on the expanded pill track, or relative to finger-down from the mic.
 - (void)follow:(UIPanGestureRecognizer *)swipe {
-    CGFloat moved = [swipe locationInView:self].y - _swipeFrom;
-    float wanted = _swipeLevel - (float)(moved / kPillHeight) * (kVocalsOnly - kVocalsGone);
-    float was = SGSingLevel(), level = singingLevel(wanted, wanted < kAsSung ? -kLevelStep : kLevelStep);
-    if (level == was) return;
-    if (level == kVocalsGone || level == kVocalsOnly || (level > kAsSung) != (was > kAsSung)) [_feedback selectionChanged];
-    SGSetSingLevel(level);
-    [self levelChanged];
+    CGFloat y = [swipe locationInView:self].y;
+    float wanted = _swipeInPill ? [self levelForPillY:y] : (_swipeLevel - (float)((y - _swipeFrom) / kPillHeight) * (kVocalsOnly - kVocalsGone));
+    [self applyPillLevel:wanted];
 }
 
 // The mic grows up into the pill, its fill fading in; under Reduce Motion it is the pill at once, the fill still fading.
@@ -701,6 +793,8 @@ static void tell(NSString *message, NSString *action, void (^then)(void)) {
 
 // The pill goes back into the mic: in the motion's spring, or in whatever animation the caller has open.
 - (void)retract:(BOOL)animated {
+    [self cancelCollapse];
+    _holding = NO;
     if (!_expanded) return;
     _expanded = NO;
     void (^back)(void) = ^{

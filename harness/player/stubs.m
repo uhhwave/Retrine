@@ -13,6 +13,11 @@
 #import "Shared/Lyrics/PixieLyricsQueue.h"
 #import "Shared/Player/SGMusicSpectrum.h"
 #import "Shared/Player/SleepTimer.h"
+#import "Shared/Haptics/Haptics.h"
+#import "Shared/AutoMix/AutoMix.h"
+#import "Shared/SpotifyPrefs/SpotifyPrefs.h"
+#import "Shared/AlbumQueue/AlbumQueueNotice.h"
+#import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
 
 // No Spotify audio unit in the UI mock.
 static NSUInteger spectrumReaders;
@@ -69,6 +74,7 @@ UIImage *SGRAccentTintedImage(UIImage *image, UIColor *override) { return image;
 void SGRAccentSetLayerOverride(CALayer *layer, UIColor *override) {}
 // NowPlayingBar.x: no now playing bar follows the tab bar here.
 void SGRNowPlayingBarFollowTabBar(void) {}
+void SGRNowPlayingBarSliderLaidOut(UISlider *slider) {}
 void SGRPresentLyricsStyleSheet(UIViewController *owner) {}
 BOOL SGRPageFullCover(NSString *key) { return NO; }
 __weak UIView *sgr_hiddenBarProgress;
@@ -150,6 +156,7 @@ void SGRHarnessReportAlbum(NSString *uri) {
         if ([observer respondsToSelector:@selector(playerStateDidReport:)]) [observer playerStateDidReport:sg_state];
 }
 
+static NSString *sg_track = @"harness";
 static id<SGPlayerStateObserver> firstTrackObserver;
 static dispatch_block_t afterFirstRefresh;
 void SGRHarnessObserveHandover(id preview, dispatch_block_t check) {
@@ -177,6 +184,7 @@ void SGRHarnessSetTrack(NSString *uri, NSString *imageURI, BOOL paused) {
     }
     // HARNESS_ARTIST, HARNESS_ALBUM and HARNESS_CANVAS (a video URL) give Animated artwork something to find.
     NSDictionary<NSString *, NSString *> *env = NSProcessInfo.processInfo.environment;
+    if ([env[@"HARNESS_SCENARIO"] isEqual:@"late"]) sg_track = [uri componentsSeparatedByString:@":"].lastObject;
     if (env[@"HARNESS_ARTIST"]) [track setValue:env[@"HARNESS_ARTIST"] forKey:@"artistName"];
     if (env[@"HARNESS_ALBUM"]) metadata[@"album_title"] = env[@"HARNESS_ALBUM"];
     if (env[@"HARNESS_CANVAS"]) {
@@ -210,8 +218,8 @@ void SGRHarnessSetTrack(NSString *uri, NSString *imageURI, BOOL paused) {
 #pragma mark - Shared/Haptics
 
 void SGPlayFeedback(NSInteger feedback) {}
-void SGScrubBegan(float position) {}
-void SGScrubMoved(float position) {}
+void SGScrubBarBegan(SGScrub *scrub, float position, BOOL song) {}
+void SGScrubBarMoved(SGScrub *scrub, float position) {}
 BOOL SGRSystemMenuHolds(UIViewController *sheet) { return NO; }
 BOOL SGRSystemMenuShowsSheet(void) { return NO; }
 NSNotificationName const SGTrackColorsChanged = @"harness.ink";
@@ -219,6 +227,26 @@ NSNumber *SGTrackColorRGB(NSString *field, NSString *track, NSString *album) { r
 NSString *const SGDJMark = @"fixture.dj:";
 void SGGestureAttach(UIView *host) {}
 SGRSavedMark SGRSavedMarkChosen(void) { return SGRSavedMarkSpotify; }
+NSString *SGRSaveSymbol(BOOL saved) {
+    SGRSavedMark mark = SGRSavedMarkChosen();
+    if (mark == SGRSavedMarkStar) return saved ? @"star.fill" : @"star";
+    if (mark == SGRSavedMarkPlainCheck) return saved ? @"checkmark" : @"plus";
+    return saved ? @"checkmark.circle.fill" : @"plus.circle";
+}
+void SGListeningReplayPending(BOOL pending) {}
+void SGListeningReplayed(int64_t at) {}
+NSString *SGAccountAttribute(NSString *key) { return nil; }
+SPTCoreProductState *SGProductState(void) { return nil; }
+dispatch_queue_t SGSpotifyPreferencesQueue(void) { return dispatch_get_main_queue(); }
+SPTPreferences *SGSpotifyPreferences(void) { return nil; }
+SGSpotifyBlends SGSpotifyKeptBlends(void) { return (SGSpotifyBlends){0}; }
+dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotifyMetadataReply done) {
+    if (done) done(nil, 0, nil);
+    return ^{};
+}
+@implementation SGGlassNotice
++ (void)showIn:(UIWindow *)window title:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol {}
+@end
 BOOL SGPlayerIsOpen(void) { return SGRPlayerIsVisible(); }
 UIButton *SGRPlayerMenuIn(UIView *host, dispatch_block_t turnBack) {
     UIButton *button = [UIButton new];
@@ -255,7 +283,6 @@ void SGLyricsOpenCreditLinks(NSArray *links, UIView *from) {}
 #pragma mark - Shared/Lyrics/KaraokeSource.x
 
 static NSArray<SGKaraokeLine *> *sg_lines;
-static NSString *sg_track = @"harness";
 static NSInteger sg_position;
 static CFTimeInterval sg_started;
 
@@ -299,8 +326,12 @@ NSArray<SGKaraokeLine *> *SGKaraokeLinesForTrack(NSString *trackID) { return sg_
 void SGKaraokeKeepLines(NSString *trackID, NSArray<SGKaraokeLine *> *lines) { sg_lines = lines; }
 void SGKaraokeRequestLyrics(NSString *trackID) {}
 NSNotificationName const SGKaraokeLinesKeptNotification = @"harness.karaokeLinesKept";
-BOOL SGKaraokeLooking(NSString *trackID) { return NO; }
-BOOL SGKaraokeLookupEnded(NSString *trackID) { return trackID != nil; }
+static BOOL sg_looking;   // the `late` scenario: the lines are still being looked for
+static BOOL sg_lookupFailed;
+void SGRHarnessLooking(BOOL looking) { sg_looking = looking; }
+void SGRHarnessLookupFailed(void) { sg_looking = NO; sg_lookupFailed = YES; }
+BOOL SGKaraokeLooking(NSString *trackID) { return sg_looking; }
+BOOL SGKaraokeLookupEnded(NSString *trackID) { return trackID != nil && !SGKaraokeLooking(trackID); }
 BOOL SGLyricsPlaybackRequestsActive(void) { return NO; }
 NSNotificationName const SGLyricsPlaybackRequestsDidIdleNotification = @"harness.lyrics.idle";
 // No player, but for the settings and automix scenarios, whose recorder counts the commands sent to it.
@@ -464,10 +495,15 @@ void SGLyricsSetOutputDelayMs(NSInteger ms) {}
 NSInteger SGLyricsRouteOffsetMs(void) { return 0; }
 void SGLyricsSetRouteOffsetMs(NSInteger ms) {}
 void SGLyricsReload(NSString *trackID) {
-    [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsDidReloadNotification object:nil userInfo:trackID ? @{@"track": trackID} : nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsDidReloadNotification object:trackID userInfo:trackID ? @{@"track": trackID} : nil];
 }
-BOOL SGLyricsLoadFailed(NSString *trackID) { return NO; }
-void SGLyricsRetry(NSString *trackID) { SGLyricsReload(trackID); }
+BOOL SGLyricsLoadFailed(NSString *trackID) { return sg_lookupFailed && [trackID isEqual:sg_track]; }
+void SGLyricsRetry(NSString *trackID) {
+    BOOL retry = SGLyricsLoadFailed(trackID);
+    sg_lookupFailed = NO;
+    SGLyricsReload(trackID);
+    if (retry) sg_looking = YES;
+}
 
 // PlayerTitle.x's engine: the title as the metadata has it.
 UIFont *SGRPlayerTitleFont(UIContentSizeCategory largest) { return [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold]; }
@@ -572,6 +608,16 @@ NSString *SGSingModelError(void) { return nil; }
 NSString *SGSingModelSizeText(void) { return @""; }
 void SGSingDownloadModel(void) {}
 void SGSingCancelModelDownload(void) {}
+BOOL SGSingOSSupported(void) { return NO; }
+BOOL SGSingRuns(void) { return NO; }
+#import "Redesigned/Player/PlayerSingStagePanel.h"
+@implementation SGRPlayerSingStagePanelView
+- (void)refresh {}
+- (void)teardown {}
+@end
+dispatch_block_t SGRPlayerSingStagePresentation(UIView *anchor, BOOL (^isCurrent)(UIView *)) { return ^{}; }
+void SGRPlayerShowSingStagePanel(UIView *anchor) {}
+NSString *SGRPlayerSingStageMenuSubtitle(void) { return @"Off"; }
 
 // MotionSources.m: the default order, Canvas then Apple Music, over the catalog the harness builds. No
 // Canvas service: a track whose metadata names no Canvas goes to Apple Music.
@@ -663,3 +709,8 @@ void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old) {
     if (old) *old = method_getImplementation(method);
     if (!class_addMethod(_class, message, hook, method_getTypeEncoding(method))) method_setImplementation(method, hook);
 }
+
+// TabBarUIKit.x, Apple's tab bar as an option: off here.
+BOOL SGRSystemTabBarAvailable(void) { return NO; }
+void SGRUIKitTabBarMinimizeChanged(void) {}
+BOOL SGRUIKitTabBarOn(void) { return NO; }

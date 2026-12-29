@@ -110,12 +110,16 @@ static NSDictionary<NSString *, NSDictionary *> *allEdits(void) {
     return edits;
 }
 
-static void storeEdits(NSDictionary<NSString *, NSDictionary *> *edits) {
+static BOOL storeEdits(NSDictionary<NSString *, NSDictionary *> *edits) {
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    if (edits.count) [store setObject:edits forKey:SGKeyLocalFileEdits];
+    else [store removeObjectForKey:SGKeyLocalFileEdits];
+    id stored = [store objectForKey:SGKeyLocalFileEdits];
+    if (edits.count ? ![edits isEqual:stored] : stored != nil) return NO;
     os_unfair_lock_lock(&sg_lock);
     sg_edits = [edits copy];
     os_unfair_lock_unlock(&sg_lock);
-    if (edits.count) [NSUserDefaults.standardUserDefaults setObject:edits forKey:SGKeyLocalFileEdits];
-    else [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyLocalFileEdits];
+    return YES;
 }
 
 NSDictionary<NSString *, id> *SGLocalFileEditFor(NSString *uri) {
@@ -268,11 +272,11 @@ NSData *SGLocalFileCoverData(UIImage *thumbnail) {
     return thumbnail ? UIImageJPEGRepresentation(thumbnail, 0.9) : nil;
 }
 
-static NSString *writeCover(NSData *data) {
+static NSString *writeCover(NSData *data, NSString *directory) {
     NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"jpg"];
     NSError *error = nil;
-    [NSFileManager.defaultManager createDirectoryAtPath:SGLocalFileCoversDirectory() withIntermediateDirectories:YES attributes:nil error:&error];
-    if (![data writeToFile:[SGLocalFileCoversDirectory() stringByAppendingPathComponent:name] options:NSDataWritingAtomic error:&error]) {
+    if (![NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:&error] ||
+        ![data writeToFile:[directory stringByAppendingPathComponent:name] options:NSDataWritingAtomic error:&error]) {
         SGLog(@"local files: the cover was not written: %@", SGErrorCode(error));
         return nil;
     }
@@ -283,10 +287,11 @@ static void changed(NSString *uri) {
     [NSNotificationCenter.defaultCenter postNotificationName:SGLocalFileEditsDidChangeNotification object:uri];
 }
 
-BOOL SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *names, NSData *cover, BOOL keepCover) {
+static BOOL commitEdit(NSString *uri, NSDictionary *names, NSString *newCover, BOOL keepCover,
+                       NSUInteger generation, NSString **retired) {
     NSDictionary *tags = SGLocalFileTags(uri);
-    NSDictionary *snapshot = readStoredEdits(SGLocalProtectedDataGeneration());
-    if (!tags || !snapshot || !SGLocalFileCoversDirectory()) return NO;
+    NSDictionary *snapshot = readStoredEdits(generation);
+    if (!tags || !snapshot) return NO;
     NSDictionary *old = snapshot[uri];
     NSMutableDictionary<NSString *, id> *edit = [NSMutableDictionary dictionary];
     for (NSString *field in @[@"title", @"artist", @"album"]) {
@@ -294,8 +299,6 @@ BOOL SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *na
         if (name.length && ![name isEqualToString:tags[field]]) edit[field] = name;
     }
     NSString *oldCover = SGLocalFileCoverPath(old);
-    NSString *newCover = cover ? writeCover(cover) : nil;
-    if (cover && !newCover) return NO;
     if (newCover) edit[@"cover"] = newCover;
     else if (keepCover && oldCover) edit[@"cover"] = old[@"cover"];
 
@@ -315,9 +318,43 @@ BOOL SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *na
     } else {
         [edits removeObjectForKey:uri];
     }
-    storeEdits(edits);
-    if (oldCover && ![edit[@"cover"] isEqual:old[@"cover"]]) [NSFileManager.defaultManager removeItemAtPath:oldCover error:nil];
+    if (!validEdit(uri, edit) || generation != SGLocalProtectedDataGeneration() || !storeEdits(edits)) return NO;
+    if (oldCover && ![edit[@"cover"] isEqual:old[@"cover"]]) {
+        *retired = oldCover;
+        for (NSDictionary *row in edits.allValues) {
+            if ([row[@"cover"] isEqual:old[@"cover"]]) { *retired = nil; break; }
+        }
+    }
     SGLog(@"local files: a track %@", edit.count ? named ? @"has custom tags" : @"has a custom cover" : @"back to its own tags");
     changed(uri);
     return YES;
+}
+
+void SGLocalFileSaveEditAsync(NSString *uri, NSDictionary<NSString *, NSString *> *names, NSData *cover,
+                              BOOL keepCover, void (^completion)(BOOL)) {
+    NSUInteger generation = SGLocalProtectedDataGeneration();
+    uri = [uri copy];
+    names = [[NSDictionary alloc] initWithDictionary:names copyItems:YES];
+    cover = [cover copy];
+    dispatch_async(coverQueue(), ^{
+        NSString *directory = SGLocalFileCoversDirectory();
+        __block BOOL saved = NO;
+        __block NSString *retired = nil;
+        if (directory && generation && generation == SGLocalProtectedDataGeneration()) {
+            NSString *name = cover ? writeCover(cover, directory) : nil;
+            if (!cover || name) {
+                // Hold the serial queue through publication so the next save reads this commit.
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    saved = commitEdit(uri, names, name, keepCover, generation, &retired);
+                });
+                if (!saved && name) retired = [directory stringByAppendingPathComponent:name];
+            }
+        }
+        if (retired) {
+            NSError *error = nil;
+            if (![NSFileManager.defaultManager removeItemAtPath:retired error:&error])
+                SGLog(@"local files: the obsolete cover was not removed: %@", SGErrorCode(error));
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(saved); });
+    });
 }

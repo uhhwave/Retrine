@@ -1,7 +1,7 @@
 // Remote videos kept as local files in Caches/Retrine/Motion, named by a hash of their address, and the
 // videos the mod makes, named by a hash of their key. A video asked for again while it downloads joins the
 // download in flight. Trimming keeps the newest clips within both budgets, except those still in use.
-#import <AVFoundation/AVFoundation.h>
+#import "SGPlayableVideo.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <objc/runtime.h>
 #import <stdatomic.h>
@@ -231,9 +231,9 @@ static BOOL transientFailure(NSError *error, NSInteger status) {
     }
     if (self.status != 200) { completion(NSURLSessionResponseAllow); return; }
     // A unique partial outside the cache: trimming cannot remove an active write.
-    NSString *pattern = [NSTemporaryDirectory() stringByAppendingPathComponent:@"retrine-motion-XXXXXX"];
+    NSString *pattern = [NSTemporaryDirectory() stringByAppendingPathComponent:@"retrine-motion-XXXXXX.mp4"];
     char *path = strdup(pattern.fileSystemRepresentation);
-    int descriptor = mkstemp(path);
+    int descriptor = mkstemps(path, sizeof(".mp4") - 1);
     if (descriptor >= 0) {
         self.temporary = [NSURL fileURLWithPath:@(path)];
         self.output = [[NSFileHandle alloc] initWithFileDescriptor:descriptor closeOnDealloc:YES];
@@ -258,48 +258,15 @@ static BOOL transientFailure(NSError *error, NSInteger status) {
         [task cancel];
     }
 }
-static BOOL isISOBMFFTopLevelBox(const uint8_t type[4]) {
-    static const char *const kBoxes[] = {"ftyp", "styp", "moov", "mdat", "free", "skip", "wide", "sidx", "moof"};
-    for (size_t i = 0; i < sizeof(kBoxes) / sizeof(kBoxes[0]); i++)
-        if (memcmp(type, kBoxes[i], 4) == 0) return YES;
-    return NO;
-}
-
-static BOOL hasValidISOBMFFHeader(NSURL *file, uint64_t totalBytes) {
-    if (!file || totalBytes < 8) return NO;
-    NSFileHandle *reader = [NSFileHandle fileHandleForReadingFromURL:file error:nil];
-    if (!reader) return NO;
-    NSData *prefix = [reader readDataUpToLength:16 error:nil];
-    [reader closeAndReturnError:nil];
-    if (prefix.length < 8) return NO;
-    const uint8_t *b = prefix.bytes;
-    if (!isISOBMFFTopLevelBox(b + 4)) return NO;
-    uint32_t size = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | (uint32_t)b[3];
-    uint64_t boxSize = size;
-    if (size == 0) {
-        boxSize = totalBytes;
-    } else if (size == 1) {
-        if (prefix.length < 16) return NO;
-        boxSize = 0;
-        for (int i = 8; i < 16; i++) boxSize = (boxSize << 8) | (uint64_t)b[i];
-        if (boxSize < 16 || boxSize > totalBytes) return NO;
-    } else if (size < 8 || boxSize > totalBytes) {
-        return NO;
-    }
-    if ((memcmp(b + 4, "ftyp", 4) == 0 || memcmp(b + 4, "styp", 4) == 0) && boxSize < 12) return NO;
-    return YES;
-}
-
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     NSError *closeError = nil;
     BOOL closed = self.output && [self.output closeAndReturnError:&closeError];
     self.output = nil;
-    BOOL validMedia = !self.rejected && !error && closed && self.status == 200 && self.received > 0 &&
-                      hasValidISOBMFFHeader(self.temporary, self.received);
-    BOOL invalidHeader = !self.rejected && !error && closed && self.status == 200 && self.received > 0 && !validMedia;
-    if (invalidHeader) self.rejected = YES;
+    BOOL complete = !self.rejected && !error && closed && self.status == 200;
+    BOOL invalidVideo = complete && (!self.received || !SGPlayableVideo(self.temporary));
+    if (invalidVideo) self.rejected = YES;
     __block BOOL kept = NO;
-    if (validMedia) dispatch_sync(SGMotionStoreQueue(), ^{
+    if (complete && !invalidVideo) dispatch_sync(SGMotionStoreQueue(), ^{
         if (self.cancelled || self.generation != atomic_load(&sg_clearGeneration)) return;
         NSURL *directory = self.local.URLByDeletingLastPathComponent;
         if (![NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:nil]) return;
@@ -319,7 +286,7 @@ static BOOL hasValidISOBMFFHeader(NSURL *file, uint64_t totalBytes) {
         transientFailure(error, self.status);
     SGLog(@"motion: %@ %@ (%llu bytes, HTTP %ld)%@", self.remote.lastPathComponent, kept ? @"kept" : @"failed",
           (unsigned long long)self.received, (long)self.status,
-          invalidHeader ? @", invalid media header" : self.rejected ? @", size or write rejected" : @"");
+          invalidVideo ? @", invalid video" : self.rejected ? @", size or write rejected" : @"");
     [session finishTasksAndInvalidate];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (sg_downloads[self.remote] != self) return;
@@ -358,12 +325,24 @@ static void download(SGMotionDownload *owner) {
     [owner.task resume];
 }
 
+static BOOL cachedVideo(NSURL *file, NSURL *remote, uint64_t generation) {
+    if (!file || generation != atomic_load(&sg_clearGeneration) ||
+        ![NSFileManager.defaultManager fileExistsAtPath:file.path]) return NO;
+    NSString *path = file.URLByResolvingSymlinksInPath.path;
+    if ([sg_inUse containsObject:path] || SGPlayableVideo(file)) return handOff(file, remote, generation);
+    if (removeOwned(file)) {
+        forgetPoster(path);
+        removeOwned([file URLByAppendingPathExtension:@"jpg"]);
+    }
+    return NO;
+}
+
 SGMotionTicket *SGMotionPeekFile(NSURL *remote, void (^done)(NSURL *file)) {
     SGMotionTicket *ticket = [SGMotionTicket new];
     uint64_t generation = atomic_load(&sg_clearGeneration);
     dispatch_block_t read = dispatch_block_create(0, ^{
         NSURL *local = remote ? localFor(remote.absoluteString, NO) : nil;
-        BOOL exists = local && [NSFileManager.defaultManager fileExistsAtPath:local.path] && handOff(local, remote, generation);
+        BOOL exists = cachedVideo(local, remote, generation);
         dispatch_async(dispatch_get_main_queue(), ^{
             ticket.onCancel = nil;
             if (!ticket.cancelled) done(exists && generation == atomic_load(&sg_clearGeneration) ? local : nil);
@@ -409,8 +388,7 @@ SGMotionTicket *SGMotionRequestFile(NSURL *remote, void (^done)(NSURL *file)) {
     if (joined) return ticket;
     dispatch_async(SGMotionStoreQueue(), ^{
         NSURL *local = localFor(remote.absoluteString, NO);
-        BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:local.path];
-        if (exists) handOff(local, remote, owner.generation);
+        BOOL exists = cachedVideo(local, remote, owner.generation);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (sg_downloads[remote] != owner) return;
             owner.local = local;

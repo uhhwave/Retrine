@@ -37,7 +37,6 @@ BOOL SGRHomeLook(void) { return NO; }
 CGFloat SGRHomeTileRadius = 14;
 const CGFloat SGRRadiusCover = 8;
 NSString *SGL(NSString *key, NSString *english) { return @"한국어"; }
-void SGRequireClasses(NSArray *names) {}
 AudioUnit SGPlayerMusicOutput(void) { return localOutput ? (AudioUnit)1 : NULL; }
 BOOL SGPlayerSpeedAllowed(void) { return localOutput; }
 uint64_t SGPlayerArmDJMute(NSTimeInterval seconds) { HARNESS_CHECK(localOutput && !remotePlayback); return activeMute = ++muteToken; }
@@ -1131,6 +1130,20 @@ static void pausedTransitions(BOOL advance) {
     reportCurrent(fresh,@[]); HARNESS_CHECK(source.pauses == 1);
     queue.nextTracks = @[song(@"qmanual",@"spotify:track:manual")]; (void)rows();
     SGDJQueueNextSetTapped(); HARNESS_CHECK(notices == 1 && source.jumps == 3);
+    queue.nextTracks = @[]; (void)rows();
+    NSDictionary *currentIDs = @{@"page_instance_id":@"other", @"interaction_id":@"first"};
+    SPTPlayerTrack *last = song(@"last",@"spotify:track:last"), *next = song(@"next",@"spotify:track:next");
+    [fresh setValue:currentIDs forKey:@"metadata"];
+    [last setValue:currentIDs forKey:@"metadata"];
+    [next setValue:advance ? @{@"page_instance_id":@"other", @"interaction_id":@"second"} :
+                             @{@"page_instance_id":@"new", @"interaction_id":@"first"} forKey:@"metadata"];
+    reportCurrent(fresh,@[last,next]);
+    SGDJQueueNextSetTapped();
+    HARNESS_CHECK(source.jumpTarget == last);
+    reportCurrent(last,@[next]);
+    HARNESS_CHECK(source.jumpTarget == next && sPickingSegment);
+    reportCurrent(next,@[]);
+    HARNESS_CHECK(!sPickingSegment);
 }
 static void ordinaryDelivery(NSArray *tracks);
 static void forwardCopies(void) {

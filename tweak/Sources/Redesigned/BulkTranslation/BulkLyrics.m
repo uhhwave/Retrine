@@ -109,13 +109,16 @@ void SGRBulkLyrics(SGRBulkSession *session, SGRBulkLines receive) {
     };
     SGRBulkTrack *track = session.track;
     NSString *key = track.trackID;
-    NSArray *live = SGKaraokeLinesForTrack(key);
-    if (live.count) { done(live, NO); return; }
     id cached = SGLyricsKeptAnswer(key);
+    BOOL provisional = [cached isKindOfClass:SGLyricsResult.class] && ((SGLyricsResult *)cached).provisional;
+    BOOL fetching = SGLyricsFetching(key);
+    // While the sources are asked, the kept lines can be provisional and better ones take their place.
+    NSArray *live = SGKaraokeLinesForTrack(key);
+    if (live.count && !fetching && !provisional) { done(live, NO); return; }
     if ([cached isKindOfClass:SGLyricsResult.class]) {
         SGLyricsResult *result = cached;
         if (result.instrumental) { done(nil, NO); return; }
-        if (result.karaokeLines.count && !result.doubtful) { done(result.karaokeLines, NO); return; }
+        if (result.karaokeLines.count && !result.doubtful && !provisional && !fetching) { done(result.karaokeLines, NO); return; }
     }
     SGLyricsStoreLoad(key, ^(NSArray *lines, NSString *credit, SGLyricsResult *metadata) {
         if (!session.active) return;

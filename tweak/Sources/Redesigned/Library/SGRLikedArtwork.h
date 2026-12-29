@@ -31,49 +31,7 @@ static const CGFloat SGRLikedStops[][12] = {
 UIImage *SGRLikedGradient(NSInteger style);
 NSArray<UIColor *> *SGRLikedGradientColors(NSInteger style);
 
-static inline UIImage *SGRLikedArtworkForStyle(NSInteger style) {
-    static UIImage *images[SGRLikedSunset];
-    if (style >= SGRLikedSunset) return SGRLikedGradient(style);
-    if (!images[style]) {
-        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-        format.scale = 4;
-        format.opaque = YES;
-        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(100, 100) format:format];
-        images[style] = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-            CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-            CGGradientRef gradient = CGGradientCreateWithColorComponents(space, SGRLikedStops[style], NULL, 3);
-            CGContextDrawLinearGradient(context.CGContext, gradient, CGPointZero, CGPointMake(100, 100), 0);
-            CGGradientRelease(gradient);
-            if (style) {
-                CGContextRef ctx = context.CGContext;
-                const CGFloat depth[] = {0.02,0.07,0.22,0.38, 0.02,0.07,0.22,0.14, 0.36,0.93,1,0.30};
-                gradient = CGGradientCreateWithColorComponents(space, depth, NULL, 3);
-                CGContextDrawLinearGradient(ctx, gradient, CGPointMake(50, 34), CGPointMake(50, 100), kCGGradientDrawsBeforeStartLocation);
-                CGGradientRelease(gradient);
-                CGContextSaveGState(ctx);
-                CGContextAddEllipseInRect(ctx, CGRectMake(-55, -53, 190, 88));
-                CGContextClip(ctx);
-                const CGFloat sheen[] = {1,1,1,0.65, 0.78,0.95,1,0.08};
-                gradient = CGGradientCreateWithColorComponents(space, sheen, NULL, 2);
-                CGContextDrawLinearGradient(ctx, gradient, CGPointZero, CGPointMake(0, 35), 0);
-                CGGradientRelease(gradient);
-                CGContextRestoreGState(ctx);
-                CGContextSetShadowWithColor(ctx, CGSizeMake(0, 2), 5, [UIColor colorWithWhite:0 alpha:0.45].CGColor);
-            }
-            CGColorSpaceRelease(space);
-
-            UIBezierPath *heart = [UIBezierPath bezierPath];
-            [heart moveToPoint:CGPointMake(50, 75)];
-            [heart addCurveToPoint:CGPointMake(22, 42) controlPoint1:CGPointMake(46, 73) controlPoint2:CGPointMake(22, 57)];
-            [heart addCurveToPoint:CGPointMake(50, 34) controlPoint1:CGPointMake(22, 25) controlPoint2:CGPointMake(41, 21)];
-            [heart addCurveToPoint:CGPointMake(78, 42) controlPoint1:CGPointMake(59, 21) controlPoint2:CGPointMake(78, 25)];
-            [heart addCurveToPoint:CGPointMake(50, 75) controlPoint1:CGPointMake(78, 57) controlPoint2:CGPointMake(54, 73)];
-            [UIColor.whiteColor setFill];
-            [heart fill];
-        }];
-    }
-    return images[style];
-}
+UIImage *SGRLikedArtworkForStyle(NSInteger style);
 
 static inline UIImage *SGRLikedArtwork(void) {
     return SGRLikedArtworkForStyle(SGRLikedStyle());

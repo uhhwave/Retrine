@@ -4,9 +4,41 @@
     [self setNeedsLayout];
 }
 
+// Black down to `from`, then clear by `to`, eased at both ends: a straight ramp shows a line where it starts.
+static void easeOut(CAGradientLayer *gradient, CGFloat from, CGFloat to) {
+    NSMutableArray *colors = [NSMutableArray array], *stops = [NSMutableArray array];
+    for (int i = 0; i <= 8; i++) {
+        CGFloat t = i / 8.0;
+        [colors addObject:(id)[UIColor colorWithWhite:0 alpha:1 - t * t * (3 - 2 * t)].CGColor];
+        [stops addObject:@(from + (to - from) * t)];
+    }
+    gradient.colors = colors;
+    gradient.locations = stops;
+}
+
+- (void)layOutFullWidth:(CGRect)bounds {
+    CGFloat height = MAX(1, bounds.size.height), screen = _screenHeight > 0 ? _screenHeight : height;
+    _picture.frame = bounds;
+    // One bitmap of the picture, its fade and its dim, drawn again only when one of them changes, however the field moves.
+    _picture.layer.shouldRasterize = YES;
+    _picture.layer.rasterizationScale = MAX(1, self.traitCollection.displayScale);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _still.frame = bounds;
+    _clipMask.frame = bounds;
+    _dim.frame = bounds;
+    CGFloat topEnd = screen * kDimTop;
+    easeOut(_dim, MIN(1, topEnd / height), MIN(1, (topEnd + kStillDimFade) / height));
+    [CATransaction commit];
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect bounds = self.bounds;
+    if (_fullWidthCover) {
+        [self layOutFullWidth:bounds];
+        return;
+    }
     if (_inCover) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];

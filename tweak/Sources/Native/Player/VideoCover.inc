@@ -1,6 +1,7 @@
 #import "Core/SGViewTree.h"
 #import "Core/SGRuntime.h"
 #import "NowPlaying.h"
+#import "FrontCover.h"
 #import "Shared/CustomVideo/CustomVideo.h"
 
 @interface SGNativeVideoCover : UIView
@@ -38,42 +39,38 @@ static char visibilityContext;
 }
 @end
 
+static __weak SGNativeVideoCover *activeVideo;
+
 static UIView *nativeCover(UIScrollView *list, CGFloat radius) {
     if (!list.window) return nil;
-    Class tiltClass = SGClassOnce(NSClassFromString(@"_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView"));
-    for (UIView *cell in list.subviews) {
-        if (round(CGRectGetMidX(cell.frame)) != round(CGRectGetMidX(list.bounds))) continue;
-        __block UIView *tilt;
-        SGForEachView(cell, ^(UIView *v) {
-            if ([v isKindOfClass:tiltClass] && SGInPlayerCover(v)) tilt = v;
-        });
-        if (!tilt || CGRectIsEmpty(tilt.bounds)) continue;
-        static __weak SGNativeVideoCover *active;
-        SGNativeVideoCover *cover = active;
-        if (cover.superview != tilt) {
-            [cover removeFromSuperview];
-            cover = [[SGNativeVideoCover alloc] initWithFrame:tilt.bounds];
-            active = cover;
-            cover.userInteractionEnabled = NO;
-            cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            cover.clipsToBounds = YES;
-            cover.layer.cornerCurve = kCACornerCurveContinuous;
-            [tilt addSubview:cover];
-        }
-        cover.layer.cornerRadius = radius ?: tilt.layer.cornerRadius;
-        CGRect visible = [tilt convertRect:tilt.bounds toView:list.window];
-        for (UIView *v = tilt; v; v = v.superview) {
-            if (v.hidden || v.alpha == 0) return nil;
-            if (v.clipsToBounds || v == list.window) visible = CGRectIntersection(visible, [v convertRect:v.bounds toView:list.window]);
-        }
-        return CGRectIsEmpty(visible) ? nil : cover;
+    UIView *cell = SGNativeFrontCell(list);
+    if (!cell || round(CGRectGetMidX(cell.frame)) != round(CGRectGetMidX(list.bounds))) return nil;
+    UIView *tilt = SGNativeCoverTilt(cell);
+    if (!tilt || CGRectIsEmpty(tilt.bounds) || !SGInPlayerCover(tilt)) return nil;
+    SGNativeVideoCover *cover = activeVideo;
+    if (cover.superview != tilt) {
+        [cover removeFromSuperview];
+        cover = [[SGNativeVideoCover alloc] initWithFrame:tilt.bounds];
+        activeVideo = cover;
+        cover.userInteractionEnabled = NO;
+        cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        cover.clipsToBounds = YES;
+        cover.layer.cornerCurve = kCACornerCurveContinuous;
+        [tilt addSubview:cover];
     }
-    return nil;
+    cover.layer.cornerRadius = radius ?: tilt.layer.cornerRadius;
+    CGRect visible = [tilt convertRect:tilt.bounds toView:list.window];
+    for (UIView *v = tilt; v; v = v.superview) {
+        if (v.hidden || v.alpha == 0) return nil;
+        if (v.clipsToBounds || v == list.window) visible = CGRectIntersection(visible, [v convertRect:v.bounds toView:list.window]);
+    }
+    return CGRectIsEmpty(visible) ? nil : cover;
 }
 
 static void placeNativeVideo(UIScrollView *list, CGFloat radius) {
     static __weak UIScrollView *current;
     static CGFloat corners;
+    if (corners != radius) activeVideo.layer.cornerRadius = radius ?: activeVideo.superview.layer.cornerRadius;
     if (!list.window) return;
     if (current != list || corners != radius) {
         current = list;

@@ -1,11 +1,16 @@
 #import "SGPortBenchmark.h"
+#import "SGPortRenderPolicy.h"
 #import "Core/SGCore.h"
 #import <QuartzCore/QuartzCore.h>
+
+typedef struct { float time; } BenchUniforms;
+_Static_assert(sizeof(BenchUniforms) == 4 && offsetof(BenchUniforms, time) == 0, "Metal benchmark uniform layout");
 
 static NSString *const kSGPortBenchmarkShaderSource =
     @"#include <metal_stdlib>\n"
      "using namespace metal;\n"
-     "struct BenchUniforms { float time; float2 resolution; };\n"
+     "struct BenchUniforms { float time; };\n"
+     "static_assert(sizeof(BenchUniforms) == 4 && __builtin_offsetof(BenchUniforms, time) == 0, \"Benchmark uniform layout\");\n"
      "struct BenchOut { float4 position [[position]]; float2 uv; };\n"
      "vertex BenchOut bench_vertex(uint vid [[vertex_id]]) {\n"
      "    float2 p = float2((vid << 1) & 2u, vid & 2u);\n"
@@ -105,29 +110,77 @@ NSString *SGPortPerformanceModeName(SGPerformanceMode mode) {
 
 @end
 
-NSProgress *SGPortRunBenchmark(NSUInteger frameCount,
+@interface SGPortBenchmarkRun : NSObject
+@property (nonatomic, strong) NSProgress *job;
+- (instancetype)initWithView:(UIView *)view;
+@end
+
+@implementation SGPortBenchmarkRun {
+    SGPortRenderState _state;
+    __weak UIView *_view;
+    BOOL _requiresView;
+}
+
+- (instancetype)initWithView:(UIView *)view {
+    if (!(self = [super init])) return nil;
+    _view = view;
+    _requiresView = view != nil;
+    return self;
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (BOOL)eligible {
+    UIView *view = _view;
+    UIWindow *window = view.window;
+    if ((_requiresView && (!window || !SGPortVisible(view))) || !SGPortRenderAllowed(_state, window))
+        [_job cancel];
+    return !_job.cancelled;
+}
+
+- (void)stateChanged:(NSNotification *)note {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self stateChanged:note]; });
+        return;
+    }
+    if (SGPortUpdateRenderState(&_state, _view.window, note)) [self eligible];
+}
+@end
+
+static NSProgress *runBenchmark(UIView *view, NSUInteger frameCount,
                                void (^progress)(float fraction),
                                void (^completion)(SGPortBenchmarkResult *result, NSString *error)) {
     NSUInteger measuredFrames = MAX((NSUInteger)4, MIN(frameCount ?: 36, (NSUInteger)120));
     NSProgress *job = [NSProgress discreteProgressWithTotalUnitCount:(int64_t)measuredFrames];
+    SGPortBenchmarkRun *run = [[SGPortBenchmarkRun alloc] initWithView:view];
+    run.job = job;
+    SGPortObserveRenderState(run, @selector(stateChanged:));
+    BOOL (^eligible)(void) = ^{ return [run eligible]; };
+    void (^finish)(SGPortBenchmarkResult *, NSString *) = ^(SGPortBenchmarkResult *result, NSString *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!eligible()) return;
+            [result save];
+            if (completion) completion(result, error);
+        });
+    };
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
+            if (!SGPortRenderCheck(job, eligible, nil)) return;
             id<MTLDevice> device = MTLCreateSystemDefaultDevice();
             if (!device) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (completion) completion(nil, SGL(@"clover.benchmark.no_metal", @"Metal is unavailable on this device."));
-                });
+                finish(nil, SGL(@"clover.benchmark.no_metal", @"Metal is unavailable on this device."));
                 return;
             }
             NSError *err = nil;
             id<MTLLibrary> library = [device newLibraryWithSource:kSGPortBenchmarkShaderSource options:nil error:&err];
+            if (job.cancelled) return;
             id<MTLFunction> vfn = [library newFunctionWithName:@"bench_vertex"];
             id<MTLFunction> ffn = [library newFunctionWithName:@"bench_fragment"];
             if (!library || !vfn || !ffn) {
                 NSString *msg = err.localizedDescription ?: SGL(@"clover.benchmark.compile_failed", @"Failed to compile benchmark shader.");
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (completion) completion(nil, msg);
-                });
+                finish(nil, msg);
                 return;
             }
             MTLRenderPipelineDescriptor *pipeDesc = [MTLRenderPipelineDescriptor new];
@@ -135,11 +188,10 @@ NSProgress *SGPortRunBenchmark(NSUInteger frameCount,
             pipeDesc.fragmentFunction = ffn;
             pipeDesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
             id<MTLRenderPipelineState> pipeline = [device newRenderPipelineStateWithDescriptor:pipeDesc error:&err];
+            if (job.cancelled) return;
             if (!pipeline) {
                 NSString *msg = err.localizedDescription ?: SGL(@"clover.benchmark.compile_failed", @"Failed to compile benchmark shader.");
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (completion) completion(nil, msg);
-                });
+                finish(nil, msg);
                 return;
             }
             id<MTLCommandQueue> queue = [device newCommandQueue];
@@ -155,15 +207,13 @@ NSProgress *SGPortRunBenchmark(NSUInteger frameCount,
                 target = [device newTextureWithDescriptor:texDesc];
             }
             if (!queue || !target) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (completion) completion(nil, SGL(@"clover.benchmark.no_target", @"Could not allocate offscreen Metal render target."));
-                });
+                finish(nil, SGL(@"clover.benchmark.no_target", @"Could not allocate offscreen Metal render target."));
                 return;
             }
 
             const NSUInteger warmup = 3;
             NSMutableArray<NSNumber *> *samples = [NSMutableArray arrayWithCapacity:measuredFrames];
-            struct { float time; float resX; float resY; } uniforms = {0.f, 512.f, 512.f};
+            BenchUniforms uniforms;
 
             for (NSUInteger i = 0; i < warmup + measuredFrames; i++) {
                 if (job.cancelled) return;
@@ -182,15 +232,13 @@ NSProgress *SGPortRunBenchmark(NSUInteger frameCount,
                 [enc endEncoding];
 
                 CFTimeInterval start = CACurrentMediaTime();
-                [cmd commit];
+                if (!SGPortRenderCheck(job, eligible, cmd)) return;
                 [cmd waitUntilCompleted];
                 CFTimeInterval wall = MAX(0.0, CACurrentMediaTime() - start);
 
                 if (cmd.status != MTLCommandBufferStatusCompleted) {
                     NSString *msg = cmd.error.localizedDescription ?: SGL(@"clover.benchmark.gpu_error", @"Metal command buffer failed during benchmark.");
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        if (completion) completion(nil, msg);
-                    });
+                    finish(nil, msg);
                     return;
                 }
                 if (i >= warmup) {
@@ -201,7 +249,7 @@ NSProgress *SGPortRunBenchmark(NSUInteger frameCount,
                     job.completedUnitCount = (int64_t)done;
                     if (progress) {
                         float frac = (float)done / (float)measuredFrames;
-                        dispatch_async(dispatch_get_main_queue(), ^{ progress(frac); });
+                        dispatch_async(dispatch_get_main_queue(), ^{ if (eligible()) progress(frac); });
                     }
                 }
             }
@@ -222,14 +270,15 @@ NSProgress *SGPortRunBenchmark(NSUInteger frameCount,
                                                                                  sampleCount:sorted.count
                                                                                   deviceName:device.name
                                                                                    timestamp:NSDate.date.timeIntervalSince1970];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (job.cancelled) return;
-                [result save];
-                if (completion) completion(result, nil);
-            });
+            finish(result, nil);
         }
     });
     return job;
+}
+
+NSProgress *SGPortRunBenchmark(NSUInteger frameCount, void (^progress)(float),
+                               void (^completion)(SGPortBenchmarkResult *, NSString *)) {
+    return runBenchmark(nil, frameCount, progress, completion);
 }
 
 @implementation SGPortBenchmarkController {
@@ -393,7 +442,7 @@ NSProgress *SGPortRunBenchmark(NSUInteger frameCount,
     _statusLabel.text = SGL(@"clover.benchmark.running", @"Running Metal benchmark…");
 
     __weak typeof(self) weak = self;
-    _job = SGPortRunBenchmark(36, ^(float fraction) {
+    _job = runBenchmark(self.view, 36, ^(float fraction) {
         SGPortBenchmarkController *strong = weak;
         if (!strong) return;
         [strong->_progress setProgress:fraction animated:YES];
@@ -410,6 +459,19 @@ NSProgress *SGPortRunBenchmark(NSUInteger frameCount,
             strong->_statusLabel.text = error ?: SGL(@"clover.benchmark.failed", @"Benchmark failed.");
         }
     });
+    __weak NSProgress *current = _job;
+    _job.cancellationHandler = ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGPortBenchmarkController *strong = weak;
+            if (!strong || !strong->_job || strong->_job != current) return;
+            strong->_job = nil;
+            strong->_runButton.enabled = YES;
+            strong->_runButton.alpha = 1;
+            strong->_progress.hidden = YES;
+            strong->_statusLabel.text = @"";
+            if (strong->_result) [strong showResult:strong->_result];
+        });
+    };
 }
 
 - (void)applyTapped {
@@ -423,7 +485,6 @@ NSProgress *SGPortRunBenchmark(NSUInteger frameCount,
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [_job cancel];
-    _job = nil;
 }
 
 - (void)dealloc {
