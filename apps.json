@@ -17,10 +17,10 @@
       "iconURL": "https://raw.githubusercontent.com/uhhwave/Retrine/main/docs/icon.png",
       "tintColor": "#DF4068",
       "category": "entertainment",
-      "version": "1.0.5-beta.6",
-      "versionDate": "2026-12-27T20:19:53Z",
-      "size": 201010744,
-      "downloadURL": "https://github.com/uhhwave/Retrine/releases/download/v1.0.5-beta.6/retrine-1.0.5-beta.6-9ecabbac.ipa",
+      "version": "1.0.5-beta.7",
+      "versionDate": "2026-12-29T01:28:38Z",
+      "size": 201798214,
+      "downloadURL": "https://github.com/uhhwave/Retrine/releases/download/v1.0.5-beta.7/retrine-1.0.5-beta.7-9cd824c6.ipa",
       "appPermissions": {
         "entitlements": [
           "aps-environment",
@@ -52,7 +52,7 @@
           "NSHealthUpdateUsageDescription": "Spotify will use HealthKit data to provide personalised audio recommendations for your workouts.",
           "NSLocalNetworkUsageDescription": "This lets you listen on different devices. Spotify will also get access to local audio files.",
           "NSLocationWhenInUseUsageDescription": "Your location is used to improve your recommendations and experience on Spotify.",
-          "NSMicrophoneUsageDescription": "This lets you control Spotify using your voice.",
+          "NSMicrophoneUsageDescription": "Listen briefly to identify a song playing nearby, only when you start Music Recognition.",
           "NSMotionUsageDescription": "AirPods gestures and Stage read how your head moves, so a double nod can like a song, a shake can skip it, and the music can stay in place as you turn.",
           "NSPhotoLibraryAddUsageDescription": "This lets you save images to your Photo Library.",
           "NSPhotoLibraryUsageDescription": "This lets you select images from your Photo Library.",
@@ -61,6 +61,12 @@
       },
       "screenshotURLs": [],
       "versions": [
+        {
+          "version": "1.0.5-beta.7",
+          "date": "2026-12-29T01:28:38Z",
+          "size": 201798214,
+          "downloadURL": "https://github.com/uhhwave/Retrine/releases/download/v1.0.5-beta.7/retrine-1.0.5-beta.7-9cd824c6.ipa"
+        },
         {
           "version": "1.0.5-beta.6",
           "date": "2026-12-27T20:19:53Z",
